@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight, LayoutGrid, Library, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import {
-  DECOR_PRESETS, SCENE_GROUPS, SCENE_KINDS, SPEAKER_FAMILIES, speakerFamily, trussSegmentFromCard, type SceneCatalogItem, type SceneGroup,
-  type SceneKind,
+  DECOR_PRESETS, SCENE_GROUPS, SCENE_KINDS, SPEAKER_FAMILIES, TRUSS_CORNER_KINDS, speakerFamily, trussCornerPreset, trussSegmentFromCard,
+  type SceneCatalogItem, type SceneGroup, type SceneKind,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 import { FURNITURE_PRESETS } from '@/lib/CRM/visualizations/visualizationFurniture';
@@ -101,6 +101,13 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
         const segment = info.kind === 'truss' ? entries.find((e) => trussSegmentFromCard(e.catalog) !== null) ?? null : null;
         if (segment) {
           leaves.push({ id: 'truss:tower', label: 'Wieża z kratownicy (stojąca)', color: info.color, choice: { kind: 'truss', equipmentId: segment.equipmentId, preset: 'tower' } });
+        }
+        // Narożniki (u526): Corner Box i L 90° — karta z magazynu dobierana przy dodaniu (także bez karty).
+        if (info.kind === 'truss') {
+          for (const corner of TRUSS_CORNER_KINDS) {
+            const preset = trussCornerPreset(corner.value);
+            leaves.push({ id: `truss:${preset}`, label: `${corner.label} (${corner.detail})`, color: info.color, choice: { kind: 'truss', preset } });
+          }
         }
         // Oświetlenie (u452): obok urządzeń kula lustrzana — gałąź urządzeń jako „Urządzenia”.
         branches.push({ id: info.kind, label: info.kind === 'fixture' ? 'Urządzenia' : info.label, leaves });

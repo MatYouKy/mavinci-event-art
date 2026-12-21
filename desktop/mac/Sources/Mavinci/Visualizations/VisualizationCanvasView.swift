@@ -2611,7 +2611,15 @@ final class VisualizationSCNView: SCNView {
                 drag = .move(m, moved: true)
                 return
             }
-            if m.wall, !free, let stuck = SceneGeometry.snapToWall(x, y, walls: store.wallSegments) {
+            // Kratownica (u526): złącze do najbliższego wolnego złącza innej kratownicy (jak w Capture) — ⌥ bez przyciągania.
+            var joined: SceneTower.Fit?
+            if !free, var dragged = store.items.first(where: { $0.id == m.id }), dragged.kind == .truss {
+                dragged.x = x; dragged.y = y; dragged.z = z
+                joined = SceneTower.snap(dragged, items: store.items, entry: { entry($0) }, plan: m.lockZ)
+            }
+            if let joined {
+                x = joined.x; y = joined.y; z = joined.z; rotation = joined.rotation
+            } else if m.wall, !free, let stuck = SceneGeometry.snapToWall(x, y, walls: store.wallSegments) {
                 x = stuck.x; y = stuck.y; rotation = stuck.rotation
             } else if !m.wall, !free, m.lockZ, controller.mode == .perspective || controller.mode == .top,
                       let moving = store.items.first(where: { $0.id == m.id }) {

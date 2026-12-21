@@ -949,6 +949,26 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
 - **Łączenie** z bokami: bok dosuwa się do krawędzi dekoru (fronty w jednej linii). Dekor stawia się na podłodze albo na scenie.
 - **Kod**: `SCENERY.stand` i `sceneryPanels` w `visualizationScenery.ts`, `SceneScenery.standPanels` i `panels` w `VisualizationScenery.swift`, `SCENERY["stand"]` i `panels` w `scenery.py`. Parametr `accent` — kolor pasów. Zgodność siatek co do wierzchołka sprawdzona dla 20 wariantów.
 
+### Narożniki kratownicy — Corner Box i L 90°, złącza jak w Capture (u526)
+
+- W palecie „Konstrukcje” → „Kratownica” (CRM, Mac):
+  - **„Narożnik Corner Box”** — Stageworx ST34B-Box z magazynu: sześcian 29 × 29 × 29 cm, 12 rur Ø50 na krawędziach, w każdej ścianie 4 gniazda złączy ze sworzniami (łączy się z 6 stron), na ścianach diagonale;
+  - **„Narożnik L 90°”** — Alustage AL34C21 (QUAD 290 2-way 90°, 500 × 500 × 290 mm): ramiona po 50 cm od zewnętrznej krawędzi, zgięcia rur ze spawem, w węźle słupki i diagonala, przy końcach ramion poprzeczki i gniazda złączy.
+- **Karta z magazynu** — dobierana przy dodaniu (szukanie „corner” obok „Quadro”, także karty bez wymiarów) i liczona do listy sprzętu po sztuce. Bez karty narożnik stoi w scenie, ale nie liczy się do listy — panel to mówi i ma „Policz z magazynu”. Karta narożnika wybrana jako „Inny sprzęt” też staje się narożnikiem.
+- **Panel**: rodzaj z wymiarami i sztukami w magazynie, przy L — „Ułożenie narożnika”: poziomo (rama), pionowo — ramię w dół (na wieżę), pionowo — ramię w górę; spód i wierzch nad podłogą. „Wysokość (środek węzła)” — środek przekroju w węźle.
+- **Złącza** — każdy element kratownicy ma ściany złączy: rampa — dwa końce, wieża — wierzch (bez płyty 31 × 31) i spód (bez podstawy), Corner Box — 6 ścian, L — końce obu ramion.
+- **Przyciąganie przy przesuwaniu** (jak w Capture) — element kratownicy przesuwany sam dosuwa się złączem do najbliższego wolnego złącza innej kratownicy (do 30 cm, w rzucie przy przesuwaniu po podłodze), z obrotem do 45°: rampa obraca się w linię ze ścianą narożnika, narożnik na wieży — w linię z jej przekrojem. Wieża zostaje na swojej wysokości (podłoga albo scena). Zajęte złącza nie przyciągają. Alt / ⌥ — bez przyciągania.
+- **Szybkie łączenie** (ikona powiązania przy dwóch zaznaczonych) — najbliższa para wolnych, pasujących złączy: jedna jednostka (element z grupą) obraca się i dosuwa ścianą do drugiej, obie w jednej grupie. Zostaje jednostka z wieżą; gdy obie mają wieże albo żadna — przesuwa się mniejsza. Wieża nie zmienia wysokości — gdy jej wierzch nie trafia w narożnik, komunikat podaje różnicę („zmień odcinki wieży”). Gdy złącza nie pasują (np. L poziomo na wieży) — samo połączenie w grupę z informacją.
+- **Bramka**: wieża → Corner Box albo L (ramię w dół) na wierzchu → rampa do boku narożnika → drugi narożnik → druga wieża. Rozstaw osi wież: rampa + 2 × 29 cm (Corner Box) albo rampa + 2 × 35,5 cm (L).
+- **Lampa na narożniku** — szybkie łączenie stawia lampę stojącą na środku węzła, wiszącą — pod nim.
+- **Odbicie symetryczne** L poziomo daje ten sam narożnik obrócony o 90° (ramiona po drugiej stronie osi).
+- **Uproszczenia** — wymiary, rury i złącza z kart producentów, rozmieszczenie diagonali ze zdjęć kart; innych narożników (3-way, T, 45°) w magazynie nie ma, więc nie są modelowane.
+- **Kod**:
+  - CRM: `TRUSS_CORNER`, `trussCornerMeshes` w `visualizationStructures.ts`; `trussCornerOf`, `trussJoints`, `trussFit`, `trussSnap`, `trussLink`, `moveTrussUnit` w `visualizationScene.ts`; `TrussCornerPanel` w `VisualizationEditor.tsx`, przyciąganie w `VisualizationCanvas.tsx`;
+  - Mac: `SceneStructures.trussCorner` (`VisualizationStructures.swift`), `VisualizationTrussJoints.swift` (`SceneTower.joints`, `snap`, `link`), `cornerTools` w `VisualizationEditorView.swift`;
+  - cad-service: `truss_corner_parts` w `structures.py`, parametry `corner` i `plane` przy rodzaju `truss` (test `test_truss_corners`).
+- **Zgodność** — siatki narożników w CRM i cad-service są zgodne co do wierzchołka (8 wariantów). Pliki wizualizatora pokażą narożniki po wdrożeniu cad-service; starsza aplikacja na Macu pokaże narożnik jako kratownicę w linii.
+
 ## Światła na żywo z Mavinci LIVE (Light Desk)
 
 Mavinci LIVE (aplikacja Electron, Light DMX → „Wizualizacja i sieć”) importuje z wizualizacji urządzenia oświetleniowe z adresami

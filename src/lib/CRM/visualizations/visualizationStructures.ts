@@ -12,7 +12,8 @@
  * - od u414 lampa retro (np. Portman: okrągłe komórki z odbłyśnikiem i żarówką, w plastrze albo w rzędzie, przodem do przodu)
  *   i belka LED (sekcje diod w rzędzie na wierzchu, na nóżkach, pochylana jak PAR); liczba komórek / sekcji / diod (także PAR)
  *   i układ — z karty („Wizualizacja”, `SceneCatalogEntry.light`);
- * - od u439 lampy Portman P1 EVO i P2 EVO (marka i model z karty) — bryły z rysunków wymiarowych z instrukcji producenta.
+ * - od u439 lampy Portman P1 EVO i P2 EVO (marka i model z karty) — bryły z rysunków wymiarowych z instrukcji producenta;
+ * - od u526 narożniki Quadro 290: Corner Box Stageworx ST34B-Box i narożnik L Alustage AL34C21 (`trussCornerMeshes`).
  * Te same reguły: Mac `Visualizations/VisualizationStructures.swift`, wizualizator `cad-service/mavinci_cad/structures.py`.
  * Bez importów w czasie działania. Siatki w układzie elementu: x — w przód, y — w lewo, z — w górę [m]; części według koloru
  * (każda — jedna siatka, wspólna dla wszystkich elementów o tych samych wymiarach, w edytorze rysowana jako instancje).
@@ -598,6 +599,133 @@ export function trussTowerMeshes(segments: number[], section: number, base: Trus
       const plate = TRUSS_PLATES.top;
       parts.of(plate.color).box(-plate.side / 2, plate.side / 2, -plate.side / 2, plate.side / 2, z, z + plate.thickness);
     }
+    return parts.done();
+  });
+}
+
+// MARK: Narożniki kratownicy (u526)
+
+/**
+ * Narożniki Quadro 290 z magazynu (karty producentów):
+ * - Corner Box — Stageworx ST34B-Box, sześcian 29 × 29 × 29 cm: 12 rur Ø50 na krawędziach, w każdej ścianie 4 gniazda złączy
+ *   stożkowych ze sworzniami (łączy się z 6 stron) i jedna diagonala Ø20 od węzła do węzła;
+ * - narożnik L — Alustage AL34C21 (QUAD 290 2-way 90°, 500 × 500 × 290 mm): dwa ramiona po 50 cm od zewnętrznego narożnika, rury
+ *   zewnętrzne i wewnętrzne zbiegają się pod kątem prostym (w zgięciu spaw), w węźle słupki, poprzeczki i diagonala, przy końcach
+ *   ramion poprzeczki i gniazda złączy ze sworzniami, na ścianach ramion diagonale.
+ * Środek elementu — węzeł (przecięcie osi ramion, w połowie wysokości przekroju); ściany złączy: Corner Box — 14,5 cm od środka,
+ * L — 35,5 cm (50 cm od zewnętrznej krawędzi).
+ */
+export const TRUSS_CORNER = { section: 0.29, box: 0.29, leg: 0.5 } as const;
+export type TrussCornerKind = 'box' | 'l';
+/** Ułożenie narożnika L: poziomo (rama) albo pionowo — ramię B w dół (na wieżę) lub w górę. */
+export type TrussCornerPlane = 'flat' | 'down' | 'up';
+
+/**
+ * Punkt narożnika L w ułożeniu (obrót wokół osi x): ramię A wzdłuż x zostaje, ramię B (wzdłuż y) — w dół albo w górę; zgięcie
+ * zewnętrzne pionowego L jest na górze (w dół) albo na dole (w górę).
+ */
+export const trussCornerPoint = (plane: TrussCornerPlane, x: number, y: number, z: number): V3 =>
+  (plane === 'down' ? [x, z, -y] : plane === 'up' ? [x, -z, y] : [x, y, z]);
+
+/** Przęsła diagonali na odcinku `span` między poprzeczkami (jak `trussBays`). */
+function cornerBays(span: number, section: number): number {
+  const spacing = Math.max(0.05, section - 2 * TRUSS.chord);
+  return span > 0.05 ? Math.max(1, Math.round(span / spacing)) : 0;
+}
+
+/** Corner Box: 12 rur na krawędziach z gniazdami złączy na obu końcach i jedna diagonala na każdej ścianie. */
+function trussBox(metal: Piece, pins: Piece, S: number) {
+  const c = S / 2 - TRUSS.chord;
+  const h = S / 2;
+  const sl = Math.min(TRUSS.sleeveLength, S / 4);
+  // Punkt: `a` wzdłuż osi `k`, `u` i `v` wzdłuż dwóch kolejnych osi.
+  const at = (k: number, a: number, u: number, v: number): V3 => {
+    const p: V3 = [0, 0, 0];
+    p[k] = a;
+    p[(k + 1) % 3] = u;
+    p[(k + 2) % 3] = v;
+    return p;
+  };
+  const corners: [number, number][] = [[-c, -c], [c, -c], [c, c], [-c, c]];
+  for (let k = 0; k < 3; k++) {
+    for (const [u, v] of corners) {
+      metal.frustum(at(k, -h + sl, u, v), at(k, h - sl, u, v), TRUSS.chord, TRUSS.chord, 12, false);
+      for (const end of [-1, 1]) {
+        metal.frustum(at(k, end * h, u, v), at(k, end * (h - sl), u, v), TRUSS.sleeve, TRUSS.sleeve, 12, true);
+        const a = end * (h - Math.min(TRUSS.pinFrom, sl / 2));
+        pins.frustum(at(k, a, u - TRUSS.sleeve - 0.012, v), at(k, a, u + TRUSS.sleeve + 0.012, v), TRUSS.pin, TRUSS.pin, 6, true);
+      }
+    }
+    // Ściany prostopadłe do osi `k`: diagonala od węzła do węzła, na przeciwległych ścianach w drugą stronę.
+    for (const side of [-1, 1]) {
+      metal.frustum(at(k, side * c, -c, -side * c), at(k, side * c, c, side * c), TRUSS.brace, TRUSS.brace, 6, false);
+    }
+  }
+}
+
+/** Narożnik L (ułożenie `plane`): ramiona A (wzdłuż x) i B (wzdłuż y) od węzła do ścian złączy w odległości `leg − S/2`. */
+function trussL(metal: Piece, pins: Piece, S: number, leg: number, plane: TrussCornerPlane) {
+  const c = S / 2 - TRUSS.chord;
+  const f = leg - S / 2;
+  const sl = TRUSS.sleeveLength;
+  const p = (x: number, y: number, z: number) => trussCornerPoint(plane, x, y, z);
+  // Punkt ramienia `axis` (0 — A, 1 — B): `a` wzdłuż, `u` w poprzek (minus — strona zewnętrzna), `z` w pionie przekroju.
+  const arm = (axis: number, a: number, u: number, z: number) => (axis === 0 ? p(a, u, z) : p(u, a, z));
+  const corners: [number, number][] = [[-c, -c], [c, -c], [c, c], [-c, c]];
+  const end = f - TRUSS.endBrace;
+  const bays = cornerBays(end - c, S);
+  for (let axis = 0; axis < 2; axis++) {
+    for (const [u, z] of corners) {
+      // Rura zewnętrzna od zgięcia zewnętrznego, wewnętrzna — od wewnętrznego.
+      metal.frustum(arm(axis, u < 0 ? -c : c, u, z), arm(axis, f - sl, u, z), TRUSS.chord, TRUSS.chord, 12, false);
+      metal.frustum(arm(axis, f, u, z), arm(axis, f - sl, u, z), TRUSS.sleeve, TRUSS.sleeve, 12, true);
+      const a = f - Math.min(TRUSS.pinFrom, sl / 2);
+      pins.frustum(arm(axis, a, u - TRUSS.sleeve - 0.012, z), arm(axis, a, u + TRUSS.sleeve + 0.012, z), TRUSS.pin, TRUSS.pin, 6, true);
+    }
+    // Poprzeczki przy końcu ramienia, diagonale na jego ścianach — od poprzeczek węzła (`a = c`) do poprzeczek końca, w zygzak.
+    for (let k = 0; k < 4; k++) {
+      const [u0, z0] = corners[k];
+      const [u1, z1] = corners[(k + 1) % 4];
+      metal.frustum(arm(axis, end, u0, z0), arm(axis, end, u1, z1), TRUSS.brace, TRUSS.brace, 6, false);
+    }
+    if (bays > 0) {
+      const step = (end - c) / bays;
+      for (let face = 0; face < 4; face++) {
+        const a = face;
+        const b = (face + 1) % 4;
+        for (let k = 0; k < bays; k++) {
+          const [pp, qq] = (k + face) % 2 === 0 ? [a, b] : [b, a];
+          metal.frustum(arm(axis, c + k * step, corners[pp][0], corners[pp][1]), arm(axis, c + (k + 1) * step, corners[qq][0], corners[qq][1]),
+            TRUSS.brace, TRUSS.brace, 6, false);
+        }
+      }
+    }
+  }
+  // Węzeł: słupki w czterech narożnikach przekroju, poprzeczki początku obu ramion i diagonala od zgięcia zewnętrznego
+  // do wewnętrznego (góra i dół).
+  for (const [x, y] of corners) metal.frustum(p(x, y, -c), p(x, y, c), TRUSS.brace, TRUSS.brace, 6, false);
+  for (const z of [-c, c]) {
+    metal.frustum(p(c, -c, z), p(c, c, z), TRUSS.brace, TRUSS.brace, 6, false);
+    metal.frustum(p(-c, c, z), p(c, c, z), TRUSS.brace, TRUSS.brace, 6, false);
+    metal.frustum(p(-c, -c, z), p(c, c, z), TRUSS.brace, TRUSS.brace, 6, false);
+  }
+  // Zgięcia rur (zewnętrzne i wewnętrzne, góra i dół) — spaw jak kula średnicy rury.
+  const up = p(0, 0, 1);
+  for (const [x, y] of [[-c, -c], [c, c]]) {
+    for (const z of [-c, c]) metal.sphere(p(x, y, z), up, TRUSS.chord, 6, 12);
+  }
+}
+
+/** Narożnik kratownicy (u526) w układzie elementu: środek węzła w (0, 0, 0). */
+export function trussCornerMeshes(kind: TrussCornerKind, plane: TrussCornerPlane, black = true): MeyerMesh[] {
+  const laid = kind === 'l' ? plane : 'flat';
+  const key = `${kind}:${laid}:${black ? 1 : 0}`;
+  return cached(`corner:${key}`, () => {
+    const parts = new Pieces(`prop:corner:${key}`);
+    const metal = parts.of(black ? TRUSS.black : TRUSS.silver);
+    const pins = parts.of(TRUSS.steel);
+    if (kind === 'box') trussBox(metal, pins, TRUSS_CORNER.section);
+    else trussL(metal, pins, TRUSS_CORNER.section, TRUSS_CORNER.leg, laid);
     return parts.done();
   });
 }

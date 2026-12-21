@@ -4043,3 +4043,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Mac: ikony `cube.transparent` i `rectangle.split.2x1` (`VisualizationCanvasView.swift`); `SceneStage.DeckLayout`, `deckLayout`, `deckTurn` (`VisualizationModels.swift`); „Ułożenie podestów” w `stageTools` (`VisualizationEditorView.swift`).
 - cad-service: bez zmian (`deck_turn` jak dotąd).
 - iPhone: bez zmian.
+
+## u526 — narożniki kratownicy (Corner Box, L 90°) i złącza jak w Capture
+
+- CRM: `TRUSS_CORNER`, `trussCornerMeshes` (`visualizationStructures.ts`); `trussCornerOf`, `trussCornerPlane`, `trussJoints`, `freeTrussJoints`, `trussFit`, `trussSnap`, `trussLink`, `moveTrussUnit`, narożniki w `trussTowerParts`, `linkAnchor`, obrysie, wierzchu, liście sprzętu, sprawdzeniu sceny i `cadScene` (`visualizationScene.ts`); bryły (`visualizationSolids.ts`); odbicie L (`visualizationLayout.ts`); paleta (`VisualizationPalette.tsx`); `TrussCornerPanel`, szukanie „corner”, szybkie łączenie złączy (`VisualizationEditor.tsx`); przyciąganie przy przesuwaniu (`VisualizationCanvas.tsx`).
+- Mac: `SceneStructures.trussCorner` (`VisualizationStructures.swift`); nowy `VisualizationTrussJoints.swift` (`SceneTower.corner`, `joints`, `snap`, `link`, `moveUnit`); `Parts.corners`, kotwiczenie, obrys, wierzch, lista sprzętu, bryły (`VisualizationModels.swift`); odbicie L (`VisualizationLayout.swift`); paleta (`VisualizationPaletteView.swift`); `cornerTools` (`VisualizationEditorView.swift`); `loadTowerParts`, `add`, `choosePalette`, `quickLink` (`VisualizationsStore.swift`); przyciąganie (`VisualizationCanvasView.swift`).
+- cad-service: `truss_corner_parts`, `truss_corner_mesh` (`structures.py`), narożnik przy rodzaju `truss` (`geometry.py`), test `test_truss_corners`, README.
+- iPhone: bez zmian.

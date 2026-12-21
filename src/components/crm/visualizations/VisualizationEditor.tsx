@@ -31,8 +31,10 @@ import {
   stageDeckLayout, stageDeckTurn, stageDecks, withItemFloor, type StageDeckLayout,
   stageTopColor, stageTopCover, withItemDmx,
   TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerHeight, trussTowerParts, trussTowerSide, TRUSS_HORIZON, TRUSS_HORIZON_SIDES,
+  TRUSS_CORNER_KINDS, TRUSS_CORNER_PLANES, moveTrussUnit, trussCornerBounds, trussCornerFromCard, trussCornerFromPreset, trussCornerOf, trussCornerPlane,
+  trussCornerPreset, trussLink,
   horizonColor, horizonFolds,
-  type TrussTowerParts, tvLibrary, tvName, tvOf, tvStandCard,
+  type TrussTowerParts, tvLibrary, tvName, tvOf, tvStandCard, trussCornerLabel,
   type DmxPatch, type SceneAxis, type SceneCatalogEntry, type SceneCatalogItem, type SceneFloor, type SceneItem, type SceneKind, type SceneParamValue,
   type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -921,7 +923,23 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     // Scenografia (u523): para z najbliższych sobie elementów obu jednostek (bok do boku, góra na boku pod nią).
     const unitA = clickSelection(latest.current, a);
     const unitB = clickSelection(latest.current, b);
-    const pair = sceneryClosest(result.items.filter((i) => unitA.includes(i.id)), result.items.filter((i) => unitB.includes(i.id)));
+    // Kratownice (u526): złącze do złącza — przesuwana jednostka obraca się i dosuwa ścianą do złącza drugiej.
+    const itemsA = result.items.filter((i) => unitA.includes(i.id));
+    const itemsB = result.items.filter((i) => unitB.includes(i.id));
+    const joint = trussLink(itemsA, itemsB, result.items, catalogEntry);
+    if (joint) {
+      const stays = joint.moveB ? unitA : unitB;
+      const movedIds = (joint.moveB ? unitB : unitA).filter((id) => !stays.includes(id));
+      const free = !lockedAmong(movedIds).length;
+      apply(free ? moveTrussUnit(result.items, new Set(movedIds), joint) : result.items);
+      setSelection(ids);
+      const jointName = result.items.find((i) => i.id === joint.id)?.name ?? '';
+      showSnackbar(free ? `Połączone w „${name}”: ${jointName} ${joint.text} — przesuwają się razem.`
+        : `Połączone w „${name}” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.`, 'success');
+      return;
+    }
+    const trusses = itemsA.some((i) => i.kind === 'truss') && itemsB.some((i) => i.kind === 'truss');
+    const pair = sceneryClosest(itemsA, itemsB);
     const first = pair?.[0] ?? result.items.find((i) => i.id === a);
     const second = pair?.[1] ?? result.items.find((i) => i.id === b);
     const anchor = first && second ? linkAnchor(first, second, catalogEntry) : null;
@@ -941,7 +959,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     setSelection(ids);
     showSnackbar(anchor && movedName
       ? `Połączone w „${name}”: ${movedName} ${anchor.text} — przesuwają się razem.`
-      : `Połączone w „${name}” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.`, 'success');
+      : trusses && !anchor ? `Połączone w „${name}” bez dosunięcia — kratownice nie mają wolnych, pasujących do siebie złączy.`
+        : `Połączone w „${name}” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.`, 'success');
   };
   /**
    * Na sztycy subwoofera (u446): wybrany głośnik z katalogu (LINA — na uchwycie U albo jarzmie) zastępuje to, co stało na sztycy —
@@ -1036,14 +1055,18 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
   }, []);
   /**
-   * Karty wieży z magazynu (u430): jedno szukanie „Quadro”, także karty bez wymiarów (podstawa aluminiowa); wpisy trafiają
-   * do katalogu sceny — nazwy i sztuki na liście sprzętu.
+   * Karty wieży z magazynu (u430): szukanie „Quadro”, także karty bez wymiarów (podstawa aluminiowa); od u526 też „corner” —
+   * narożniki Corner Box i L. Wpisy trafiają do katalogu sceny — nazwy i sztuki na liście sprzętu.
    */
   const loadTowerParts = useCallback((): Promise<TrussTowerParts> => {
     if (!towerPartsLoad.current) {
-      towerPartsLoad.current = visualizationGet('equipment', { q: 'Quadro', all: '1' }).then((data) => {
-        const parts = trussTowerParts((data.items || []) as SceneCatalogItem[]);
-        const cards = [...Object.values(parts.segments), ...Object.values(parts.bases)].filter((e): e is SceneCatalogItem => !!e);
+      towerPartsLoad.current = Promise.all([
+        visualizationGet('equipment', { q: 'Quadro', all: '1' }),
+        visualizationGet('equipment', { q: 'corner', all: '1' }).catch(() => ({ items: [] })),
+      ]).then(([quadro, corners]) => {
+        const parts = trussTowerParts([...(quadro.items || []), ...(corners.items || [])] as SceneCatalogItem[]);
+        const cards = [...Object.values(parts.segments), ...Object.values(parts.bases), ...Object.values(parts.corners)]
+          .filter((e): e is SceneCatalogItem => !!e);
         setCatalog((current) => {
           const next = { ...current };
           for (const entry of cards) if (!next[entry.equipmentId]) next[entry.equipmentId] = entry;
@@ -1054,7 +1077,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         return parts;
       }).catch((): TrussTowerParts => {
         towerPartsLoad.current = null;
-        return { segments: {}, bases: {} };
+        return { segments: {}, bases: {}, corners: {} };
       });
     }
     return towerPartsLoad.current;
@@ -1506,6 +1529,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
    * ścianie — tyłem do niej (u465), dekoracje na powierzchni pod spodem (stół, bufet, scena), okna i drzwi przy najbliższej ścianie.
    */
   const add = (chosen: SceneKind, entry: SceneCatalogItem | null, preset: string | null = null, at?: ScenePoint, standsReady = false) => {
+    // Narożnik kratownicy (u526): karta Corner Box albo L wybrana jako „inny sprzęt”.
+    const cornerCard = chosen === 'prop' && entry ? trussCornerFromCard(entry.catalog) : null;
+    if (cornerCard) { add('truss', entry, trussCornerPreset(cornerCard), at); return; }
     // Kula lustrzana (u452), słupki z kordonem (u454) i telewizor (u460) wybrane jako „inny sprzęt” — od razu jako kula / słupki /
     // telewizor.
     const kind: SceneKind = chosen === 'prop' && entry && isMirrorBallCard(entry.catalog) ? 'mirror_ball'
@@ -1575,6 +1601,13 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (choice.kind === 'scenery' && choice.preset?.startsWith('set:')) { insertScenerySet(at); return; }
     const info = sceneKindInfo(choice.kind);
     if (info.equipmentKind === null) { add(choice.kind, null, choice.preset ?? null, at); return; }
+    // Narożnik kratownicy (u526): karta Corner Box / L z magazynu (bez karty — sam narożnik, poza listą sprzętu).
+    const corner = choice.kind === 'truss' ? trussCornerFromPreset(choice.preset ?? null) : null;
+    if (corner) {
+      const preset = trussCornerPreset(corner);
+      void loadTowerParts().then((parts) => add('truss', parts.corners[corner] ?? null, preset, at));
+      return;
+    }
     // Sprzęt z wyszukiwania w całym magazynie (u425) — wpis katalogu przychodzi z palety.
     const entry = choice.entry ?? (choice.equipmentId ? allCatalog[choice.equipmentId] : null);
     // Wieża (u430): najpierw karty odcinków i podstaw z magazynu.
@@ -2773,7 +2806,8 @@ function ItemPanel({
         <span className={label}>Nazwa</span>
         <input className={inputClass} disabled={!canEdit} value={item.name} maxLength={120} onChange={(e) => onChange({ name: e.target.value })} />
       </label>
-      {info.equipmentKind !== null && (
+      {/* Narożnik kratownicy (u526): karta z magazynu w panelu narożnika. */}
+      {info.equipmentKind !== null && !trussCornerOf(item) && (
         <div>
           <span className={label}>Sprzęt</span>
           <div className="flex items-center gap-2">
@@ -2791,7 +2825,8 @@ function ItemPanel({
         {numberField('Y', item.y, (v) => onChange({ y: v }), 0.05, 'm', true)}
         {numberField('Kierunek', item.rotation, (v) => onChange({ rotation: normalizeDegrees(v) }), 1, '°', true)}
         {!LOCKED_HEIGHT_KINDS.includes(item.kind) &&
-          numberField(item.kind === 'truss' && !isTrussTower(item) ? 'Wysokość (środek)' : item.kind === 'mirror_ball' ? 'Wysokość zawieszenia'
+          numberField(trussCornerOf(item) ? 'Wysokość (środek węzła)' : item.kind === 'truss' && !isTrussTower(item) ? 'Wysokość (środek)'
+            : item.kind === 'mirror_ball' ? 'Wysokość zawieszenia'
             : item.kind === 'projection_screen' ? 'Montaż (sufit)' : 'Wysokość podstawy',
             item.z, (v) => onChange({ z: v }), 0.05, 'm', true)}
         {item.kind === 'speaker' && numberField('Pochylenie', item.tilt, (v) => onChange({ tilt: v }), 1, '°')}
@@ -2812,7 +2847,7 @@ function ItemPanel({
         )}
       </div>
       <div className="grid grid-cols-2 gap-2">
-        {(isTrussTower(item) ? [] : SCENE_NUMBER_PARAMS[item.kind] || []).map((spec) => (
+        {(isTrussTower(item) || trussCornerOf(item) ? [] : SCENE_NUMBER_PARAMS[item.kind] || []).map((spec) => (
           <label key={spec.key} className="block">
             <span className={label}>{spec.label}{spec.unit ? ` [${spec.unit}]` : ''}</span>
             <input type="number" min={spec.min} max={spec.max} step={item.kind === 'stage' && entry?.catalog.size_m && (spec.key === 'width' || spec.key === 'depth')
@@ -3958,6 +3993,8 @@ function TrussPanel({ item, entry, canEdit, onChange, onLive, parts }: {
   /** Karty odcinków i podstaw z magazynu; `null` — jeszcze się wczytują. */
   parts: TrussTowerParts | null;
 }) {
+  const corner = trussCornerOf(item);
+  if (corner) return <TrussCornerPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} parts={parts} />;
   const upright = isTrussTower(item);
   const size = entry?.catalog.size_m ?? null;
   const cardLength = size?.d ?? 2;
@@ -4096,6 +4133,54 @@ function TrussPanel({ item, entry, canEdit, onChange, onLive, parts }: {
       <p className="text-xs text-[#e5e4e2]/50">
         Lampę na wieży: przysuń ją, zaznacz oba elementy i kliknij ikonę powiązania — stanie na środku wierzchu i będzie się przesuwać razem z wieżą.
       </p>
+    </div>
+  );
+}
+
+/** Narożnik kratownicy (u526): rodzaj z wymiarami, ułożenie L, wysokość spodu i wierzchu, karta z magazynu. */
+function TrussCornerPanel({ item, entry, canEdit, onChange, parts }: {
+  item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void;
+  /** Karty z magazynu; `null` — jeszcze się wczytują. */
+  parts: TrussTowerParts | null;
+}) {
+  const corner = trussCornerOf(item) ?? 'box';
+  const info = TRUSS_CORNER_KINDS.find((k) => k.value === corner) ?? TRUSS_CORNER_KINDS[0];
+  const plane = trussCornerPlane(item);
+  const bounds = trussCornerBounds(corner, plane);
+  const card = parts?.corners[corner] ?? null;
+  const setPlane = (value: string) => {
+    const params: Record<string, SceneParamValue> = { ...item.params };
+    if (value === 'flat') delete params.corner_plane;
+    else params.corner_plane = value;
+    onChange({ params });
+  };
+  const owned = entry?.catalog.quantity_owned ?? null;
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <p className="text-xs text-[#e5e4e2]/80">
+        {info.label}: {info.detail}{item.equipmentId ? ` · w magazynie ${owned ?? '?'} szt.` : ''}
+      </p>
+      {corner === 'l' && (
+        <label className="block">
+          <span className={label}>Ułożenie narożnika</span>
+          <select className={inputClass} disabled={!canEdit} value={plane} onChange={(e) => setPlane(e.target.value)}>
+            {TRUSS_CORNER_PLANES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
+      )}
+      <p className="text-xs text-[#e5e4e2]/80">Spód {metres(item.z + bounds.z0)}, wierzch {metres(item.z + bounds.z1)} nad podłogą.</p>
+      {!item.equipmentId && (
+        <p className="text-xs text-amber-300">
+          Nie liczy się do listy sprzętu — {card ? 'karta jest w magazynie.' : parts ? 'nie ma jego karty w magazynie.' : 'wczytuję magazyn…'}
+          {card && canEdit && (
+            <button type="button" className="ml-1 text-[#d3bb73] hover:underline"
+              onClick={() => onChange({ equipmentId: card.equipmentId, ...(item.name === trussCornerLabel(corner) ? { name: card.catalog.name } : {}) })}>
+              Policz z magazynu
+            </button>
+          )}
+        </p>
+      )}
+      <p className="text-xs text-[#e5e4e2]/50">Złącza przyciągają się przy przesuwaniu (Alt — bez); dwa zaznaczone łączy ikona powiązania.</p>
     </div>
   );
 }

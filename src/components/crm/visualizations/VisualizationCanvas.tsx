@@ -8,7 +8,7 @@ import { AudioWaveform, BrickWall, CircleDashed, Crosshair, Lightbulb, Link2, Ma
 import {
   LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance, itemVideo, sceneItemShape, screenGain, screenLevel,
   AUDIENCE_EAR_M, floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
-  speakerCabinetAt, stairsCoverOf,
+  speakerCabinetAt, stairsCoverOf, trussSnap,
   type SceneAxis, type SceneCatalogItem, type SceneFloor, type SceneItem, type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import {
@@ -47,7 +47,8 @@ import { sceneShortcuts } from './sceneShortcuts';
  * Element: pierwsze kliknięcie zaznacza, przeciągnięcie zaznaczonego przesuwa (co 5 cm, z Alt wciśniętym w trakcie — dowolnie;
  * Option / Alt przy chwyceniu — przeciąga kopię, także niezaznaczonego elementu, u428; na widoku
  * z przodu i z boku także wysokość), Cmd/Ctrl + przeciągnięcie zaznaczonego obraca (co 15°, z Shift — co 1°). Przy
- * przesuwaniu element przyciąga się do osi symetrii, a głośnik frontem do linii głośników. Warstwy: oś symetrii,
+ * przesuwaniu element przyciąga się do osi symetrii, a głośnik frontem do linii głośników; kratownica (odcinki, wieża, narożnik —
+ * u526) — złączem do wolnego złącza innej kratownicy, z obrotem do 45°. Warstwy: oś symetrii,
  * pierścienie przejść wokół stołów (kolizje na czerwono) i pokrycie głośników (oś i krawędzie do wysokości uszu). Tło: w 3D przeciągnięcie obraca widok, prawy
  * przycisk albo Shift — przesuwa; w rzutach przeciągnięcie przesuwa; kółko / gest — przybliża. Ostatni widok zostaje
  * w przeglądarce. Element z palety można upuścić na scenę. Dekoracje i inny sprzęt stają na stołach, bufetach i scenie,
@@ -1562,7 +1563,12 @@ export default function VisualizationCanvas({
         }), false);
         return;
       }
-      if (d.wall && !free) {
+      // Kratownica (u526): złącze do najbliższego wolnego złącza innej kratownicy (jak w Capture) — Alt bez przyciągania.
+      const dragged = free ? null : live.current.find((i) => i.id === id);
+      const joined = dragged?.kind === 'truss' ? trussSnap({ ...dragged, x, y, z }, live.current, entryOf, d.lockZ) : null;
+      if (joined) {
+        x = joined.x; y = joined.y; z = joined.z; rotation = joined.rotation;
+      } else if (d.wall && !free) {
         const stuck = snapToWall(x, y, wallLines);
         if (stuck) { x = stuck.x; y = stuck.y; rotation = stuck.rotation; }
       } else if (d.lockZ && !free && s.mode !== 'front' && s.mode !== 'side') {

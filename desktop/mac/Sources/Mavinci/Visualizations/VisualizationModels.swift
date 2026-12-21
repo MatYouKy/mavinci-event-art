@@ -2361,10 +2361,12 @@ struct SceneTower: Equatable {
         return SceneStructures.towerSegments.first { abs($0 - length) < 0.005 }
     }
 
-    /// Karty wieży z wyników szukania „Quadro” w magazynie: odcinki według parametru długości, podstawy według rodzaju.
+    /// Karty wieży z wyników szukania „Quadro” i „corner” w magazynie: odcinki według parametru długości, podstawy według rodzaju,
+    /// od u526 narożniki (`box`, `l` — `cornerKind`).
     struct Parts: Equatable {
         var segments: [String: SceneCatalogItem] = [:]
         var bases: [String: SceneCatalogItem] = [:]
+        var corners: [String: SceneCatalogItem] = [:]
     }
 
     static func parts(_ items: [SceneCatalogItem]) -> Parts {
@@ -2373,6 +2375,10 @@ struct SceneTower: Equatable {
             if let length = segmentLength(item.catalog) {
                 let key = SceneStructures.towerSegmentKey(length)
                 if out.segments[key] == nil { out.segments[key] = item }
+                continue
+            }
+            if let corner = cornerKind(item.catalog) {
+                if out.corners[corner] == nil { out.corners[corner] = item }
                 continue
             }
             if let base = baseKind(item.catalog.name), out.bases[base] == nil { out.bases[base] = item }
@@ -2392,7 +2398,8 @@ struct SceneTower: Equatable {
     }
 
     /// Kotwiczenie przy szybkim łączeniu: lampa stojąca, dekoracja albo rekwizyt — na środku wierzchu wieży; urządzenie wiszące —
-    /// pod kratownicą poziomą na bliższej dolnej rurze, w obrębie odcinków; stojące — na niej. `nil` — bez zmiany położenia.
+    /// pod kratownicą poziomą na bliższej dolnej rurze, w obrębie odcinków; stojące — na niej; przy narożniku (u526) — na środku węzła.
+    /// `nil` — bez zmiany położenia. Dwie kratownice — `link` (`VisualizationTrussJoints.swift`).
     static func anchor(_ a: SceneItem, _ b: SceneItem, entry: (SceneItem) -> SceneCatalogEntry?) -> Anchor? {
         // Scenografia (u523): bok przy boku, góra nad ekranem na wierzchu boku (`SceneScenery.anchor`).
         if a.kind == .scenery && b.kind == .scenery { return SceneScenery.anchor(a, b) }
@@ -2432,6 +2439,12 @@ struct SceneTower: Equatable {
                 let dy = ((y - other.y) * 1000).rounded() / 1000
                 let dz = ((z - other.z) * 1000).rounded() / 1000
                 return dx != 0 || dy != 0 || dz != 0 ? Anchor(id: other.id, dx: dx, dy: dy, dz: dz, text: text) : nil
+            }
+            // Narożnik (u526): na środku węzła — stojące na wierzchu, wiszące pod spodem.
+            if let kind = corner(truss) {
+                let b = cornerBounds(kind, cornerPlane(truss))
+                let z = truss.z + (mount == "hanging" ? b.z0 : b.z1)
+                return move(truss.x, truss.y, z, "\(mount == "hanging" ? "pod narożnikiem" : "na narożniku") (\(metres(z)))")
             }
             if isTower(truss) {
                 guard mount == "standing" else { return nil }
@@ -2521,7 +2534,11 @@ enum SceneGeometry {
             let width = item.number("cols", 8) * size.w
             x0 = -size.d; x1 = 0; y0 = -width / 2; y1 = width / 2
         case .truss:
-            if SceneTower.isTower(item) {
+            if let corner = SceneTower.corner(item) {
+                // Narożnik (u526): obrys ramion (L) albo sześcianu w rzucie.
+                let b = SceneTower.cornerBounds(corner, SceneTower.cornerPlane(item))
+                x0 = b.x0; x1 = b.x1; y0 = b.y0; y1 = b.y1
+            } else if SceneTower.isTower(item) {
                 let half = SceneTower(item.params, cardLength: size.d).side(size.w) / 2
                 x0 = -half; x1 = half; y0 = -half; y1 = half
             } else {
@@ -2611,6 +2628,7 @@ enum SceneGeometry {
         case .stage: return item.number("height", 0.4)
         case .led_wall: return item.z + item.number("rows", 5) * size.h
         case .truss:
+            if let corner = SceneTower.corner(item) { return item.z + SceneTower.cornerBounds(corner, SceneTower.cornerPlane(item)).z1 }
             return SceneTower.isTower(item) ? item.z + SceneTower(item.params, cardLength: size.d).height : item.z + size.w / 2
         case .lift: return item.number("height", 3.35)
         case .speaker:
@@ -2734,8 +2752,11 @@ enum SceneGeometry {
                     : abs(lx) <= item.number("depth", 1) / 2 && abs(ly) <= item.number("width", 1) / 2
                 if inside { h = item.z + item.number("height", 1) }
             case .truss:
-                // Wierzch wieży (u430): płyta 31 × 31 cm albo przekrój kratownicy (29 × 29 cm).
-                if SceneTower.isTower(item) {
+                // Wierzch narożnika (u526): nad węzłem (29 × 29 cm); wieży (u430): płyta 31 × 31 cm albo przekrój kratownicy (29 × 29 cm).
+                if let corner = SceneTower.corner(item) {
+                    let half = SceneStructures.cornerSection / 2
+                    if abs(lx) <= half && abs(ly) <= half { h = item.z + SceneTower.cornerBounds(corner, SceneTower.cornerPlane(item)).z1 }
+                } else if SceneTower.isTower(item) {
                     let tower = SceneTower(item.params)
                     let half = (tower.top ? SceneStructures.trussTopPlate.side : 0.29) / 2
                     if abs(lx) <= half && abs(ly) <= half { h = item.z + tower.height }
@@ -2807,8 +2828,13 @@ enum SceneGeometry {
         case .stairs: params["steps"] = .number(SceneStage.stairsSteps)
         case .led_wall: params["cols"] = .number(8); params["rows"] = .number(5); z = stageHeight; name = "Ekran LED"
         case .truss:
+            // Narożnik (u526): Corner Box albo L 90° (poziomo) na wysokości kratownicy — karta z magazynu albo bez karty.
             // Wieża (u430): jeden odcinek z karty na podstawie aluminiowej 60 × 60 cm (kartę podstawy dokłada edytor).
-            if preset == "tower" {
+            if let corner = SceneTower.cornerFromPreset(preset) {
+                params["corner"] = .text(corner)
+                z = 3.5
+                name = entry?.catalog.name ?? SceneTower.cornerLabel(corner)
+            } else if preset == "tower" {
                 params["upright"] = .flag(true)
                 if let entry, let length = SceneTower.segmentLength(entry.catalog) {
                     params[SceneStructures.towerSegmentKey(length)] = .number(1)
@@ -2996,7 +3022,8 @@ enum SceneGeometry {
             switch item.kind {
             case .speaker: n = item.number("count", 1)
             case .led_wall: n = item.number("cols", 8) * item.number("rows", 5)
-            case .truss: n = item.number("count", 4)
+            // Narożnik (u526) — sztuka karty; odcinki w linii — liczba odcinków.
+            case .truss: n = SceneTower.corner(item) != nil ? 1 : item.number("count", 4)
             // Słupki z kordonem (u454): każdy słupek z kordonem — sztuka karty.
             case .stanchion: n = Double(SceneStructures.Stanchion.of(item).count)
             case .stage:
@@ -3166,6 +3193,9 @@ extension SceneGeometry {
         case .led_wall:
             let width = item.number("cols", 8) * size.w, height = item.number("rows", 5) * size.h
             add(.box, -size.d / 2, 0, item.z + height / 2, size.d, width, height)
+        case .truss where SceneTower.corner(item) != nil:
+            // Narożnik (u526): Corner Box albo L 90° w ułożeniu — środek węzła na wysokości `item.z`.
+            parts(SceneStructures.trussCorner(kind: SceneTower.corner(item) ?? "box", plane: SceneTower.cornerPlane(item)), 0, 0, item.z)
         case .truss where SceneTower.isTower(item):
             // Wieża (u430): podstawa na wysokości `item.z`, odcinki pionowo jeden na drugim, płyta 31 × 31 cm na górze.
             let tower = SceneTower(item.params, cardLength: size.d)

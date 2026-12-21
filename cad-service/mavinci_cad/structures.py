@@ -5,7 +5,8 @@ Bryły z kart producentów zamiast prostopadłościanów:
 
 - kratownica Alustage System Quadro 290 (bok 290 mm, rury główne 50 × 2 mm, diagonale 20 × 2 mm, złącza stożkowe SZ02.10
   z gniazdami i sworzniami na końcach, poprzeczki przy końcach, diagonale w zygzak ok. 45°); długość i bok z karty segmentu;
-  od u430 także wieża — odcinki pionowo na podstawie Quadro 60 × 60 / 80 × 80 cm, płyta 31 × 31 cm na górze;
+  od u430 także wieża — odcinki pionowo na podstawie Quadro 60 × 60 / 80 × 80 cm, płyta 31 × 31 cm na górze; od u526 narożniki
+  Corner Box Stageworx ST34B-Box i L Alustage AL34C21 (``truss_corner_parts``);
 - winda Work Pro LW 265 D (5 sekcji stalowych, wysokość 1,8–6,5 m, podpory na 1,8 × 1,8 m ze stopami, korba z bębnem,
   gniazdo 35 mm z widłami na kratownicę);
 - urządzenia z wymiarów karty: głowa ruchoma (podstawa z wyświetlaczem, obrotnica, jarzmo, głowica pochylona 45° do przodu —
@@ -379,6 +380,123 @@ def plate_parts(kind: str):
     half = plate["side"] / 2
     parts = _Pieces()
     parts.of(plate["color"]).box(-half, half, -half, half, 0.0, plate["thickness"])
+    return parts.done()
+
+
+# --- narożniki kratownicy (u526) ---------------------------------------------------------------------------------------------
+
+# Narożniki Quadro 290 z magazynu (karty producentów) — jak ``TRUSS_CORNER`` / ``trussCornerMeshes`` w CRM:
+# - Corner Box Stageworx ST34B-Box, sześcian 29 × 29 × 29 cm: 12 rur Ø50 na krawędziach, w każdej ścianie 4 gniazda złączy
+#   stożkowych ze sworzniami (łączy się z 6 stron) i jedna diagonala Ø20 od węzła do węzła;
+# - narożnik L Alustage AL34C21 (QUAD 290 2-way 90°, 500 × 500 × 290 mm): ramiona po 50 cm od zewnętrznego narożnika, rury
+#   zewnętrzne i wewnętrzne zbiegają się pod kątem prostym (w zgięciu spaw), w węźle słupki, poprzeczki i diagonala, przy końcach
+#   ramion poprzeczki i gniazda złączy ze sworzniami, na ścianach ramion diagonale.
+# Środek bryły — węzeł (przecięcie osi ramion, w połowie wysokości przekroju).
+TRUSS_CORNER = {"section": 0.29, "box": 0.29, "leg": 0.5}
+TRUSS_CORNER_KINDS = ("box", "l")
+TRUSS_CORNER_PLANES = ("flat", "down", "up")
+
+
+def truss_corner_point(plane: str, x: float, y: float, z: float):
+    """Punkt narożnika L w ułożeniu (obrót wokół osi X): ramię A wzdłuż X zostaje, ramię B (wzdłuż Y) — w dół albo w górę."""
+    if plane == "down":
+        return (x, z, -y)
+    if plane == "up":
+        return (x, -z, y)
+    return (x, y, z)
+
+
+def _corner_bays(span: float, section: float) -> int:
+    spacing = max(0.05, section - 2 * TRUSS["chord"])
+    return max(1, round_half_up(span / spacing)) if span > 0.05 else 0
+
+
+def _truss_box(metal, pins, S: float) -> None:
+    """Corner Box: 12 rur na krawędziach z gniazdami złączy na obu końcach i diagonala na każdej ścianie — jak ``trussBox`` w CRM."""
+    c = S / 2 - TRUSS["chord"]
+    h = S / 2
+    sl = min(TRUSS["sleeve_length"], S / 4)
+
+    def at(k, a, u, v):
+        p = [0.0, 0.0, 0.0]
+        p[k] = a
+        p[(k + 1) % 3] = u
+        p[(k + 2) % 3] = v
+        return tuple(p)
+
+    corners = [(-c, -c), (c, -c), (c, c), (-c, c)]
+    for k in range(3):
+        for u, v in corners:
+            metal.frustum(at(k, -h + sl, u, v), at(k, h - sl, u, v), TRUSS["chord"], TRUSS["chord"], 12, False)
+            for end in (-1, 1):
+                metal.frustum(at(k, end * h, u, v), at(k, end * (h - sl), u, v), TRUSS["sleeve"], TRUSS["sleeve"], 12, True)
+                a = end * (h - min(TRUSS["pin_from"], sl / 2))
+                pins.frustum(at(k, a, u - TRUSS["sleeve"] - 0.012, v), at(k, a, u + TRUSS["sleeve"] + 0.012, v), TRUSS["pin"], TRUSS["pin"],
+                             6, True)
+        for side in (-1, 1):
+            metal.frustum(at(k, side * c, -c, -side * c), at(k, side * c, c, side * c), TRUSS["brace"], TRUSS["brace"], 6, False)
+
+
+def _truss_l(metal, pins, S: float, leg: float, plane: str) -> None:
+    """Narożnik L w ułożeniu ``plane``: ramiona A (wzdłuż X) i B (wzdłuż Y) od węzła do ścian złączy — jak ``trussL`` w CRM."""
+    c = S / 2 - TRUSS["chord"]
+    f = leg - S / 2
+    sl = TRUSS["sleeve_length"]
+
+    def p(x, y, z):
+        return truss_corner_point(plane, x, y, z)
+
+    def arm(axis, a, u, z):
+        return p(a, u, z) if axis == 0 else p(u, a, z)
+
+    corners = [(-c, -c), (c, -c), (c, c), (-c, c)]
+    end = f - TRUSS["end_brace"]
+    bays = _corner_bays(end - c, S)
+    for axis in range(2):
+        for u, z in corners:
+            metal.frustum(arm(axis, -c if u < 0 else c, u, z), arm(axis, f - sl, u, z), TRUSS["chord"], TRUSS["chord"], 12, False)
+            metal.frustum(arm(axis, f, u, z), arm(axis, f - sl, u, z), TRUSS["sleeve"], TRUSS["sleeve"], 12, True)
+            a = f - min(TRUSS["pin_from"], sl / 2)
+            pins.frustum(arm(axis, a, u - TRUSS["sleeve"] - 0.012, z), arm(axis, a, u + TRUSS["sleeve"] + 0.012, z), TRUSS["pin"], TRUSS["pin"],
+                         6, True)
+        for k in range(4):
+            u0, z0 = corners[k]
+            u1, z1 = corners[(k + 1) % 4]
+            metal.frustum(arm(axis, end, u0, z0), arm(axis, end, u1, z1), TRUSS["brace"], TRUSS["brace"], 6, False)
+        if bays > 0:
+            step = (end - c) / bays
+            for face in range(4):
+                fa, fb = face, (face + 1) % 4
+                for k in range(bays):
+                    pp, qq = (fa, fb) if (k + face) % 2 == 0 else (fb, fa)
+                    metal.frustum(arm(axis, c + k * step, corners[pp][0], corners[pp][1]),
+                                  arm(axis, c + (k + 1) * step, corners[qq][0], corners[qq][1]), TRUSS["brace"], TRUSS["brace"], 6, False)
+    for x, y in corners:
+        metal.frustum(p(x, y, -c), p(x, y, c), TRUSS["brace"], TRUSS["brace"], 6, False)
+    for z in (-c, c):
+        metal.frustum(p(c, -c, z), p(c, c, z), TRUSS["brace"], TRUSS["brace"], 6, False)
+        metal.frustum(p(-c, c, z), p(c, c, z), TRUSS["brace"], TRUSS["brace"], 6, False)
+        metal.frustum(p(-c, -c, z), p(c, c, z), TRUSS["brace"], TRUSS["brace"], 6, False)
+    up = p(0.0, 0.0, 1.0)
+    for x, y in ((-c, -c), (c, c)):
+        for z in (-c, c):
+            metal.sphere(p(x, y, z), up, TRUSS["chord"], 6, 12)
+
+
+def truss_corner_parts(kind: str, plane: str = "flat", black: bool = True):
+    """Narożnik kratownicy (u526): ``box`` — Corner Box, ``l`` — L 90° w ułożeniu ``plane`` (``flat`` / ``down`` / ``up``); środek
+    węzła w (0, 0, 0) — jak ``trussCornerMeshes`` w CRM."""
+    if kind not in TRUSS_CORNER_KINDS:
+        raise ValueError(f"Nieznany narożnik kratownicy: {kind}.")
+    if plane not in TRUSS_CORNER_PLANES:
+        raise ValueError(f"Nieznane ułożenie narożnika: {plane}.")
+    parts = _Pieces()
+    metal = parts.of(TRUSS["black"] if black else TRUSS["silver"])
+    pins = parts.of(TRUSS["steel"])
+    if kind == "box":
+        _truss_box(metal, pins, TRUSS_CORNER["section"])
+    else:
+        _truss_l(metal, pins, TRUSS_CORNER["section"], TRUSS_CORNER["leg"], plane)
     return parts.done()
 
 
@@ -2134,6 +2252,10 @@ def truss_mesh(length: float, section: float, black: bool = True, upright: bool 
 
 def plate_mesh(kind: str) -> trimesh.Trimesh:
     return to_mesh(plate_parts(kind))
+
+
+def truss_corner_mesh(kind: str, plane: str = "flat", black: bool = True) -> trimesh.Trimesh:
+    return to_mesh(truss_corner_parts(kind, plane, black))
 
 
 def lift_mesh(height: float) -> trimesh.Trimesh:

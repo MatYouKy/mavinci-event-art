@@ -946,8 +946,14 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             struct Reply: Decodable { let items: [SceneCatalogItem] }
             guard let self, let data = try? await self.get(["op": "equipment", "q": "Quadro", "all": "1"]),
                   let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return }
-            let parts = SceneTower.parts(reply.items)
-            let cards: [SceneCatalogItem] = Array(parts.segments.values) + Array(parts.bases.values)
+            // Narożniki (u526): Corner Box i L z szukania „corner” (bez odpowiedzi — wieża bez narożników).
+            var found = reply.items
+            if let more = try? await self.get(["op": "equipment", "q": "corner", "all": "1"]),
+               let corners = try? JSONDecoder().decode(Reply.self, from: more) {
+                found += corners.items
+            }
+            let parts = SceneTower.parts(found)
+            let cards: [SceneCatalogItem] = Array(parts.segments.values) + Array(parts.bases.values) + Array(parts.corners.values)
             for entry in cards where self.catalog[entry.equipmentId] == nil { self.catalog[entry.equipmentId] = entry }
             self.towerParts = parts
         }
@@ -1219,6 +1225,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         // Kula lustrzana (u452), słupki z kordonem (u454) i telewizor (u460) wybrane jako „inny sprzęt” — od razu jako kula /
         // słupki / telewizor.
         var kind: SceneKind = chosen
+        // Narożnik kratownicy (u526): karta Corner Box albo L wybrana jako „inny sprzęt”.
+        if chosen == .prop, let card = entry?.catalog, let corner = SceneTower.cornerKind(card) {
+            add(.truss, entry: entry, at: point, preset: SceneTower.cornerPreset(corner), dropped: dropped)
+            return
+        }
         if chosen == .prop, let card = entry?.catalog {
             if SceneStructures.MirrorBall.isCard(card) {
                 kind = .mirror_ball
@@ -1307,6 +1318,14 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
         if choice.kind.equipmentKind == nil {
             add(choice.kind, entry: nil, at: point, preset: choice.preset, dropped: dropped)
+            return
+        }
+        // Narożnik kratownicy (u526): karta Corner Box / L z magazynu (bez karty — sam narożnik, poza listą sprzętu).
+        if choice.kind == .truss, let corner = SceneTower.cornerFromPreset(choice.preset) {
+            Task { @MainActor [weak self] in
+                await self?.loadTowerParts()
+                self?.add(.truss, entry: self?.towerParts?.corners[corner], at: point, preset: SceneTower.cornerPreset(corner), dropped: dropped)
+            }
             return
         }
         guard let id = choice.equipmentID, let entry = catalog[id] ?? fullCatalog.first(where: { $0.equipmentId == id }) else { return }
@@ -1860,6 +1879,22 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             var text = "Połączone w „\(name)” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia."
             // Scenografia (u523): para z najbliższych sobie elementów obu jednostek (bok do boku, góra na boku pod nią).
             let unitA = SceneGroups.clickSelection(items, a), unitB = SceneGroups.clickSelection(items, b)
+            // Kratownice (u526): złącze do złącza — przesuwana jednostka obraca się i dosuwa ścianą do złącza drugiej.
+            let itemsA = next.filter { unitA.contains($0.id) }, itemsB = next.filter { unitB.contains($0.id) }
+            if let joint = SceneTower.link(itemsA, itemsB, items: next, entry: { self.entry($0) }) {
+                let stays = Set(joint.moveB ? unitA : unitB)
+                let moved = Set(joint.moveB ? unitB : unitA).subtracting(stays)
+                if lockedAmong(moved).isEmpty {
+                    linked = SceneTower.moveUnit(next, moved, joint)
+                    let movedName = next.first(where: { $0.id == joint.id })?.name ?? ""
+                    text = "Połączone w „\(name)”: \(movedName) \(joint.text) — przesuwają się razem."
+                }
+                apply(linked)
+                selection = Set(ids)
+                workspace.succeed(text)
+                return
+            }
+            let trusses = itemsA.contains { $0.kind == .truss } && itemsB.contains { $0.kind == .truss }
             let pair = SceneScenery.closest(next.filter { unitA.contains($0.id) }, next.filter { unitB.contains($0.id) })
             if let first = pair?.0 ?? next.first(where: { $0.id == a }), let second = pair?.1 ?? next.first(where: { $0.id == b }),
                let anchor = SceneTower.anchor(first, second, entry: { self.entry($0) }) {
@@ -1879,6 +1914,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                     let movedName = linked.first(where: { $0.id == anchor.id })?.name ?? ""
                     text = "Połączone w „\(name)”: \(movedName) \(anchor.text) — przesuwają się razem."
                 }
+            } else if trusses {
+                text = "Połączone w „\(name)” bez dosunięcia — kratownice nie mają wolnych, pasujących do siebie złączy."
             }
             apply(linked)
             selection = Set(ids)

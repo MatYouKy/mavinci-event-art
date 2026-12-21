@@ -12,7 +12,7 @@
 
 import {
   AUDIENCE_EAR_M, CHAIR_ZONE_M, PASSAGE_KINDS, audienceKind, itemPassage, normalizeDegrees, sceneItemShape, seatingChairs, speakerFamily,
-  speakerIsSub, type SceneAxis, type SceneCatalogEntry, type SceneItem, type SceneKind, type VisualizationScene,
+  speakerIsSub, trussCornerOf, trussCornerPlane, type SceneAxis, type SceneCatalogEntry, type SceneItem, type SceneKind, type VisualizationScene,
 } from './visualizationScene';
 import { sceneItemSolids } from './visualizationSolids';
 
@@ -73,9 +73,11 @@ export function mirroredName(name: string): string {
 export function mirrorItem(item: SceneItem, axis: SceneAxis, id: string): SceneItem {
   const c = axisCoords(axis, item.x, item.y);
   const at = axisPoint(axis, c.along, -c.across);
+  // Narożnik L poziomo (u526): odbite ramiona to ten sam narożnik obrócony o 90° dalej.
+  const turn = trussCornerOf(item) === 'l' && trussCornerPlane(item) === 'flat' ? -90 : 0;
   return {
     ...item, id, name: mirroredName(item.name), x: at.x, y: at.y,
-    rotation: normalizeDegrees(2 * axis.rotation - item.rotation), params: { ...item.params },
+    rotation: normalizeDegrees(2 * axis.rotation - item.rotation + turn), params: { ...item.params },
   };
 }
 

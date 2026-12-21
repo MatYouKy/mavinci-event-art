@@ -67,7 +67,9 @@ enum SceneLayout {
         copy.id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16))
         copy.name = mirroredName(item.name)
         copy.x = Double(at.x); copy.y = Double(at.y)
-        copy.rotation = SceneGeometry.normalize(2 * axis.rotation - item.rotation)
+        // Narożnik L poziomo (u526): odbite ramiona to ten sam narożnik obrócony o 90° dalej.
+        let turn: Double = SceneTower.corner(item) == "l" && SceneTower.cornerPlane(item) == "flat" ? -90 : 0
+        copy.rotation = SceneGeometry.normalize(2 * axis.rotation - item.rotation + turn)
         return copy
     }
 

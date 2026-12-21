@@ -35,6 +35,7 @@ import {
   fixtureSpec, gravityPoleFor,
   MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel,
   stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type StairsCover, type TrussBase,
+  TRUSS_CORNER, trussCornerPoint, type TrussCornerKind, type TrussCornerPlane,
   TV, TV_STANDS, tvCardInches, tvFootprint, tvSpec, tvTop, type TvLibrary, type TvSpec,
 } from './visualizationStructures';
 
@@ -1086,20 +1087,41 @@ export function trussSegmentFromCard(entry: Pick<SceneCatalogEntry, 'name' | 'si
   return TRUSS_SEGMENTS.find((l) => Math.abs(l - length) < 0.005) ?? null;
 }
 
-/** Karty magazynu do wieży (u430): odcinki Quadro 290 według długości (`seg_2000` …) i podstawy według rodzaju. */
+/**
+ * Karty magazynu do wieży (u430): odcinki Quadro 290 według długości (`seg_2000` …) i podstawy według rodzaju; od u526 narożniki
+ * (Corner Box, L 90°).
+ */
 export interface TrussTowerParts {
   segments: Record<string, SceneCatalogItem>;
   bases: Partial<Record<TrussBase, SceneCatalogItem>>;
+  corners: Partial<Record<TrussCornerKind, SceneCatalogItem>>;
 }
 
-/** Karty wieży z wyników szukania „Quadro” w magazynie (także bez wymiarów na karcie); przy kilku kartach jednego rodzaju — pierwsza po nazwie. */
+/** Rodzaj narożnika z karty magazynu (u526): Corner Box albo narożnik L 90° (2-way); `null` — to nie narożnik Quadro 290. */
+export function trussCornerFromCard(card: Pick<SceneCatalogEntry, 'name' | 'model'>): TrussCornerKind | null {
+  const text = `${card.name} ${card.model ?? ''}`.toLowerCase();
+  if (/deco|dt\s?24/.test(text)) return null;
+  if (/corner\s*-?\s*box|box\s*-?\s*corner|st34b?-?box|narożnik\w*\s+box/.test(text)) return 'box';
+  if (/\bl[\s-]*corner\b|narożnik\w*\s+l\b|al34c21/.test(text)) return 'l';
+  return null;
+}
+
+/**
+ * Karty wieży i narożników z wyników szukania „Quadro” i „corner” w magazynie (także bez wymiarów na karcie); przy kilku kartach
+ * jednego rodzaju — pierwsza po nazwie.
+ */
 export function trussTowerParts(items: SceneCatalogItem[]): TrussTowerParts {
-  const out: TrussTowerParts = { segments: {}, bases: {} };
+  const out: TrussTowerParts = { segments: {}, bases: {}, corners: {} };
   for (const item of [...items].sort((a, b) => a.catalog.name.localeCompare(b.catalog.name, 'pl'))) {
     const length = trussSegmentFromCard(item.catalog);
     if (length !== null) {
       const key = towerSegmentKey(length);
       if (!out.segments[key]) out.segments[key] = item;
+      continue;
+    }
+    const corner = trussCornerFromCard(item.catalog);
+    if (corner) {
+      if (!out.corners[corner]) out.corners[corner] = item;
       continue;
     }
     const base = trussBaseFromName(item.catalog.name);
@@ -1108,11 +1130,229 @@ export function trussTowerParts(items: SceneCatalogItem[]): TrussTowerParts {
   return out;
 }
 
+// MARK: Narożniki i złącza kratownicy (u526)
+
+/** Narożniki w palecie i panelu: Corner Box Stageworx ST34B-Box i narożnik L Alustage AL34C21 (`TRUSS_CORNER`). */
+export const TRUSS_CORNER_KINDS: { value: TrussCornerKind; label: string; detail: string }[] = [
+  { value: 'box', label: 'Narożnik Corner Box', detail: 'sześcian 29 × 29 × 29 cm, złącza z 6 stron' },
+  { value: 'l', label: 'Narożnik L 90°', detail: 'ramiona 50 × 50 cm, przekrój 29 cm' },
+];
+export const TRUSS_CORNER_PLANES: { value: TrussCornerPlane; label: string }[] = [
+  { value: 'flat', label: 'Poziomo — rama' },
+  { value: 'down', label: 'Pionowo — ramię w dół (na wieżę)' },
+  { value: 'up', label: 'Pionowo — ramię w górę' },
+];
+/** Preset palety narożnika (`corner-box`, `corner-l`). */
+export const trussCornerPreset = (kind: TrussCornerKind) => `corner-${kind}`;
+export const trussCornerFromPreset = (preset: string | null): TrussCornerKind | null => (preset === 'corner-box' ? 'box' : preset === 'corner-l' ? 'l' : null);
+
+/** Narożnik kratownicy (`params.corner`); `null` — odcinki w linii albo wieża. */
+export const trussCornerOf = (item: Pick<SceneItem, 'kind' | 'params'>): TrussCornerKind | null =>
+  (item.kind === 'truss' && (item.params.corner === 'box' || item.params.corner === 'l') ? item.params.corner : null);
+/** Ułożenie narożnika L (`params.corner_plane`); Corner Box — zawsze `flat`. */
+export const trussCornerPlane = (item: Pick<SceneItem, 'kind' | 'params'>): TrussCornerPlane => {
+  const plane = item.params.corner_plane;
+  return trussCornerOf(item) === 'l' && (plane === 'down' || plane === 'up') ? plane : 'flat';
+};
+/** Odległość ściany złącza od środka węzła [m]: Corner Box — pół boku, L — ramię bez pół przekroju. */
+export const trussCornerReach = (kind: TrussCornerKind) => (kind === 'box' ? TRUSS_CORNER.box / 2 : TRUSS_CORNER.leg - TRUSS_CORNER.section / 2);
+
+/** Obrys narożnika w układzie elementu [m]: w rzucie (x — w przód, y — w lewo) i w pionie względem `item.z` (środek węzła). */
+export function trussCornerBounds(kind: TrussCornerKind, plane: TrussCornerPlane) {
+  const h = TRUSS_CORNER.section / 2;
+  if (kind === 'box') {
+    const b = TRUSS_CORNER.box / 2;
+    return { x0: -b, x1: b, y0: -b, y1: b, z0: -b, z1: b };
+  }
+  const f = trussCornerReach('l');
+  if (plane === 'down') return { x0: -h, x1: f, y0: -h, y1: h, z0: -f, z1: h };
+  if (plane === 'up') return { x0: -h, x1: f, y0: -h, y1: h, z0: -h, z1: f };
+  return { x0: -h, x1: f, y0: -h, y1: f, z0: -h, z1: h };
+}
+
+/** Nazwa nowego narożnika bez karty w magazynie. */
+export const trussCornerLabel = (kind: TrussCornerKind) => TRUSS_CORNER_KINDS.find((k) => k.value === kind)!.label;
+
+/**
+ * Złącze kratownicy (u526): środek ściany złącza (4 gniazda stożkowe) i kierunek na zewnątrz — w układzie rzutu. Kratownica
+ * w linii — dwa końce, wieża — wierzch bez płyty 31 × 31 i spód bez podstawy, Corner Box — 6 ścian, L — końce obu ramion.
+ */
+export interface TrussJoint { x: number; y: number; z: number; nx: number; ny: number; nz: number }
+
+/** Złącza elementu kratownicy w układzie rzutu; inne elementy — bez złączy. */
+export function trussJoints(item: SceneItem, entry: SceneCatalogEntry | null): TrussJoint[] {
+  if (item.kind !== 'truss') return [];
+  const r = (item.rotation * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  const at = (lx: number, ly: number, lz: number, nx: number, ny: number, nz: number): TrussJoint => ({
+    x: item.x + lx * c - ly * s, y: item.y + lx * s + ly * c, z: item.z + lz, nx: nx * c - ny * s, ny: nx * s + ny * c, nz,
+  });
+  const corner = trussCornerOf(item);
+  if (corner === 'box') {
+    const d = trussCornerReach('box');
+    return [at(d, 0, 0, 1, 0, 0), at(-d, 0, 0, -1, 0, 0), at(0, d, 0, 0, 1, 0), at(0, -d, 0, 0, -1, 0), at(0, 0, d, 0, 0, 1), at(0, 0, -d, 0, 0, -1)];
+  }
+  if (corner === 'l') {
+    const d = trussCornerReach('l');
+    const [bx, by, bz] = trussCornerPoint(trussCornerPlane(item), 0, 1, 0);
+    return [at(d, 0, 0, 1, 0, 0), at(bx * d, by * d, bz * d, bx, by, bz)];
+  }
+  const size = entry?.size_m ?? DEFAULT_SIZE;
+  if (isTrussTower(item)) {
+    const tower = trussTower(item.params, size.d);
+    const out: TrussJoint[] = [];
+    if (!tower.base) out.push(at(0, 0, 0, 0, 0, -1));
+    if (!tower.top) out.push(at(0, 0, trussTowerHeight(tower), 0, 0, 1));
+    return out;
+  }
+  const half = (Math.max(1, Math.round(num(item.params.count, 4))) * size.d) / 2;
+  return [at(0, half, 0, 0, 1, 0), at(0, -half, 0, 0, -1, 0)];
+}
+
+/** Przyciąganie złączy przy przesuwaniu: najdalej tyle [m] między złączami (w rzucie albo w przestrzeni). */
+export const TRUSS_SNAP = 0.3;
+/** Złącza stykają się: środki ścian bliżej niż 1 cm, kierunki przeciwne. */
+const JOINT_TOUCH = 0.01;
+const touching = (a: TrussJoint, b: TrussJoint) =>
+  Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < JOINT_TOUCH && a.nx * b.nx + a.ny * b.ny + a.nz * b.nz < -0.99;
+
+/** Wolne złącza kratownic sceny (bez elementów `skip`): żadne inne złącze nie przylega do nich ścianą. */
+export function freeTrussJoints(
+  items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null, skip: ReadonlySet<string> = new Set(),
+): { item: SceneItem; joint: TrussJoint; index: number }[] {
+  const all = items.filter((i) => i.kind === 'truss' && !skip.has(i.id))
+    .flatMap((item) => trussJoints(item, entryOf(item)).map((joint, index) => ({ item, joint, index })));
+  return all.filter((a) => !all.some((b) => b.item.id !== a.item.id && touching(a.joint, b.joint)));
+}
+
+/** Ułożenie elementu kratownicy po dopasowaniu złącza: położenie, kierunek i obrót względem poprzedniego [°]. */
+export interface TrussFit { x: number; y: number; z: number; rotation: number; turn: number }
+
+/**
+ * Dopasowanie złącza `index` elementu do złącza `target` innego elementu (ściana do ściany, u526): obrót wokół pionu — złącza poziome
+ * kierunkami przeciw sobie, pionowe (wierzch wieży, spód i wierzch Corner Box, pionowe ramię L) z przekrojem w linii z drugim
+ * elementem (co 90°) — i przesunięcie. `null` — złącza nie pasują (poziome do pionowego albo zwrócone w tę samą stronę).
+ */
+export function trussFit(
+  item: SceneItem, index: number, target: TrussJoint, targetRotation: number, entry: SceneCatalogEntry | null,
+): TrussFit | null {
+  const own = trussJoints(item, entry)[index];
+  if (!own) return null;
+  const level = (j: TrussJoint) => Math.abs(j.nz) < 1e-6;
+  let turn: number;
+  if (level(own) && level(target)) {
+    turn = ((Math.atan2(-target.ny, -target.nx) - Math.atan2(own.ny, own.nx)) * 180) / Math.PI;
+  } else if (Math.abs(own.nz) > 0.999 && Math.abs(target.nz) > 0.999 && own.nz * target.nz < 0) {
+    const d = targetRotation - item.rotation;
+    turn = d - 90 * Math.round(d / 90);
+  } else {
+    return null;
+  }
+  const rotation = normalizeDegrees(item.rotation + normalizeDegrees(turn));
+  const turned = trussJoints({ ...item, rotation }, entry)[index];
+  return {
+    x: round(item.x + target.x - turned.x), y: round(item.y + target.y - turned.y), z: round(item.z + target.z - turned.z),
+    rotation, turn: normalizeDegrees(rotation - item.rotation),
+  };
+}
+
+/**
+ * Przyciąganie przy przesuwaniu (u526, jak w Capture): element kratownicy w ułożeniu z przeciągnięcia (`item`) dosuwa się złączem do
+ * najbliższego wolnego złącza innej kratownicy — do `TRUSS_SNAP` (`plan` — w rzucie, przy przesuwaniu po podłodze), z obrotem
+ * najwyżej o 45°. Wieża zostaje na swojej wysokości (stoi na podłodze albo scenie). `null` — nic w pobliżu.
+ */
+export function trussSnap(
+  item: SceneItem, items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null, plan: boolean,
+): TrussFit | null {
+  if (item.kind !== 'truss') return null;
+  const entry = entryOf(item);
+  const own = trussJoints(item, entry);
+  if (!own.length) return null;
+  const tower = isTrussTower(item);
+  let best: { gap: number; fit: TrussFit } | null = null;
+  for (const target of freeTrussJoints(items, entryOf, new Set([item.id]))) {
+    own.forEach((j, index) => {
+      const t = target.joint;
+      const gap = plan || tower ? Math.hypot(t.x - j.x, t.y - j.y) : Math.hypot(t.x - j.x, t.y - j.y, t.z - j.z);
+      if (gap > TRUSS_SNAP) return;
+      const fit = trussFit(item, index, t, target.item.rotation, entry);
+      if (!fit || Math.abs(fit.turn) > 45 + 1e-9) return;
+      if (!best || gap < best.gap - 1e-9 || (gap <= best.gap + 1e-9 && Math.abs(fit.turn) < Math.abs(best.fit.turn))) best = { gap, fit };
+    });
+  }
+  const found = best as { gap: number; fit: TrussFit } | null;
+  if (!found) return null;
+  return tower ? { ...found.fit, z: item.z } : found.fit;
+}
+
+/**
+ * Łączenie kratownic przy szybkim łączeniu (u526): przesuwana jednostka (element z grupą) obraca się wokół elementu `id`
+ * (punkt `px`, `py`) o `turn` [°] i przesuwa o `dx`, `dy`, `dz`.
+ */
+export interface TrussLink { moveB: boolean; id: string; turn: number; px: number; py: number; dx: number; dy: number; dz: number; text: string }
+
+/**
+ * Szybkie łączenie dwóch jednostek z kratownicami (u526): najbliższa para wolnych, pasujących złączy — złącze jednej jednostki
+ * dosuwa się ścianą do złącza drugiej. Zostaje na miejscu jednostka z wieżą (stoi na podłodze); gdy obie mają wieże albo żadna —
+ * przesuwa się mniejsza (przy równych — druga). Przesuwana jednostka z wieżą nie zmienia wysokości — różnica w opisie. `null` —
+ * w którejś jednostce nie ma kratownicy albo żadne wolne złącza nie pasują.
+ */
+export function trussLink(
+  unitA: SceneItem[], unitB: SceneItem[], items: SceneItem[], entryOf: (item: SceneItem) => SceneCatalogEntry | null,
+): TrussLink | null {
+  if (!unitA.some((i) => i.kind === 'truss') || !unitB.some((i) => i.kind === 'truss')) return null;
+  const groundedA = unitA.some(isTrussTower);
+  const groundedB = unitB.some(isTrussTower);
+  const moveB = groundedA !== groundedB ? groundedA : unitB.length <= unitA.length;
+  const moving = new Set((moveB ? unitB : unitA).map((i) => i.id));
+  const fixed = new Set((moveB ? unitA : unitB).map((i) => i.id));
+  const grounded = moveB ? groundedB : groundedA;
+  const free = freeTrussJoints(items, entryOf);
+  let best: { gap: number; fit: TrussFit; item: SceneItem; target: SceneItem } | null = null;
+  for (const own of free.filter((f) => moving.has(f.item.id))) {
+    for (const target of free.filter((f) => fixed.has(f.item.id))) {
+      const j = own.joint;
+      const t = target.joint;
+      const fit = trussFit(own.item, own.index, t, target.item.rotation, entryOf(own.item));
+      if (!fit) continue;
+      const gap = Math.hypot(t.x - j.x, t.y - j.y, t.z - j.z);
+      if (!best || gap < best.gap - 1e-9 || (gap <= best.gap + 1e-9 && Math.abs(fit.turn) < Math.abs(best.fit.turn))) {
+        best = { gap, fit, item: own.item, target: target.item };
+      }
+    }
+  }
+  const found = best as { gap: number; fit: TrussFit; item: SceneItem; target: SceneItem } | null;
+  if (!found) return null;
+  const { fit, item, target } = found;
+  const dz = grounded ? 0 : round(fit.z - item.z);
+  const off = grounded ? round(fit.z - item.z) : 0;
+  const text = `złączem do „${target.name}”${Math.abs(off) > 0.005
+    ? ` (złącza ${round(Math.abs(off), 2).toLocaleString('pl-PL')} m od siebie w pionie — zmień odcinki wieży)` : ''}`;
+  return { moveB, id: item.id, turn: fit.turn, px: item.x, py: item.y, dx: round(fit.x - item.x), dy: round(fit.y - item.y), dz, text };
+}
+
+/** Przesunięcie elementów `ids` po łączeniu kratownic (`TrussLink`): obrót wokół punktu, potem przesunięcie — położenia co 1 mm. */
+export function moveTrussUnit(items: SceneItem[], ids: ReadonlySet<string>, link: TrussLink): SceneItem[] {
+  const t = (link.turn * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  return items.map((i) => {
+    if (!ids.has(i.id)) return i;
+    const ox = i.x - link.px;
+    const oy = i.y - link.py;
+    return {
+      ...i, x: round(link.px + ox * c - oy * s + link.dx), y: round(link.py + ox * s + oy * c + link.dy), z: round(i.z + link.dz),
+      rotation: link.turn ? normalizeDegrees(i.rotation + link.turn) : i.rotation,
+    };
+  });
+}
+
 /**
  * Kotwiczenie przy szybkim łączeniu (u430): lampa stojąca, element dekoracji albo rekwizyt staje na środku wierzchu wieży;
- * urządzenie wiszące — pod kratownicą poziomą, na bliższej dolnej rurze, w obrębie odcinków; stojące — na niej; głośnik — na wierzchu
- * sztycy w subwooferze (u438); scenografia (u523) — bok przy boku, góra nad ekranem na wierzchu boku. Przesunięcie dla elementu
- * (całej jego grupy) albo `null`.
+ * urządzenie wiszące — pod kratownicą poziomą, na bliższej dolnej rurze, w obrębie odcinków; stojące — na niej; przy narożniku
+ * (u526) — na środku węzła, na wierzchu albo pod spodem; głośnik — na wierzchu sztycy w subwooferze (u438); scenografia (u523) — bok
+ * przy boku, góra nad ekranem na wierzchu boku. Przesunięcie dla elementu (całej jego grupy) albo `null`. Dwie kratownice — `trussLink`.
  */
 export function linkAnchor(
   a: SceneItem, b: SceneItem, entryOf: (item: SceneItem) => SceneCatalogEntry | null,
@@ -1145,6 +1385,13 @@ export function linkAnchor(
       const dz = round(z - other.z);
       return dx || dy || dz ? { id: other.id, dx, dy, dz, text } : null;
     };
+    // Narożnik (u526): na środku węzła — stojące na wierzchu, wiszące pod spodem.
+    const corner = trussCornerOf(truss);
+    if (corner) {
+      const b = trussCornerBounds(corner, trussCornerPlane(truss));
+      const z = truss.z + (mount === 'hanging' ? b.z0 : b.z1);
+      return move(truss.x, truss.y, z, `${mount === 'hanging' ? 'pod narożnikiem' : 'na narożniku'} (${round(z, 2).toLocaleString('pl-PL')} m)`);
+    }
     if (isTrussTower(truss)) {
       if (mount !== 'standing') return null;
       const top = truss.z + trussTowerHeight(trussTower(truss.params, size.d));
@@ -1558,6 +1805,14 @@ export function newSceneItem(
       name = 'Ekran LED';
       break;
     case 'truss': {
+      // Narożnik (u526): Corner Box albo L 90° (poziomo) na wysokości kratownicy — karta z magazynu albo bez karty.
+      const corner = trussCornerFromPreset(preset);
+      if (corner) {
+        params.corner = corner;
+        z = 3.5;
+        name = entry?.catalog.name || trussCornerLabel(corner);
+        break;
+      }
       // Wieża (u430): jeden odcinek z karty stojący na podstawie aluminiowej 60 × 60 cm (karty podstawy dokłada edytor).
       const segment = preset === 'tower' && entry ? trussSegmentFromCard(entry.catalog) : null;
       if (preset === 'tower') {
@@ -2232,6 +2487,12 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       break;
     }
     case 'truss': {
+      // Narożnik (u526): obrys ramion (L) albo sześcianu w rzucie.
+      const corner = trussCornerOf(item);
+      if (corner) {
+        ({ x0, x1, y0, y1 } = trussCornerBounds(corner, trussCornerPlane(item)));
+        break;
+      }
       if (isTrussTower(item)) {
         const half = trussTowerSide(trussTower(p, size.d), size.w) / 2;
         x0 = -half; x1 = half; y0 = -half; y1 = half;
@@ -2384,6 +2645,12 @@ export function surfaceTop(x: number, y: number, items: SceneItem[], exceptId: s
         if (lx <= 0 && lx >= -num(p.depth, 4) && Math.abs(ly) <= num(p.width, 6) / 2) h = num(p.height, 0.4);
         break;
       case 'truss': {
+        // Wierzch narożnika (u526): nad węzłem (29 × 29 cm).
+        const corner = trussCornerOf(item);
+        if (corner) {
+          if (Math.abs(lx) <= TRUSS_CORNER.section / 2 && Math.abs(ly) <= TRUSS_CORNER.section / 2) h = item.z + trussCornerBounds(corner, trussCornerPlane(item)).z1;
+          break;
+        }
         // Wierzch wieży (u430): płyta 31 × 31 cm albo przekrój kratownicy (29 × 29 cm).
         if (!isTrussTower(item)) break;
         const tower = trussTower(p);
@@ -2413,7 +2680,11 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
   switch (item.kind) {
     case 'stage': return num(p.height, 0.4);
     case 'led_wall': return item.z + num(p.rows, 5) * size.h;
-    case 'truss': return isTrussTower(item) ? item.z + trussTowerHeight(trussTower(p, size.d)) : item.z + size.w / 2;
+    case 'truss': {
+      const corner = trussCornerOf(item);
+      if (corner) return item.z + trussCornerBounds(corner, trussCornerPlane(item)).z1;
+      return isTrussTower(item) ? item.z + trussTowerHeight(trussTower(p, size.d)) : item.z + size.w / 2;
+    }
     case 'lift': return num(p.height, 3.35);
     case 'speaker': {
       // Meyer Sound: góra brył, ramy i uchwytów z olinowania (`visualizationMeyer.ts`); sztyca w gnieździe (u438) — jej wierzch.
@@ -2488,7 +2759,11 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     const equipmentId = v.equipmentId == null || v.equipmentId === '' ? null : String(v.equipmentId);
     if (equipmentId !== null && !UUID.test(equipmentId)) return { scene: null, error: 'Nieprawidłowy sprzęt w scenie.' };
     const info = sceneKindInfo(kind);
-    if (info.equipmentKind !== null && equipmentId === null) return { scene: null, error: `${info.label}: wybierz sprzęt z magazynu.` };
+    // Narożnik kratownicy (u526) — także bez karty w magazynie (bryła z parametrów).
+    const cornerParam = kind === 'truss' && v.params && typeof v.params === 'object' ? (v.params as Record<string, unknown>).corner : undefined;
+    if (info.equipmentKind !== null && equipmentId === null && cornerParam !== 'box' && cornerParam !== 'l') {
+      return { scene: null, error: `${info.label}: wybierz sprzęt z magazynu.` };
+    }
     const coords = ['x', 'y', 'z', 'rotation', 'tilt'].map((key) => Number(v[key] ?? 0));
     if (coords.some((n) => !Number.isFinite(n) || Math.abs(n) > COORD_LIMIT)) return { scene: null, error: 'Położenie elementu poza zakresem.' };
     const [x, y, z, rotation, tilt] = coords;
@@ -2650,6 +2925,18 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         params.base_id = source.base_id;
       }
       if (source.top_plate !== undefined) params.top_plate = source.top_plate === true;
+      // Narożnik (u526): Corner Box albo L 90° z ułożeniem — bez odcinków i wieży.
+      if (source.corner !== undefined && source.corner !== null && source.corner !== '') {
+        if (source.corner !== 'box' && source.corner !== 'l') return { scene: null, error: `${info.label}: nieznany narożnik.` };
+        params.corner = source.corner;
+        for (const key of Object.keys(params)) {
+          if (key === 'count' || key === 'upright' || key === 'top_plate' || /^(horizon|seg_|base)/.test(key)) delete params[key];
+        }
+        if (source.corner_plane !== undefined && source.corner_plane !== null && source.corner_plane !== '') {
+          if (!TRUSS_CORNER_PLANES.some((o) => o.value === source.corner_plane)) return { scene: null, error: `${info.label}: nieznane ułożenie narożnika.` };
+          if (source.corner === 'l' && source.corner_plane !== 'flat') params.corner_plane = source.corner_plane as string;
+        }
+      }
     }
     if (kind === 'mirror_ball') {
       // Kula lustrzana (u452): średnica bez karty, silnik.
@@ -3080,7 +3367,8 @@ export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<
     let n = 1;
     if (item.kind === 'speaker') n = num(p.count, 1);
     if (item.kind === 'led_wall') n = num(p.cols, 8) * num(p.rows, 5);
-    if (item.kind === 'truss') n = num(p.count, 4);
+    // Narożnik (u526) — sztuka karty; odcinki w linii — liczba odcinków.
+    if (item.kind === 'truss') n = trussCornerOf(item) ? 1 : num(p.count, 4);
     // Słupki z kordonem (u454): każdy słupek z kordonem — sztuka karty.
     if (item.kind === 'stanchion') n = stanchionOf(item).count;
     if (item.kind === 'stage') {
@@ -3234,7 +3522,9 @@ export function cadScene(
     }
     // Słupki z kordonem (u454), telewizor (u460) i meble (u471): bryła z parametrów — karta bez wymiarów dostaje wymiary słupka
     // (typowe), obudowy telewizora z przekątnej albo mebla (typowe; parawan Vonyx — z karty producenta).
-    const own = item.kind === 'stanchion' || item.kind === 'tv' || item.kind === 'furniture' || item.kind === 'attraction';
+    // Narożnik kratownicy (u526) — bryła z parametrów (karta L bez wymiarów).
+    const corner = trussCornerOf(item);
+    const own = item.kind === 'stanchion' || item.kind === 'tv' || item.kind === 'furniture' || item.kind === 'attraction' || corner !== null;
     if (entry && !entry.size_m && !own) {
       problems.push(`${item.name}: na karcie sprzętu brakuje wymiarów — pominięty.`);
       continue;
@@ -3248,7 +3538,9 @@ export function cadScene(
           ...cadCatalogFields(entry, models),
           size_m: tv ? { w: tv.w, d: tv.d, h: tv.h } : furniture ? { w: round(furniture.w, 3), d: round(Math.max(0.01, furniture.d), 3), h: round(furniture.h, 3) }
             : attraction ? { w: round(attraction.w, 3), d: round(attraction.d, 3), h: round(attraction.h, 3) }
-              : { w: STANCHION.base, d: STANCHION.base, h: STANCHION.height },
+              : corner === 'box' ? { w: TRUSS_CORNER.box, d: TRUSS_CORNER.box, h: TRUSS_CORNER.box }
+                : corner === 'l' ? { w: TRUSS_CORNER.leg, d: TRUSS_CORNER.leg, h: TRUSS_CORNER.section }
+                  : { w: STANCHION.base, d: STANCHION.base, h: STANCHION.height },
         }
         : cadCatalogFields(entry, models);
     }
@@ -3289,6 +3581,11 @@ export function cadScene(
         Object.assign(params, { cols: num(p.cols, 8), rows: num(p.rows, 5) });
         break;
       case 'truss': {
+        // Narożnik (u526): Corner Box albo L 90° z ułożeniem — środek węzła w `z`.
+        if (corner) {
+          Object.assign(params, { corner, ...(corner === 'l' ? { plane: trussCornerPlane(item) } : {}), section: TRUSS_CORNER.section, black: true });
+          break;
+        }
         const section = entry!.size_m!.w;
         if (!isTrussTower(item)) {
           Object.assign(params, { segments: Array(num(p.count, 4)).fill(entry!.key), section, black: true });

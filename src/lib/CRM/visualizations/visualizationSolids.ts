@@ -8,7 +8,8 @@
 import {
   CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, mirrorBallDiameter, mirrorBallMotorOf, roomBounds, sceneKindInfo,
   seatingChairs, speakerCabinets, speakerLaid, speakerPole,
-  speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussTower,
+  speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussCornerOf,
+  trussCornerPlane, trussTower,
   trussHorizon, tvOf, itemGraphic, itemSpan, itemSpanGaps, type SceneCatalogEntry, type SceneFloor, type ScreenSpan,
   type SceneItem, type SceneRoom, type SpeakerCabinet, TABLE_HEIGHT_M, standSupport, surfaceTop,
 } from './visualizationScene';
@@ -23,7 +24,7 @@ import { QSC_KS_SIDE } from './visualizationQsc';
 import {
   DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, horizonMeshes, liftMeshes, mirrorBallMeshes, poleMeshes, stairsMeshes, stanchionMeshes,
   stanchionOf, standMeshes, trussMeshes, type StairsCover,
-  trussTowerMeshes, tvMeshes, tvScreenRect,
+  trussCornerMeshes, trussTowerMeshes, tvMeshes, tvScreenRect,
 } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { furnitureMeshes, furnitureOf } from './visualizationFurniture';
@@ -223,6 +224,12 @@ export function sceneItemSolids(
       break;
     }
     case 'truss': {
+      // Narożnik (u526): Corner Box albo L 90° w ułożeniu — środek węzła na wysokości `item.z`.
+      const corner = trussCornerOf(item);
+      if (corner) {
+        parts(trussCornerMeshes(corner, trussCornerPlane(item)), 0, 0, item.z);
+        break;
+      }
       // Wieża (u430): podstawa na wysokości `item.z`, odcinki pionowo jeden na drugim, płyta 31 × 31 cm na górze.
       if (isTrussTower(item)) {
         const tower = trussTower(p, size.d);

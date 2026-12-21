@@ -866,8 +866,20 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
 
     if item.kind == "truss":
         section = _num(p.get("section", 0.29), "section")
-        segments = p["segments"]
         color = COLORS["truss_black"] if p.get("black") else COLORS["truss"]
+        corner = p.get("corner")
+        if corner is not None:
+            # Narożnik (u526, structures.py): Corner Box albo L 90° w ułożeniu ``plane`` — środek węzła w ``item.z``.
+            plane = p.get("plane", "flat")
+            if corner not in structures.TRUSS_CORNER_KINDS or plane not in structures.TRUSS_CORNER_PLANES:
+                raise ValueError(f"{item.name}: corner musi być 'box' albo 'l', plane — 'flat', 'down' albo 'up'.")
+            plane = plane if corner == "l" else "flat"
+            key = geo.register(_key("truss_corner", corner, plane, bool(p.get("black"))),
+                               lambda: structures.truss_corner_mesh(corner, plane, bool(p.get("black"))))
+            label = entry.label() if entry else ("Narożnik Corner Box 29 × 29 cm" if corner == "box" else "Narożnik L 90° 50 × 50 cm")
+            part(label, np.eye(4), key, mvr="Truss", color=color, catalog=item.catalog)
+            return out
+        segments = p["segments"]
         if p.get("upright"):
             # Wieża (u430): podstawa w Z = 0 elementu (``item.z`` — podłoga albo scena), odcinki pionowo od dołu, płyta 31 × 31 na górze.
             floor_plate = p.get("base") if p.get("base") in structures.TRUSS_PLATES and p.get("base") != "top" else None

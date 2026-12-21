@@ -518,6 +518,126 @@ enum SceneStructures {
         }
     }
 
+    // MARK: Narożniki kratownicy (u526)
+
+    /// Narożniki Quadro 290 z magazynu (karty producentów) — jak `TRUSS_CORNER` / `trussCornerMeshes` w CRM: Corner Box Stageworx
+    /// ST34B-Box (sześcian 29 × 29 × 29 cm: 12 rur Ø50 na krawędziach, w każdej ścianie 4 gniazda złączy ze sworzniami i diagonala)
+    /// i L Alustage AL34C21 (QUAD 290 2-way 90°, 500 × 500 × 290 mm: ramiona po 50 cm od zewnętrznego narożnika, zgięcia rur ze
+    /// spawem, w węźle słupki, poprzeczki i diagonala, przy końcach ramion poprzeczki i gniazda złączy). Środek bryły — węzeł
+    /// (przecięcie osi ramion, w połowie wysokości przekroju).
+    static let cornerSection = 0.29, cornerBox = 0.29, cornerLeg = 0.5
+
+    /// Punkt narożnika L w ułożeniu (`flat`, `down`, `up` — obrót wokół osi x): ramię A wzdłuż x zostaje, ramię B (wzdłuż y) — w dół
+    /// albo w górę.
+    static func cornerPoint(_ plane: String, _ x: Double, _ y: Double, _ z: Double) -> SIMD3<Double> {
+        switch plane {
+        case "down": return SIMD3(x, z, -y)
+        case "up": return SIMD3(x, -z, y)
+        default: return SIMD3(x, y, z)
+        }
+    }
+
+    /// Przęsła diagonali na odcinku `span` między poprzeczkami (jak `trussBays`).
+    private static func cornerBays(_ span: Double, _ section: Double) -> Int {
+        let spacing = Swift.max(0.05, section - 2 * chord)
+        return span > 0.05 ? Swift.max(1, Int((span / spacing + 0.5).rounded(.down))) : 0
+    }
+
+    /// Corner Box: 12 rur na krawędziach z gniazdami złączy na obu końcach i jedna diagonala na każdej ścianie.
+    private static func trussBox(_ metal: Piece, _ pins: Piece, _ S: Double) {
+        let c = S / 2 - chord, h = S / 2
+        let sl = Swift.min(sleeveLength, S / 4)
+        // Punkt: `a` wzdłuż osi `k`, `u` i `v` wzdłuż dwóch kolejnych osi.
+        func at(_ k: Int, _ a: Double, _ u: Double, _ v: Double) -> SIMD3<Double> {
+            var p = SIMD3<Double>(0, 0, 0)
+            p[k] = a
+            p[(k + 1) % 3] = u
+            p[(k + 2) % 3] = v
+            return p
+        }
+        let corners: [(Double, Double)] = [(-c, -c), (c, -c), (c, c), (-c, c)]
+        for k in 0..<3 {
+            for (u, v) in corners {
+                metal.frustum(at(k, -h + sl, u, v), at(k, h - sl, u, v), chord, chord, 12, caps: false)
+                for end in [-1.0, 1.0] {
+                    metal.frustum(at(k, end * h, u, v), at(k, end * (h - sl), u, v), sleeve, sleeve, 12, caps: true)
+                    let a = end * (h - Swift.min(pinFrom, sl / 2))
+                    pins.frustum(at(k, a, u - sleeve - 0.012, v), at(k, a, u + sleeve + 0.012, v), pin, pin, 6, caps: true)
+                }
+            }
+            // Ściany prostopadłe do osi `k`: diagonala od węzła do węzła, na przeciwległych ścianach w drugą stronę.
+            for side in [-1.0, 1.0] {
+                metal.frustum(at(k, side * c, -c, -side * c), at(k, side * c, c, side * c), brace, brace, 6, caps: false)
+            }
+        }
+    }
+
+    /// Narożnik L (ułożenie `plane`): ramiona A (wzdłuż x) i B (wzdłuż y) od węzła do ścian złączy w odległości `leg − S/2`.
+    private static func trussL(_ metal: Piece, _ pins: Piece, _ S: Double, _ leg: Double, _ plane: String) {
+        let c = S / 2 - chord, f = leg - S / 2, sl = sleeveLength
+        func p(_ x: Double, _ y: Double, _ z: Double) -> SIMD3<Double> { cornerPoint(plane, x, y, z) }
+        // Punkt ramienia `axis` (0 — A, 1 — B): `a` wzdłuż, `u` w poprzek (minus — strona zewnętrzna), `z` w pionie przekroju.
+        func arm(_ axis: Int, _ a: Double, _ u: Double, _ z: Double) -> SIMD3<Double> { axis == 0 ? p(a, u, z) : p(u, a, z) }
+        let corners: [(Double, Double)] = [(-c, -c), (c, -c), (c, c), (-c, c)]
+        let end = f - endBrace
+        let bays = cornerBays(end - c, S)
+        for axis in 0..<2 {
+            for (u, z) in corners {
+                // Rura zewnętrzna od zgięcia zewnętrznego, wewnętrzna — od wewnętrznego.
+                metal.frustum(arm(axis, u < 0 ? -c : c, u, z), arm(axis, f - sl, u, z), chord, chord, 12, caps: false)
+                metal.frustum(arm(axis, f, u, z), arm(axis, f - sl, u, z), sleeve, sleeve, 12, caps: true)
+                let a = f - Swift.min(pinFrom, sl / 2)
+                pins.frustum(arm(axis, a, u - sleeve - 0.012, z), arm(axis, a, u + sleeve + 0.012, z), pin, pin, 6, caps: true)
+            }
+            // Poprzeczki przy końcu ramienia, diagonale na jego ścianach — od poprzeczek węzła (`a = c`) do poprzeczek końca, w zygzak.
+            for k in 0..<4 {
+                let (u0, z0) = corners[k], (u1, z1) = corners[(k + 1) % 4]
+                metal.frustum(arm(axis, end, u0, z0), arm(axis, end, u1, z1), brace, brace, 6, caps: false)
+            }
+            if bays > 0 {
+                let step = (end - c) / Double(bays)
+                for face in 0..<4 {
+                    let fa = face, fb = (face + 1) % 4
+                    for k in 0..<bays {
+                        let (pp, qq) = (k + face) % 2 == 0 ? (fa, fb) : (fb, fa)
+                        metal.frustum(arm(axis, c + Double(k) * step, corners[pp].0, corners[pp].1),
+                                      arm(axis, c + Double(k + 1) * step, corners[qq].0, corners[qq].1), brace, brace, 6, caps: false)
+                    }
+                }
+            }
+        }
+        // Węzeł: słupki w czterech narożnikach przekroju, poprzeczki początku obu ramion i diagonala od zgięcia zewnętrznego
+        // do wewnętrznego (góra i dół).
+        for (x, y) in corners { metal.frustum(p(x, y, -c), p(x, y, c), brace, brace, 6, caps: false) }
+        for z in [-c, c] {
+            metal.frustum(p(c, -c, z), p(c, c, z), brace, brace, 6, caps: false)
+            metal.frustum(p(-c, c, z), p(c, c, z), brace, brace, 6, caps: false)
+            metal.frustum(p(-c, -c, z), p(c, c, z), brace, brace, 6, caps: false)
+        }
+        // Zgięcia rur (zewnętrzne i wewnętrzne, góra i dół) — spaw jak kula średnicy rury.
+        let up = p(0, 0, 1)
+        for (x, y) in [(-c, -c), (c, c)] {
+            for z in [-c, c] { metal.sphere(p(x, y, z), up, chord, 6, 12) }
+        }
+    }
+
+    /// Narożnik kratownicy (u526) w układzie elementu: środek węzła w (0, 0, 0); `kind` — `box` albo `l`, `plane` — ułożenie L.
+    static func trussCorner(kind: String, plane: String, black: Bool = true) -> [StructureMesh] {
+        let laid = kind == "l" ? plane : "flat"
+        let key = "\(kind):\(laid):\(black ? 1 : 0)"
+        return cached("corner:\(key)") {
+            let parts = Pieces("prop:corner:\(key)")
+            let metal = parts.of(black ? trussBlack : trussSilver)
+            let pins = parts.of(trussSteel)
+            if kind == "box" {
+                trussBox(metal, pins, cornerSection)
+            } else {
+                trussL(metal, pins, cornerSection, cornerLeg, laid)
+            }
+            return parts.done()
+        }
+    }
+
     // MARK: Winda
 
     static func liftHeight(_ height: Double) -> Double { Swift.min(12, Swift.max(1, height.isFinite ? height : liftMin)) }

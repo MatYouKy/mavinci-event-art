@@ -2680,6 +2680,45 @@ def test_truss_tower():
     assert boxes[0, 1, 0] - boxes[0, 0, 0] == pytest.approx(side)
 
 
+def test_truss_corners():
+    """Narożniki kratownicy (u526, jak ``trussCornerMeshes`` w CRM): Corner Box — sześcian 29 cm ze środkiem węzła w ``item.z``
+    (gniazda złączy wystają 4 mm, sworznie 16 mm — jak w odcinkach); L 90° — ramiona do 35,5 cm od węzła, ułożenie pionowe (ramię
+    w dół) w części ``Truss`` z kartą; zła nazwa narożnika — błąd."""
+    from mavinci_cad import structures
+
+    box = np.concatenate([p for _, p, _ in structures.truss_corner_parts("box")])
+    assert np.abs(box).max() == pytest.approx(0.161) and np.abs(box[:, 0]).max() == pytest.approx(0.161)
+    flat = np.concatenate([p for _, p, _ in structures.truss_corner_parts("l", "flat")])
+    down = np.concatenate([p for _, p, _ in structures.truss_corner_parts("l", "down")])
+    assert len(flat) == len(down) and flat.max(0)[:2] == pytest.approx([0.355, 0.355])
+    assert down[:, 2].min() == pytest.approx(-0.355) and down[:, 0].max() == pytest.approx(0.355)
+    # Obrót wokół X: (x, y, z) → (x, z, −y) — ten sam obrys (ścianki walców z innym początkiem obwodu — do 2 mm).
+    assert down.min(0) == pytest.approx([flat.min(0)[0], flat.min(0)[2], -flat.max(0)[1]], abs=0.002)
+    assert down.max(0) == pytest.approx([flat.max(0)[0], flat.max(0)[2], -flat.min(0)[1]], abs=0.002)
+    with pytest.raises(ValueError):
+        structures.truss_corner_parts("t")
+    ell = CatalogEntry(key="l", name="L CORNER (500x500MM) - BLACK", brand="ALUSTAGE", model="AL34C21", size_m={"w": 0.5, "d": 0.5, "h": 0.29})
+    scene = Scene(name="t", catalog={"l": ell})
+    scene.add(Item("truss", "Narożnik", x=1.0, y=2.0, z=4.36, rz=90.0, catalog="l", params={
+        "corner": "l", "plane": "down", "section": 0.29, "black": True}))
+    scene.add(Item("truss", "Box", x=-1.0, z=4.15, params={"corner": "box", "plane": "down", "section": 0.29, "black": True}))
+    parts, geo = expand_scene(scene)
+    assert [(p.name, p.catalog, p.mvr_class) for p in parts] == [
+        ("ALUSTAGE AL34C21", "l", "Truss"), ("Narożnik Corner Box 29 × 29 cm", None, "Truss")]
+    mesh = geo.mesh(parts[0].geom_key).copy()
+    mesh.apply_transform(parts[0].matrix)
+    assert mesh.bounds[0][2] == pytest.approx(4.36 - 0.355) and mesh.bounds[1][2] == pytest.approx(4.36 + 0.161)
+    assert mesh.bounds[0][1] == pytest.approx(2.0 - 0.161) and mesh.bounds[1][1] == pytest.approx(2.0 + 0.355)  # ramię A wzdłuż +Y
+    assert mesh.bounds[0][0] == pytest.approx(1.0 - 0.149) and mesh.bounds[1][0] == pytest.approx(1.0 + 0.149)
+    box_mesh = geo.mesh(parts[1].geom_key).copy()
+    box_mesh.apply_transform(parts[1].matrix)
+    assert box_mesh.bounds[0][2] == pytest.approx(4.15 - 0.161) and box_mesh.bounds[1][2] == pytest.approx(4.15 + 0.161)
+    bad = Scene(name="t", catalog={})
+    bad.add(Item("truss", "Zły", params={"corner": "x", "section": 0.29}))
+    with pytest.raises(ValueError):
+        expand_scene(bad)
+
+
 def test_structures_in_scene():
     """Kratownica, winda i urządzenia w scenie (expand_scene): segmenty z kolorami części, winda z widłami na wysokości,
     urządzenie wiszące pod punktem montażu, stojące na nim."""

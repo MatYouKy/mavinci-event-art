@@ -901,7 +901,8 @@ struct VisualizationItemPanel: View {
                 }
                 TextField("Nazwa", text: Binding(get: { item.name }, set: { v in store.update(item.id) { $0.name = String(v.prefix(120)) } }))
                     .textFieldStyle(.roundedBorder).disabled(!store.canEdit)
-                if item.kind.needsEquipment {
+                // Narożnik kratownicy (u526): karta z magazynu w narzędziach narożnika.
+                if item.kind.needsEquipment, SceneTower.corner(item) == nil {
                     HStack {
                         Text(entry?.catalog.name ?? "Sprzęt usunięty z magazynu").font(.callout)
                         Spacer()
@@ -923,7 +924,8 @@ struct VisualizationItemPanel: View {
                     GridRow {
                         field("Kierunek [°]", value({ $0.rotation }, { $0.rotation = SceneGeometry.normalize($1) }), fixed: fixed)
                         if !SceneKind.lockedHeight.contains(item.kind) {
-                            field(item.kind == .truss && !SceneTower.isTower(item) ? "Wysokość (środek) [m]"
+                            field(SceneTower.corner(item) != nil ? "Wysokość (środek węzła) [m]"
+                                    : item.kind == .truss && !SceneTower.isTower(item) ? "Wysokość (środek) [m]"
                                     : item.kind == .mirror_ball ? "Wysokość zawieszenia [m]"
                                     : item.kind == .projection_screen ? "Montaż (sufit) [m]" : "Wysokość podstawy [m]",
                                   value({ $0.z }, { $0.z = min(50, max(-5, $1)) }), fixed: fixed)
@@ -932,7 +934,7 @@ struct VisualizationItemPanel: View {
                     if item.kind == .speaker {
                         GridRow { field("Pochylenie [°]", value({ $0.tilt }, { $0.tilt = min(90, max(-90, $1)) })) }
                     }
-                    ForEach(SceneTower.isTower(item) ? [] : item.kind.numberParams, id: \.key) { spec in
+                    ForEach(SceneTower.isTower(item) || SceneTower.corner(item) != nil ? [] : item.kind.numberParams, id: \.key) { spec in
                         GridRow {
                             field(spec.label + (spec.unit.map { " [\($0)]" } ?? ""), value({ $0.number(spec.key, spec.min) }, { target, v in
                                 target.params[spec.key] = .number(min(spec.max, max(spec.min, v)))
@@ -1938,7 +1940,55 @@ struct VisualizationItemPanel: View {
         }
     }
 
+    @ViewBuilder
     private var trussTools: some View {
+        if let corner = SceneTower.corner(item) {
+            cornerTools(corner)
+        } else {
+            straightTrussTools
+        }
+    }
+
+    /// Narożnik kratownicy (u526, jak `TrussCornerPanel` w CRM): rodzaj z wymiarami, ułożenie L, spód i wierzch, karta z magazynu.
+    private func cornerTools(_ corner: String) -> some View {
+        let info = SceneTower.cornerKinds.first { $0.value == corner } ?? SceneTower.cornerKinds[0]
+        let plane = SceneTower.cornerPlane(item)
+        let bounds = SceneTower.cornerBounds(corner, plane)
+        let parts = store.towerParts
+        let card = parts?.corners[corner]
+        let owned: String = entry?.catalog.quantityOwned.map(String.init) ?? "?"
+        let itemID = item.id, label = SceneTower.cornerLabel(corner)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("\(info.label): \(info.detail)" + (item.equipmentId != nil ? " · w magazynie \(owned) szt." : "")).font(.caption)
+            if corner == "l" {
+                Picker("Ułożenie narożnika", selection: Binding(get: { plane }, set: { v in
+                    setDressing(["corner_plane": v == "flat" ? nil : SceneParam.text(v)])
+                })) {
+                    ForEach(SceneTower.cornerPlanes, id: \.value) { Text($0.label).tag($0.value) }
+                }
+                .disabled(!store.canEdit)
+            }
+            Text("Spód \(SceneTower.metres(item.z + bounds.z0)), wierzch \(SceneTower.metres(item.z + bounds.z1)) nad podłogą.").font(.caption)
+            if item.equipmentId == nil {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("Nie liczy się do listy sprzętu — " + (card != nil ? "karta jest w magazynie." : parts != nil ? "nie ma jego karty w magazynie." : "wczytuję magazyn…"))
+                        .font(.caption).foregroundStyle(.orange)
+                    if let card, store.canEdit {
+                        Button("Policz z magazynu") {
+                            store.update(itemID) { target in
+                                target.equipmentId = card.equipmentId
+                                if target.name == label { target.name = card.catalog.name }
+                            }
+                        }
+                        .buttonStyle(.link).font(.caption)
+                    }
+                }
+            }
+            Text("Złącza przyciągają się przy przesuwaniu (⌥ — bez); dwa zaznaczone łączy ikona powiązania.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var straightTrussTools: some View {
         let upright = SceneTower.isTower(item)
         let size = entry?.catalog.size
         let tower = SceneTower(item.params, cardLength: size?.d ?? 2)

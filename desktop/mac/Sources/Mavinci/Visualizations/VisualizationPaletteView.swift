@@ -165,6 +165,14 @@ struct VisualizationPaletteView: View {
                         leaves.append(PaletteLeaf(id: "truss:tower", label: "Wieża z kratownicy (stojąca)", color: kind.color,
                                                   choice: VisualizationPaletteChoice(kind: .truss, equipmentID: segment.equipmentId, preset: "tower")))
                     }
+                    // Narożniki (u526): Corner Box i L 90° — karta z magazynu dobierana przy dodaniu (także bez karty).
+                    if kind == .truss {
+                        for corner in SceneTower.cornerKinds {
+                            let preset = SceneTower.cornerPreset(corner.value)
+                            leaves.append(PaletteLeaf(id: "truss:\(preset)", label: "\(corner.label) (\(corner.detail))", color: kind.color,
+                                                      choice: VisualizationPaletteChoice(kind: .truss, preset: preset)))
+                        }
+                    }
                     // Oświetlenie (u452): obok urządzeń kula lustrzana — gałąź urządzeń jako „Urządzenia”.
                     branches.append(PaletteBranch(id: kind.rawValue, label: kind == .fixture ? "Urządzenia" : kind.label, leaves: leaves))
                 } else if kind == .prop {
