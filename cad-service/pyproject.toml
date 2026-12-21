@@ -20,4 +20,4 @@ testpaths = ["tests"]
 pythonpath = ["."]
 
 [tool.setuptools.package-data]
-mavinci_cad = ["data/*.zip"]
+mavinci_cad = ["data/*.zip", "data/*.json"]

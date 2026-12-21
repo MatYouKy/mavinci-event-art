@@ -4021,3 +4021,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - **Mac**: „Dostęp do portalu” na karcie sprzedawcy (to samo, natywnie, z tabelą linków), „Szczegóły” przy kroku logowania, znacznik na liście.
 - **Telefon i tablet**: sekcja „Dostęp do portalu” na karcie sprzedawcy („Wyślij nowy link”, „Udostępnij link”, „Unieważnij link”, linki, dziennik), znacznik w „Moich sprzedawcach”.
 - **Serwer**: migracja `20261221100000_seller_portal_access_tracking.sql`; wspólne `src/lib/seller/portalAccess.ts` ↔ `mobile/src/lib/sellerPortalAccess.ts`. Opis: `docs/linki-dostepowe.md`.
+
+## u523 — scenografia Gatsby: boki i góra nad ekranem, łączenie i rozłączanie
+
+- CRM: `visualizationScenery.ts` (nowy: `SCENERY`, `SCENERY_PIECES`, `SCENERY_SIDES`, `SCENERY_SETS`, `sceneryOf`, `sceneryLabel`, `sceneryPreset`, `sceneryOutline`, `sceneryConvexParts`, `sceneryPrint`, `sceneryFootprint`, `sceneryTop`, `sceneryMeshes`, `sceneryAnchor`, `sceneryClosest`, `scenerySet`) i `sceneryPrints.json` (nadruk Art Deco: trójkąty w mm); rodzaj `scenery` i grupa `scenografia` w `visualizationScene.ts` (nowy element, obrys, wierzch, sprawdzenie, pliki, łączenie w `linkAnchor`); bryła w `visualizationSolids.ts`; paleta „Scenografia” (komplet i 8 elementów, `VisualizationPalette.tsx`); panel `SceneryPanel`, wstawienie kompletu (`insertScenerySet`), góra nad ekranem na 3 m i para do łączenia z najbliższych płyt (`VisualizationEditor.tsx`).
+- Mac: `VisualizationScenery.swift` (nowy: `SceneScenery`), `VisualizationSceneryPrints.swift` (nowy, generowany z JSON); `SceneKind.scenery` i `SceneGroup.scenografia` z etykietą, kolorem, symbolem, obrysem, wierzchem, nowym elementem, bryłą i łączeniem (`VisualizationModels.swift`); panel `sceneryTools` (`VisualizationEditorView.swift`); gałąź palety (`VisualizationPaletteView.swift`); `insertScenerySet`, góra nad ekranem i para do łączenia w `quickLink` (`VisualizationsStore.swift`).
+- cad-service: `scenery.py` (nowy), `data/scenery_prints.json` (kopia z CRM), rodzaj `scenery` (`scene.py`, `geometry.py`), test `test_scenery`, README, `pyproject.toml` (pliki `data/*.json`).
+- Kontrola: `scripts/ci/check-scenery-prints.mjs` (kopia nadruku i plik Swift zgodne z JSON z CRM; `--write` — odtworzenie).
+- iPhone: bez zmian.

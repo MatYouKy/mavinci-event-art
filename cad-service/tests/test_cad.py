@@ -1818,6 +1818,77 @@ def test_attractions():
     assert by["Ruletka"].layer == "Efekty i dodatki"
 
 
+def test_scenery():
+    """Scenografia (u523, jak ``visualizationScenery.ts``): boki B1, B2, B3 i góra nad ekranem Gatsby — sprawdzenie ustawień, obrysy
+    z plików DXF (łuk w zewnętrznym narożniku, wyższa część góry od środka), płyta z nadrukiem przed frontem w obrysie, kopia nadruku
+    zgodna z CRM, warstwa i klucz bryły w scenie."""
+    from matplotlib.path import Path as MplPath
+
+    from mavinci_cad import scenery
+
+    def spec(**kw):
+        base = {"piece": "gatsby-b2", "side": "right", "thickness": 0.02, "color": "#c9b375", "print": True}
+        base.update(kw)
+        return base
+
+    for bad in ({"piece": "b9"}, {"side": "middle"}, {"thickness": 0.5}, {"thickness": "gruba"}, {"color": "gold"}, {"print": "tak"}):
+        with pytest.raises(ValueError):
+            scenery.check_spec(spec(**bad))
+    # Łuk 109,84 × 84,72 cm: prawy B2 — w prawym górnym narożniku, lewy B3 — w lewym, prawa góra — wyższa część z lewej.
+    ring = scenery.outline("gatsby-b2", "right")
+    assert ring[2] == pytest.approx((1.1, 3.0 - 0.8472)) and ring[-2] == pytest.approx((1.1 - 1.0984, 3.0)) and len(ring) == 28
+    left = scenery.outline("gatsby-b2", "left")
+    assert sorted(u for u, v in left if v == 3.0) == [pytest.approx(1.0984), pytest.approx(1.1)] and (0.0, pytest.approx(3.0 - 0.8472)) in left
+    assert min(u for u, v in scenery.outline("gatsby-b3", "left") if v == 2.1518) == pytest.approx(1.0984)
+    assert [p for p in scenery.outline("gatsby-top", "right") if p[1] == 0.7] == [pytest.approx((1.3946, 0.7)), pytest.approx((0.0, 0.7))]
+    for piece, (w, h, _, top) in scenery.PIECES.items():
+        for side in scenery.SIDES:
+            ring = scenery.outline(piece, side)
+            area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1])) / 2
+            assert area > 0, (piece, side)
+            assert area == pytest.approx(sum(abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(p, p[1:] + p[:1]))) / 2
+                                             for p in scenery.convex_parts(piece, side)), rel=1e-9)
+            for printed in (True, False):
+                s = scenery.check_spec(spec(piece=piece, side=side, print=printed))
+                parts = scenery.scenery_parts(s)
+                pts = np.concatenate([p for _, p, _ in parts])
+                assert pts[:, 2].min() == pytest.approx(0.0) and pts[:, 2].max() == pytest.approx(h), (piece, side)
+                assert pts[:, 1].min() == pytest.approx(-w / 2) and pts[:, 1].max() == pytest.approx(w / 2), (piece, side)
+                assert pts[:, 0].max() == pytest.approx(0.01 + (0.002 if printed else 0.0)), (piece, side)
+                for _, _, nrm in parts:
+                    assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-9), (piece, side)
+            # Nadruk: trójkąty przeciwnie do ruchu wskazówek zegara patrząc na front, w obrysie (1 mm zapasu na zaokrąglenie).
+            path = MplPath(np.array(ring) * 1000)
+            layers = scenery.print_layers(piece, side)
+            assert layers, (piece, side)
+            for color, t in layers:
+                assert len(t) % 6 == 0 and color in ("#ffffff", "#c9b375")
+                tri = np.array(t, dtype=float).reshape(-1, 3, 2)
+                cross = (tri[:, 1, 0] - tri[:, 0, 0]) * (tri[:, 2, 1] - tri[:, 0, 1]) - (tri[:, 1, 1] - tri[:, 0, 1]) * (tri[:, 2, 0] - tri[:, 0, 0])
+                assert (cross > 0).all(), (piece, side, color)
+                flat = tri.reshape(-1, 2)
+                outside = flat[~path.contains_points(flat)]
+                a = np.array(ring) * 1000
+                b = np.roll(a, -1, axis=0)
+                for q in outside:
+                    d = b - a
+                    k = np.clip(((q - a) * d).sum(axis=1) / (d * d).sum(axis=1), 0, 1)
+                    assert np.hypot(*(a + d * k[:, None] - q).T).min() <= 1.0, (piece, side, color, q)
+    # Kopia nadruku w wizualizatorze — ta sama co w CRM (w repozytorium).
+    crm = Path(__file__).resolve().parents[2] / "src" / "lib" / "CRM" / "visualizations" / "sceneryPrints.json"
+    if crm.exists():
+        assert json.loads(crm.read_text("utf-8")) == json.loads((Path(scenery.__file__).parent / "data" / "scenery_prints.json").read_text("utf-8"))
+
+    scene = Scene(name="gatsby", catalog={})
+    scene.add(Item("scenery", "Gatsby — bok B2 prawy", x=0.0, y=3.35, params=spec()))
+    scene.add(Item("scenery", "Gatsby — bok B2 prawy 2", x=0.0, y=-3.35, params=spec()))
+    scene.add(Item("scenery", "Gatsby — góra nad ekranem lewa", x=0.0, y=-1.4, z=3.0, params=spec(piece="gatsby-top", side="left", color="#58595b")))
+    parts, geo = expand_scene(scene)
+    by = {p.item.name: p for p in parts}
+    assert by["Gatsby — bok B2 prawy"].geom_key == by["Gatsby — bok B2 prawy 2"].geom_key != by["Gatsby — góra nad ekranem lewa"].geom_key
+    assert by["Gatsby — bok B2 prawy"].layer == "Efekty i dodatki"
+
+
 def test_bsw_350():
     """Stairville BSW-350 LED (u498, jak sekcja „Stairville BSW-350 LED” w `visualizationStructures.ts`): model z marki, modelu
     i nazwy karty, bryła z rysunku Thomann niezależnie od wymiarów karty (głowica w górę 698 mm, poziomo 547 mm, podstawa

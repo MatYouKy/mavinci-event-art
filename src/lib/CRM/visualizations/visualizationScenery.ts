@@ -1,0 +1,359 @@
+/*
+ * Scenografia (u523, rodzaj `scenery`): płyty wycinane według projektu 2D — na razie scenografia Gatsby (Art Deco) wokół ekranu:
+ * - bok B1 — prostokąt 110 × 300 cm (plik GATSBY-DEKOR-BACKDROP-1.dxf),
+ * - bok B2 — 110 × 300 cm z łukiem w górnym narożniku (…-2.dxf),
+ * - bok B3 — 110 × 215,18 cm z tym samym łukiem (…-3.dxf),
+ * - góra nad ekranem — 280 cm: 139,46 cm o wysokości 70 cm, dalej 50,27 cm (…-GÓRA-NAD-EKRANEM.dxf).
+ * Łuk (B2, B3): krzywa Béziera 109,84 × 84,72 cm z ramionami 60,66 cm (z pliku DXF), `SCENERY.corner.segments` odcinków.
+ * Każdy element jest lewy albo prawy (patrząc na scenę): łuk B2 i B3 — w zewnętrznym narożniku, wyższa część góry — od środka,
+ * jak w projekcie SCENA-BACKDROP-1.ai. Nadruk (białe pasy Art Deco, na B3 też złote) — z tego projektu, osobno dla lewego
+ * i prawego elementu: trójkąty w `sceneryPrints.json` [mm], u — od lewej krawędzi patrząc na front, v — od dołu.
+ * Bryła: płyta grubości `thickness` (domyślnie 2 cm — do potwierdzenia), przodem w +x, środek obrysu w (0, 0), spód w z = 0;
+ * nadruk 2 mm przed frontem. Kolor płyty z ustawień (domyślnie jak w projekcie).
+ * Komplet „Backdrop Gatsby” (`scenerySet`): 8 elementów w grupach (bok lewy, bok prawy, góra nad ekranem) wokół miejsca na ekran
+ * 3,40 m (w projekcie ekran 3,5 m zachodzi po 5 cm za boki B1), góra na wierzchu boków B1 (3 m).
+ * Łączenie (szybkie łączenie dwóch zaznaczonych elementów): element dosuwa się krawędzią do drugiego (fronty w jednej linii,
+ * ta sama wysokość podstawy), góra staje na wierzchu boku; rozłączenie — „Rozgrupuj”.
+ * Te same liczby: `mavinci_cad/scenery.py` w wizualizatorze i `VisualizationScenery.swift` na Macu (nadruk — kopie
+ * `mavinci_cad/data/scenery_prints.json` i `VisualizationSceneryPrints.swift`, zgodność: `scripts/ci/check-scenery-prints.mjs`).
+ */
+
+import type { MeyerMesh } from './visualizationMeyer';
+import type { SceneItem } from './visualizationScene';
+import { Pieces, cached, mm, type Piece } from './visualizationStructures';
+import PRINTS from './sceneryPrints.json';
+
+type V3 = [number, number, number];
+type P2 = [number, number];
+
+export type SceneryPiece = 'gatsby-b1' | 'gatsby-b2' | 'gatsby-b3' | 'gatsby-top';
+export type ScenerySide = 'left' | 'right';
+
+export interface SceneryPieceInfo {
+  value: SceneryPiece;
+  label: string;
+  /** Szerokość × wysokość [m] (góra — długość × wysokość wyższej części). */
+  w: number;
+  h: number;
+  /** Kolor płyty w projekcie. */
+  color: string;
+  /** Góra nad ekranem (staje na wierzchu boku). */
+  top: boolean;
+}
+
+export const SCENERY_PIECES: readonly SceneryPieceInfo[] = [
+  { value: 'gatsby-b1', label: 'Bok B1 (110 × 300 cm)', w: 1.1, h: 3.0, color: '#c9b375', top: false },
+  { value: 'gatsby-b2', label: 'Bok B2 z łukiem (110 × 300 cm)', w: 1.1, h: 3.0, color: '#c9b375', top: false },
+  { value: 'gatsby-b3', label: 'Bok B3 z łukiem (110 × 215 cm)', w: 1.1, h: 2.1518, color: '#404041', top: false },
+  { value: 'gatsby-top', label: 'Góra nad ekranem (280 × 70 cm)', w: 2.8, h: 0.7, color: '#58595b', top: true },
+];
+export const SCENERY_SIDES: readonly { value: ScenerySide; label: string }[] = [
+  { value: 'left', label: 'Lewy' },
+  { value: 'right', label: 'Prawy' },
+];
+
+/** Wymiary [m] (opis na górze pliku). */
+export const SCENERY = {
+  /** Łuk B2 i B3: szerokość, wysokość, ramię krzywej Béziera, odcinki. */
+  corner: { w: 1.0984, h: 0.8472, handle: 0.6066, segments: 24 },
+  /** Góra nad ekranem: długość części o pełnej wysokości (70 cm) i wysokość reszty. */
+  top: { full: 1.3946, low: 0.5027 },
+  thickness: { min: 0.003, max: 0.3, default: 0.02 },
+  /** Nadruk przed frontem płyty. */
+  printGap: 0.002,
+  /** Komplet: miejsce na ekran między bokami B1 i wysokość spodu góry nad ekranem. */
+  set: { gap: 3.4, topZ: 3.0 },
+} as const;
+
+/** Element scenografii: kształt, strona, wymiary, grubość, kolor płyty i nadruk. */
+export interface ScenerySpec {
+  piece: SceneryPiece;
+  side: ScenerySide;
+  w: number;
+  h: number;
+  thickness: number;
+  color: string;
+  print: boolean;
+  top: boolean;
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const round = (v: number, digits = 3) => Math.round(v * 10 ** digits) / 10 ** digits;
+
+export const sceneryInfo = (piece: SceneryPiece): SceneryPieceInfo => SCENERY_PIECES.find((p) => p.value === piece) ?? SCENERY_PIECES[0];
+export const isSceneryPiece = (v: unknown): v is SceneryPiece => SCENERY_PIECES.some((p) => p.value === v);
+export const isScenerySide = (v: unknown): v is ScenerySide => v === 'left' || v === 'right';
+
+/** Nazwa elementu: „Gatsby — bok B1 lewy”, „Gatsby — góra nad ekranem prawa”. */
+export function sceneryLabel(piece: SceneryPiece, side: ScenerySide): string {
+  if (piece === 'gatsby-top') return `Gatsby — góra nad ekranem ${side === 'left' ? 'lewa' : 'prawa'}`;
+  return `Gatsby — bok ${piece.slice(-2).toUpperCase()} ${side === 'left' ? 'lewy' : 'prawy'}`;
+}
+
+/** Wpis palety `kształt:strona` (np. `gatsby-b2:left`) albo `set:gatsby` (komplet). */
+export function sceneryPreset(preset: string | null | undefined): { piece: SceneryPiece; side: ScenerySide } | null {
+  const [piece, side] = String(preset ?? '').split(':');
+  return isSceneryPiece(piece) && isScenerySide(side) ? { piece, side } : null;
+}
+
+/** Element scenografii z parametrów (kształt i strona, grubość w granicach, kolor płyty, nadruk). */
+export function sceneryOf(item: Pick<SceneItem, 'params'>): ScenerySpec {
+  const p = item.params;
+  const info = sceneryInfo(isSceneryPiece(p.piece) ? p.piece : 'gatsby-b1');
+  const T = SCENERY.thickness;
+  const thickness = typeof p.thickness === 'number' && Number.isFinite(p.thickness) ? clamp(p.thickness, T.min, T.max) : T.default;
+  return {
+    piece: info.value, side: p.side === 'right' ? 'right' : 'left', w: info.w, h: info.h, thickness,
+    color: typeof p.color === 'string' && HEX.test(p.color) ? p.color.toLowerCase() : info.color,
+    print: p.print !== false, top: info.top,
+  };
+}
+
+/** Punkty krzywej Béziera od `p0` do `p3` (bez `p0`). */
+function bezier(p0: P2, p1: P2, p2: P2, p3: P2, n: number): P2[] {
+  const out: P2[] = [];
+  for (let k = 1; k <= n; k++) {
+    const t = k / n;
+    const s = 1 - t;
+    const a = s * s * s;
+    const b = 3 * s * s * t;
+    const c = 3 * s * t * t;
+    const d = t * t * t;
+    out.push([a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]]);
+  }
+  return out;
+}
+
+/**
+ * Obrys elementu patrząc na front [m]: u od lewej krawędzi, v od dołu, przeciwnie do ruchu wskazówek zegara. Rysunki DXF:
+ * B2 — łuk w prawym górnym narożniku, B3 — w lewym, góra — wyższa część z prawej; lewy B2, prawy B3 i prawa góra — odbite.
+ */
+export function sceneryOutline(piece: SceneryPiece, side: ScenerySide): P2[] {
+  const C = SCENERY.corner;
+  const info = sceneryInfo(piece);
+  const W = info.w;
+  const H = info.h;
+  let ring: P2[];
+  if (piece === 'gatsby-b2') {
+    const p0: P2 = [W, H - C.h];
+    const p3: P2 = [W - C.w, H];
+    ring = [[0, 0], [W, 0], p0, ...bezier(p0, [W, H - C.h + C.handle], [W - C.w + C.handle, H], p3, C.segments), [0, H]];
+  } else if (piece === 'gatsby-b3') {
+    const p0: P2 = [C.w, H];
+    const p3: P2 = [0, H - C.h];
+    ring = [[0, 0], [W, 0], [W, H], p0, ...bezier(p0, [C.w - C.handle, H], [0, H - C.h + C.handle], p3, C.segments)];
+  } else if (piece === 'gatsby-top') {
+    const T = SCENERY.top;
+    ring = [[0, 0], [W, 0], [W, H], [W - T.full, H], [W - T.full, T.low], [0, T.low]];
+  } else {
+    ring = [[0, 0], [W, 0], [W, H], [0, H]];
+  }
+  const mirrored = (piece === 'gatsby-b2' && side === 'left') || (piece !== 'gatsby-b2' && piece !== 'gatsby-b1' && side === 'right');
+  return mirrored ? ring.map(([u, v]): P2 => [W - u, v]).reverse() : ring;
+}
+
+/** Obrys jako wielokąty wypukłe (przód i tył płyty): góra — dwa prostokąty, reszta — cały obrys. */
+export function sceneryConvexParts(piece: SceneryPiece, side: ScenerySide): P2[][] {
+  if (piece !== 'gatsby-top') return [sceneryOutline(piece, side)];
+  const W = sceneryInfo(piece).w;
+  const T = SCENERY.top;
+  const H = sceneryInfo(piece).h;
+  const low: [number, number] = side === 'left' ? [0, W - T.full] : [T.full, W];
+  const full: [number, number] = side === 'left' ? [W - T.full, W] : [0, T.full];
+  return [
+    [[low[0], 0], [low[1], 0], [low[1], T.low], [low[0], T.low]],
+    [[full[0], 0], [full[1], 0], [full[1], H], [full[0], H]],
+  ];
+}
+
+/** Nadruk elementu: warstwy (kolor, trójkąty u, v w mm przeciwnie do ruchu wskazówek zegara patrząc na front). */
+export function sceneryPrint(piece: SceneryPiece, side: ScenerySide): readonly { color: string; tris: readonly number[] }[] {
+  const all = PRINTS as Record<string, Record<string, { color: string; tris: number[] }[]>>;
+  return all[piece]?.[side] ?? [];
+}
+
+/** Obrys na rzucie w układzie elementu (płyta z nadrukiem). */
+export function sceneryFootprint(spec: ScenerySpec): { x0: number; x1: number; y0: number; y1: number } {
+  return { x0: -spec.thickness / 2, x1: spec.thickness / 2 + (spec.print ? SCENERY.printGap : 0), y0: -spec.w / 2, y1: spec.w / 2 };
+}
+
+/** Wierzch elementu nad spodem [m]. */
+export const sceneryTop = (spec: ScenerySpec) => spec.h;
+
+/** Bryła (u523): płyta z obrysu (przód, tył, boki) i nadruk przed frontem; części według koloru. */
+export function sceneryMeshes(spec: ScenerySpec): MeyerMesh[] {
+  const id = `scenery:${spec.piece}:${spec.side}:${mm(spec.thickness)}:${spec.color}:${spec.print ? 1 : 0}`;
+  return cached(id, () => {
+    const parts = new Pieces(`prop:${id}`);
+    const body = parts.of(spec.color);
+    const hw = spec.w / 2;
+    const x0 = -spec.thickness / 2;
+    const x1 = spec.thickness / 2;
+    const at = (u: number, v: number, x: number): V3 => [x, u - hw, v];
+    for (const poly of sceneryConvexParts(spec.piece, spec.side)) {
+      body.flat(poly.map(([u, v]) => at(u, v, x1)), [1, 0, 0]);
+      body.flat(poly.map(([u, v]) => at(u, v, x0)), [-1, 0, 0]);
+    }
+    const ring = sceneryOutline(spec.piece, spec.side);
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i];
+      const b = ring[(i + 1) % ring.length];
+      const du = b[0] - a[0];
+      const dv = b[1] - a[1];
+      const l = Math.hypot(du, dv);
+      if (l < 1e-9) continue;
+      body.flat([at(a[0], a[1], x0), at(b[0], b[1], x0), at(b[0], b[1], x1), at(a[0], a[1], x1)], [0, dv / l, -du / l]);
+    }
+    if (spec.print) {
+      const x = x1 + SCENERY.printGap;
+      const n: V3 = [1, 0, 0];
+      for (const layer of sceneryPrint(spec.piece, spec.side)) {
+        const piece: Piece = parts.of(layer.color, 'print');
+        const t = layer.tris;
+        for (let k = 0; k + 5 < t.length; k += 6) {
+          piece.tri(at(t[k] / 1000, t[k + 1] / 1000, x), at(t[k + 2] / 1000, t[k + 3] / 1000, x), at(t[k + 4] / 1000, t[k + 5] / 1000, x), n, n, n);
+        }
+      }
+    }
+    return parts.done();
+  });
+}
+
+// MARK: Łączenie
+
+/** Kierunki elementów zgodne (±0,5°). */
+function sameDirection(a: number, b: number): boolean {
+  const d = (((a - b) % 360) + 360) % 360;
+  return Math.min(d, 360 - d) <= 0.5;
+}
+
+/**
+ * Dosunięcie przy łączeniu dwóch elementów scenografii o tym samym kierunku: góra nad ekranem staje na wierzchu boku (lewa —
+ * lewym końcem równo z lewą krawędzią boku, prawa — prawym), inaczej drugi element dosuwa się krawędzią z tej strony, po której
+ * leży (fronty w jednej linii, ta sama wysokość podstawy). `null` — to nie para scenografii albo już na miejscu.
+ */
+export function sceneryAnchor(a: SceneItem, b: SceneItem): { id: string; dx: number; dy: number; dz: number; text: string } | null {
+  if (a.kind !== 'scenery' || b.kind !== 'scenery' || !sameDirection(a.rotation, b.rotation)) return null;
+  const sa = sceneryOf(a);
+  const sb = sceneryOf(b);
+  const [fixed, moved, F, M] = sa.top && !sb.top ? [b, a, sb, sa] as const : [a, b, sa, sb] as const;
+  const r = (fixed.rotation * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  const across = -(moved.x - fixed.x) * s + (moved.y - fixed.y) * c;
+  const along = (F.thickness - M.thickness) / 2;
+  let ty: number;
+  let tz: number;
+  let text: string;
+  if (M.top && !F.top) {
+    ty = M.side === 'left' ? -F.w / 2 + M.w / 2 : F.w / 2 - M.w / 2;
+    tz = fixed.z + F.h;
+    text = `na wierzchu „${fixed.name}” (${round(tz, 2).toLocaleString('pl-PL')} m)`;
+  } else {
+    ty = (across >= 0 ? 1 : -1) * (F.w / 2 + M.w / 2);
+    tz = fixed.z;
+    text = `obok „${fixed.name}”`;
+  }
+  const dx = round(fixed.x + along * c - ty * s - moved.x);
+  const dy = round(fixed.y + along * s + ty * c - moved.y);
+  const dz = round(tz - moved.z);
+  return dx || dy || dz ? { id: moved.id, dx, dy, dz, text } : null;
+}
+
+/** Narożniki obrysu elementu scenografii na rzucie. */
+function corners(item: SceneItem): P2[] {
+  const f = sceneryFootprint(sceneryOf(item));
+  const r = (item.rotation * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  return ([[f.x0, f.y0], [f.x1, f.y0], [f.x1, f.y1], [f.x0, f.y1]] as P2[]).map(([x, y]): P2 => [item.x + x * c - y * s, item.y + x * s + y * c]);
+}
+
+function segmentGap(p: P2, a: P2, b: P2): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const l2 = dx * dx + dy * dy;
+  const t = l2 > 0 ? clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2, 0, 1) : 0;
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+
+/** Najmniejsza odległość obrysów dwóch elementów na rzucie (narożnik do krawędzi) — z wysokością (góra nad bokiem). */
+function gap(a: SceneItem, b: SceneItem): number {
+  const ca = corners(a);
+  const cb = corners(b);
+  let best = Infinity;
+  for (const [p, ring] of [...ca.map((p) => [p, cb] as const), ...cb.map((p) => [p, ca] as const)]) {
+    for (let i = 0; i < 4; i++) best = Math.min(best, segmentGap(p, ring[i], ring[(i + 1) % 4]));
+  }
+  const za = [a.z, a.z + sceneryOf(a).h];
+  const zb = [b.z, b.z + sceneryOf(b).h];
+  const vertical = Math.max(0, zb[0] - za[1], za[0] - zb[1]);
+  return Math.hypot(best, vertical);
+}
+
+/** Środek bryły elementu (do rozstrzygania remisów odległości). */
+function middle(item: SceneItem): V3 {
+  return [item.x, item.y, item.z + sceneryOf(item).h / 2];
+}
+
+/**
+ * Para do łączenia z dwóch jednostek zaznaczenia (elementy albo grupy): najbliższe sobie elementy scenografii (przy równej
+ * odległości obrysów — bliższe środkami: góra łączy się z bokiem B1 pod nią, nie z B2 obok), żeby boki i góra łączyły się
+ * przy właściwych krawędziach, nie przy pierwszych elementach grup; `null` — w którejś jednostce nie ma scenografii.
+ */
+export function sceneryClosest(first: SceneItem[], second: SceneItem[]): [SceneItem, SceneItem] | null {
+  let best: [SceneItem, SceneItem] | null = null;
+  let distance = Infinity;
+  let spread = Infinity;
+  for (const a of first) {
+    if (a.kind !== 'scenery') continue;
+    for (const b of second) {
+      if (b.kind !== 'scenery') continue;
+      const d = gap(a, b);
+      const ma = middle(a);
+      const mb = middle(b);
+      const m = Math.hypot(ma[0] - mb[0], ma[1] - mb[1], ma[2] - mb[2]);
+      if (d < distance - 1e-6 || (Math.abs(d - distance) <= 1e-6 && m < spread - 1e-9)) {
+        distance = d;
+        spread = m;
+        best = [a, b];
+      }
+    }
+  }
+  return best;
+}
+
+// MARK: Komplet
+
+/** Elementy kompletu w układzie grupy (x — w głąb od sceny, y — w poprzek, w lewo patrząc ze sceny) i nazwy grup. */
+export interface ScenerySet { items: SceneItem[]; groupNames: Record<string, string> }
+
+export const SCENERY_SETS: readonly { value: 'gatsby'; label: string }[] = [{ value: 'gatsby', label: 'Backdrop Gatsby — komplet (8 elementów)' }];
+
+/**
+ * Komplet „Backdrop Gatsby” jak w projekcie (patrząc na scenę): B3, B2, B1, miejsce na ekran 3,40 m, B1, B2, B3 — boki na podłodze;
+ * góra nad ekranem (dwie części) na wierzchu B1. Grupy: „Backdrop Gatsby” → „Bok lewy”, „Bok prawy”, „Góra nad ekranem”.
+ */
+export function scenerySet(): ScenerySet {
+  const S = SCENERY.set;
+  const b1 = sceneryInfo('gatsby-b1').w;
+  const b2 = sceneryInfo('gatsby-b2').w;
+  const b3 = sceneryInfo('gatsby-b3').w;
+  const top = sceneryInfo('gatsby-top').w;
+  // Patrząc na scenę lewa strona to −y (y w układzie grupy rośnie w lewo patrząc ze sceny).
+  const at = (side: ScenerySide, offset: number) => round((side === 'left' ? -1 : 1) * offset, 4);
+  const item = (piece: SceneryPiece, side: ScenerySide, across: number, z: number, groups: string[]): SceneItem => ({
+    id: `${piece}-${side}`, kind: 'scenery', name: sceneryLabel(piece, side), equipmentId: null, x: 0, y: at(side, across), z, rotation: 0, tilt: 0,
+    params: { piece, side }, groups,
+  });
+  const items: SceneItem[] = [];
+  for (const side of ['left', 'right'] as const) {
+    const g = ['gatsby', `gatsby-${side}`];
+    items.push(item('gatsby-b3', side, S.gap / 2 + b1 + b2 + b3 / 2, 0, g));
+    items.push(item('gatsby-b2', side, S.gap / 2 + b1 + b2 / 2, 0, g));
+    items.push(item('gatsby-b1', side, S.gap / 2 + b1 / 2, 0, g));
+  }
+  for (const side of ['left', 'right'] as const) items.push(item('gatsby-top', side, top / 2, S.topZ, ['gatsby', 'gatsby-top']));
+  return { items, groupNames: { gatsby: 'Backdrop Gatsby', 'gatsby-left': 'Bok lewy', 'gatsby-right': 'Bok prawy', 'gatsby-top': 'Góra nad ekranem' } };
+}

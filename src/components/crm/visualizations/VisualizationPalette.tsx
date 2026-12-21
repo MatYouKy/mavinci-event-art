@@ -9,6 +9,7 @@ import {
 import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 import { FURNITURE_PRESETS } from '@/lib/CRM/visualizations/visualizationFurniture';
 import { ATTRACTION_TYPES } from '@/lib/CRM/visualizations/visualizationAttractions';
+import { SCENERY_PIECES, SCENERY_SETS, sceneryLabel } from '@/lib/CRM/visualizations/visualizationScenery';
 import { PERSON_ROLES, PERSON_ROLES_FEMALE } from '@/lib/CRM/visualizations/visualizationPeople';
 import type { DecorComposition } from '@/lib/CRM/visualizations/visualizationDecor';
 import { inputClass } from '../social/socialUi';
@@ -16,7 +17,7 @@ import VisualizationHint from './VisualizationHint';
 
 /*
  * Paleta edytora wizualizacji jako drzewo (CRM; Mac — `VisualizationPaletteView`): grupy (Scena i parkiet, Multimedia,
- * Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i meble, Dekoracje i dodatki, Sala), w nich rodzaje elementów i sprzęt
+ * Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i meble, Dekoracje i dodatki, Scenografia, Atrakcje, Sala), w nich rodzaje elementów i sprzęt
  * z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami) i „Kompozycje” (wazony
  * i świeczniki z piórami — „Na stoły” stawia kompozycję na zaznaczonych albo wszystkich stołach). Kliknięcie dodaje element
  * w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia. Szukanie filtruje liście drzewa. W trybie „Sala” paleta
@@ -146,6 +147,16 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
               .map((t): Leaf => ({ id: `attraction:${t.value}`, label: t.label, color: info.color, choice: { kind: 'attraction', preset: t.value } })),
           });
         }
+      } else if (info.kind === 'scenery') {
+        // Scenografia (u523): komplet wokół ekranu (grupy: bok lewy, bok prawy, góra nad ekranem) i pojedyncze elementy.
+        branches.push({
+          id: 'scenery:gatsby', label: 'Gatsby (Art Deco)', leaves: [
+            ...SCENERY_SETS.map((s): Leaf => ({ id: `scenery:set:${s.value}`, label: s.label, color: info.color, choice: { kind: 'scenery', preset: `set:${s.value}` } })),
+            ...SCENERY_PIECES.flatMap((p) => (['left', 'right'] as const).map((side): Leaf => ({
+              id: `scenery:${p.value}:${side}`, label: sceneryLabel(p.value, side), color: p.color, choice: { kind: 'scenery', preset: `${p.value}:${side}` },
+            }))),
+          ],
+        });
       } else if (info.kind === 'decor') {
         for (const preset of DECOR_PRESETS) {
           loose.push({ id: `decor:${preset.id}`, label: preset.label, color: preset.color, choice: { kind: 'decor', preset: preset.id } });

@@ -52,6 +52,7 @@ KINDS = {
     "person",      # postać na scenie z instrumentem (u472)
     "projection_screen",  # ekran projekcyjny zwijany z sufitu (u475)
     "attraction",  # atrakcje: stoły do kasyna, koło ruletki, fotolustro, ścianka dmuchana (u477)
+    "scenery",     # scenografia z projektu 2D: boki i góra nad ekranem z nadrukiem (u523)
 }
 
 LAYERS = {
@@ -74,6 +75,7 @@ LAYERS = {
     "person": "Scena",
     "projection_screen": "Ekran LED",
     "attraction": "Efekty i dodatki",
+    "scenery": "Efekty i dodatki",
 }
 
 

@@ -89,6 +89,9 @@ import {
   isAttractionDishCard, isAttractionLampCard, isGameTable, type AttractionType, type LampSide,
 } from '@/lib/CRM/visualizations/visualizationAttractions';
 import {
+  SCENERY, SCENERY_PIECES, SCENERY_SIDES, sceneryClosest, sceneryInfo, sceneryLabel, sceneryOf, scenerySet, type SceneryPiece, type ScenerySide,
+} from '@/lib/CRM/visualizations/visualizationScenery';
+import {
   ROLL_CASINGS, ROLL_FORMATS, ROLL_SCREEN, rollScreenLayout, rollScreenOf, type RollCasing, type RollFormat,
 } from '@/lib/CRM/visualizations/visualizationRollScreen';
 import {
@@ -913,13 +916,18 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const name = nextGroupName(usedGroupNames(latest.current, groupNames));
     setGroupNames((names) => ({ ...names, [groupId]: name }));
     // Kotwiczenie (u430): lampa na wierzchu wieży, urządzenie pod kratownicą — przesuwa się element razem ze swoją grupą.
-    const first = result.items.find((i) => i.id === a);
-    const second = result.items.find((i) => i.id === b);
+    // Scenografia (u523): para z najbliższych sobie elementów obu jednostek (bok do boku, góra na boku pod nią).
+    const unitA = clickSelection(latest.current, a);
+    const unitB = clickSelection(latest.current, b);
+    const pair = sceneryClosest(result.items.filter((i) => unitA.includes(i.id)), result.items.filter((i) => unitB.includes(i.id)));
+    const first = pair?.[0] ?? result.items.find((i) => i.id === a);
+    const second = pair?.[1] ?? result.items.find((i) => i.id === b);
     const anchor = first && second ? linkAnchor(first, second, catalogEntry) : null;
     let linked = result.items;
     let movedName = '';
-    const fixedIds = anchor ? new Set(clickSelection(latest.current, anchor.id === a ? b : a)) : new Set<string>();
-    const movedIds = anchor ? clickSelection(latest.current, anchor.id).filter((id) => !fixedIds.has(id)) : [];
+    const movedUnit = anchor ? (unitA.includes(anchor.id) ? unitA : unitB) : [];
+    const fixedIds = anchor ? new Set(movedUnit === unitA ? unitB : unitA) : new Set<string>();
+    const movedIds = movedUnit.filter((id) => !fixedIds.has(id));
     // Zablokowane (u461) zostają na miejscu — bez dosunięcia, samo połączenie.
     if (anchor && !lockedAmong(movedIds).length) {
       const moved = new Set(movedIds);
@@ -1238,6 +1246,19 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
   };
 
+  /**
+   * Komplet scenografii (u523, „Backdrop Gatsby”): elementy w grupach (bok lewy, bok prawy, góra nad ekranem) względem osi tej
+   * wizualizacji, środek w punkcie (domyślnie środek widoku); spód na podłodze albo na scenie pod tym punktem.
+   */
+  const insertScenerySet = (at?: ScenePoint) => {
+    const point = at ?? viewRef.current?.center() ?? { x: 0, y: 0 };
+    const placed = placeBlock(scenerySet(), point, axis, namesRef.current, newId);
+    const base = surfaceTop(point.x, point.y, latest.current);
+    setGroupNames(placed.names);
+    apply([...latest.current, ...placed.items.map((i) => ({ ...i, z: Math.round((i.z + base) * 1000) / 1000 }))]);
+    setSelection(placed.created);
+  };
+
   // MARK: Biblioteka grup
 
   /** Grupa z biblioteki w punkcie (domyślnie środek widoku), ustawiona względem osi tej wizualizacji. */
@@ -1513,6 +1534,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
     if (kind === 'buffet') item.name = `Bufet ${latest.current.filter((i) => i.kind === 'buffet').length + 1}`;
     if (STACKABLE_KINDS.includes(kind)) item.z = surfaceTop(item.x, item.y, latest.current);
+    // Scenografia (u523): góra nad ekranem — na wysokości boków nad podłogą albo sceną.
+    if (kind === 'scenery' && sceneryOf(item).top) item.z = Math.round((item.z + SCENERY.set.topZ) * 1000) / 1000;
     // Wieża (u430): na podłodze albo na scenie pod punktem; podstawa aluminiowa z magazynu.
     if (isTrussTower(item)) {
       item.z = surfaceTop(item.x, item.y, latest.current);
@@ -1547,6 +1570,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (!canEdit) return;
     if (choice.block) { insertBlock(choice.block, at); return; }
     if (choice.composition) { insertComposition(choice.composition, at); return; }
+    if (choice.kind === 'scenery' && choice.preset?.startsWith('set:')) { insertScenerySet(at); return; }
     const info = sceneKindInfo(choice.kind);
     if (info.equipmentKind === null) { add(choice.kind, null, choice.preset ?? null, at); return; }
     // Sprzęt z wyszukiwania w całym magazynie (u425) — wpis katalogu przychodzi z palety.
@@ -2816,6 +2840,7 @@ function ItemPanel({
       {item.kind === 'attraction' && (
         <AttractionPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} cards={attractionCards} />
       )}
+      {item.kind === 'scenery' && <SceneryPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'person' && <PersonPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'projection_screen' && <RollScreenPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {(item.kind === 'table_round' || item.kind === 'table_rect' || item.kind === 'seating') && (
@@ -4647,6 +4672,62 @@ function PersonPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: bo
           </label>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Scenografia (u523): element (B1, B2, B3, góra nad ekranem) i strona — łuk i nadruk z projektu dla tej strony; kolor płyty,
+ * nadruk Art Deco, grubość płyty. Nazwa nadana z elementu idzie za zmianą, własna zostaje.
+ */
+function SceneryPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void }) {
+  const spec = sceneryOf(item);
+  const T = SCENERY.thickness;
+  const named = item.name === sceneryLabel(spec.piece, spec.side);
+  const set = (patch: Record<string, SceneParamValue | null>, name?: string) => {
+    const params = { ...item.params };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete params[key];
+      else params[key] = value;
+    }
+    onChange(name ? { params, name } : { params });
+  };
+  // Inny element — kolor płyty z projektu (własny kolor zostaje przy zmianie strony).
+  const choose = (piece: SceneryPiece, side: ScenerySide) => set(
+    { piece, side, ...(piece !== spec.piece ? { color: null } : {}) }, named ? sceneryLabel(piece, side) : undefined,
+  );
+  const info = sceneryInfo(spec.piece);
+  const cm = (v: number) => plNumber(v * 100, 2);
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className={label}>Element</span>
+          <select className={inputClass} disabled={!canEdit} value={spec.piece} onChange={(e) => choose(e.target.value as SceneryPiece, spec.side)}>
+            {SCENERY_PIECES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className={label}>Strona</span>
+          <select className={inputClass} disabled={!canEdit} value={spec.side} onChange={(e) => choose(spec.piece, e.target.value as ScenerySide)}>
+            {SCENERY_SIDES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className={label}>Kolor płyty</span>
+          <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
+            value={spec.color} onChange={(e) => set({ color: e.target.value.toLowerCase() === info.color ? null : e.target.value.toLowerCase() })} />
+        </label>
+        <RoomDimension text="Grubość płyty" unit="cm" value={Math.round(spec.thickness * 10000) / 100} min={Math.round(T.min * 10000) / 100} max={Math.round(T.max * 10000) / 100} disabled={!canEdit}
+          onCommit={(v) => set({ thickness: Math.abs(v / 100 - T.default) < 1e-9 ? null : Math.round(v * 100) / 10000 })} />
+      </div>
+      <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+        <input type="checkbox" disabled={!canEdit} checked={spec.print} onChange={(e) => set({ print: e.target.checked ? null : false })} />
+        Nadruk Art Deco z projektu
+      </label>
+      <p className="text-xs text-[#e5e4e2]/60">
+        {spec.top ? `${cm(spec.w)} × ${cm(spec.h)} cm (przy końcu ${cm(SCENERY.top.low)} cm)` : `${cm(spec.w)} × ${cm(spec.h)} cm`}
+      </p>
     </div>
   );
 }

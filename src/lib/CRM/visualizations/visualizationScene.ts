@@ -26,6 +26,9 @@ import {
   ATTRACTION, ATTRACTION_TYPES, LAMP_SIDES, attractionCardType, attractionCards, attractionFootprint, attractionLabel, attractionOf, attractionTop,
   type AttractionType,
 } from './visualizationAttractions';
+import {
+  SCENERY, SCENERY_PIECES, SCENERY_SIDES, sceneryAnchor, sceneryFootprint, sceneryLabel, sceneryOf, sceneryPreset, sceneryTop,
+} from './visualizationScenery';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
   BEE_EYE_K10, BSW_350, bswHeight, bswModel, headModel, headModelHeight, headModelSize, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
@@ -48,7 +51,7 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
   | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'composition' | 'prop' | 'column' | 'window' | 'door'
-  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture' | 'person' | 'projection_screen' | 'attraction';
+  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture' | 'person' | 'projection_screen' | 'attraction' | 'scenery';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -255,7 +258,8 @@ export interface SceneCatalogItem {
 }
 
 /** Grupy palety edytora (drzewo „Dodaj”). */
-export type SceneGroup = 'scena' | 'multimedia' | 'konstrukcje' | 'oswietlenie' | 'naglosnienie' | 'meble' | 'dekoracje' | 'atrakcje' | 'sala';
+export type SceneGroup =
+  | 'scena' | 'multimedia' | 'konstrukcje' | 'oswietlenie' | 'naglosnienie' | 'meble' | 'dekoracje' | 'scenografia' | 'atrakcje' | 'sala';
 export const SCENE_GROUPS: { id: SceneGroup; label: string }[] = [
   { id: 'scena', label: 'Scena i parkiet' },
   { id: 'multimedia', label: 'Multimedia' },
@@ -264,6 +268,7 @@ export const SCENE_GROUPS: { id: SceneGroup; label: string }[] = [
   { id: 'naglosnienie', label: 'Nagłośnienie' },
   { id: 'meble', label: 'Stoły i meble' },
   { id: 'dekoracje', label: 'Dekoracje i dodatki' },
+  { id: 'scenografia', label: 'Scenografia' },
   { id: 'atrakcje', label: 'Atrakcje' },
   { id: 'sala', label: 'Sala' },
 ];
@@ -313,6 +318,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'prop', label: 'Inny sprzęt', equipmentKind: 'any', layer: 'Efekty i dodatki', color: '#6c757d', group: 'dekoracje' },
   // Atrakcje (u477): stoły do kasyna (ruletka z kołem, blackjack, poker, Texas Hold’em), koło ruletki, fotolustro, ścianka dmuchana.
   { kind: 'attraction', label: 'Atrakcja', equipmentKind: null, layer: 'Efekty i dodatki', color: '#8e3b46', group: 'atrakcje' },
+  // Scenografia (u523): płyty z projektu 2D — Gatsby: boki B1, B2, B3 i góra nad ekranem z nadrukiem Art Deco, komplet wokół ekranu.
+  { kind: 'scenery', label: 'Scenografia', equipmentKind: null, layer: 'Efekty i dodatki', color: '#c9b375', group: 'scenografia' },
   { kind: 'column', label: 'Słup', equipmentKind: null, layer: 'Sala', color: '#a5a5a0', group: 'sala' },
   { kind: 'window', label: 'Okno', equipmentKind: null, layer: 'Sala', color: '#9ecae1', group: 'sala' },
   { kind: 'door', label: 'Drzwi', equipmentKind: null, layer: 'Sala', color: '#8d6e63', group: 'sala' },
@@ -335,7 +342,7 @@ export const LOCKED_HEIGHT_KINDS: SceneKind[] = [
   'stage', 'table_round', 'table_rect', 'buffet', 'seating', 'dance_floor', 'lift', 'column', 'window', 'door', 'audience', 'speaker_line',
 ];
 /** Rodzaje, które stawia się na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem). */
-export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop', 'tv', 'furniture', 'person', 'attraction'];
+export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop', 'tv', 'furniture', 'person', 'attraction', 'scenery'];
 /** Rodzaje przyciągane do ścian sali. */
 export const WALL_KINDS: SceneKind[] = ['window', 'door'];
 /** Elementy sali (grupa „Sala”: słup, okno, drzwi) — edytowane w trybie „Sala”, w aranżacji zablokowane. */
@@ -1103,11 +1110,13 @@ export function trussTowerParts(items: SceneCatalogItem[]): TrussTowerParts {
 /**
  * Kotwiczenie przy szybkim łączeniu (u430): lampa stojąca, element dekoracji albo rekwizyt staje na środku wierzchu wieży;
  * urządzenie wiszące — pod kratownicą poziomą, na bliższej dolnej rurze, w obrębie odcinków; stojące — na niej; głośnik — na wierzchu
- * sztycy w subwooferze (u438). Przesunięcie dla elementu (całej jego grupy) albo `null`.
+ * sztycy w subwooferze (u438); scenografia (u523) — bok przy boku, góra nad ekranem na wierzchu boku. Przesunięcie dla elementu
+ * (całej jego grupy) albo `null`.
  */
 export function linkAnchor(
   a: SceneItem, b: SceneItem, entryOf: (item: SceneItem) => SceneCatalogEntry | null,
 ): { id: string; dx: number; dy: number; dz: number; text: string } | null {
+  if (a.kind === 'scenery' && b.kind === 'scenery') return sceneryAnchor(a, b);
   // Sztyca w subwooferze (u438): głośnik na podłodze (też LINA na jarzmie albo uchwycie U z adapterem) staje spodem na wierzchu
   // sztycy, w jej osi.
   for (const [sub, other] of [[a, b], [b, a]] as const) {
@@ -1647,6 +1656,14 @@ export function newSceneItem(
       params.type = type;
       z = 0;
       if (!entry) name = attractionLabel(type);
+      break;
+    }
+    case 'scenery': {
+      // Scenografia (u523): kształt i strona z wpisu palety (`gatsby-b2:left`); góra nad ekranem — na wysokości boków (3 m).
+      const chosen = sceneryPreset(preset) ?? { piece: 'gatsby-b1' as const, side: 'left' as const };
+      Object.assign(params, chosen);
+      z = SCENERY_PIECES.find((p) => p.value === chosen.piece)?.top ? SCENERY.set.topZ : 0;
+      name = sceneryLabel(chosen.piece, chosen.side);
       break;
     }
     case 'tv': {
@@ -2231,6 +2248,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       // Atrakcje (u477): obrys stołu, koła, fotolustra z lampą albo ścianki na łuku.
       ({ x0, x1, y0, y1 } = attractionFootprint(attractionOf(item, entry)));
       break;
+    case 'scenery':
+      // Scenografia (u523): płyta z nadrukiem.
+      ({ x0, x1, y0, y1 } = sceneryFootprint(sceneryOf(item)));
+      break;
     case 'person':
       // Postać (u472): obrys postaci z instrumentem (z brył).
       ({ x0, x1, y0, y1 } = personBounds(personOf(item)));
@@ -2407,6 +2428,7 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'projection_screen': return item.z;
     case 'furniture': return item.z + furnitureOf(item, entry).h;
     case 'attraction': return item.z + attractionTop(attractionOf(item, entry));
+    case 'scenery': return item.z + sceneryTop(sceneryOf(item));
     case 'person': return item.z + personBounds(personOf(item)).top;
     default: return item.z + size.h;
   }
@@ -2719,6 +2741,29 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         const n = typeof source[key] === 'number' ? (source[key] as number) : NaN;
         if (!Number.isFinite(n) || n < range.min || n > range.max) return { scene: null, error: `${info.label}: ${label} od ${range.min} do ${range.max} m.` };
         params[key] = round(n, 3);
+      }
+    }
+    if (kind === 'scenery') {
+      // Scenografia (u523): kształt, strona, kolor płyty, nadruk (wyłączony — `false`), grubość płyty.
+      const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
+      if (given('piece')) {
+        if (!SCENERY_PIECES.some((p) => p.value === source.piece)) return { scene: null, error: `${info.label}: nieznany element scenografii.` };
+        params.piece = String(source.piece);
+      }
+      if (given('side')) {
+        if (!SCENERY_SIDES.some((s) => s.value === source.side)) return { scene: null, error: `${info.label}: element lewy albo prawy.` };
+        params.side = String(source.side);
+      }
+      if (given('color')) {
+        if (typeof source.color !== 'string' || !HEX_COLOR.test(source.color)) return { scene: null, error: `${info.label}: kolor w zapisie #rrggbb.` };
+        params.color = source.color.toLowerCase();
+      }
+      if (source.print === false) params.print = false;
+      if (given('thickness')) {
+        const T = SCENERY.thickness;
+        const n = typeof source.thickness === 'number' ? source.thickness : NaN;
+        if (!Number.isFinite(n) || n < T.min || n > T.max) return { scene: null, error: `${info.label}: grubość płyty od ${T.min} do ${T.max} m.` };
+        params.thickness = round(n, 4);
       }
     }
     if (kind === 'projection_screen') {
@@ -3362,6 +3407,12 @@ export function cadScene(
           type: a.type, w: round(a.w, 4), d: round(a.d, 4), h: round(a.h, 4), color: a.color, wheel: a.wheel, wheel_d: round(a.wheelD, 4), chips: a.chips,
           lamp: a.lamp, side: a.side, lamp_height: round(a.lampHeight, 4), curve: round(a.curve, 4),
         });
+        break;
+      }
+      case 'scenery': {
+        // Scenografia (u523, `scenery.scenery_parts`): kształt, strona, grubość, kolor płyty i nadruk.
+        const spec = sceneryOf(item);
+        Object.assign(params, { piece: spec.piece, side: spec.side, thickness: round(spec.thickness, 4), color: spec.color, print: spec.print });
         break;
       }
       case 'projection_screen': {

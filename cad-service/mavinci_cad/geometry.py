@@ -18,7 +18,7 @@ from typing import Callable
 import numpy as np
 import trimesh
 
-from . import attractions, furniture, meyer, people, rollscreen, structures, tableware
+from . import attractions, furniture, meyer, people, rollscreen, scenery, structures, tableware
 from .arrays import box_matrices, speaker_array
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
 from .scene import Item, Scene, item_matrix, speaker_cabinets
@@ -43,6 +43,7 @@ COLORS: dict[str, RGBA] = {
     "stanchion": (0.72, 0.57, 0.23, 1.0),
     "furniture": (0.44, 0.42, 0.39, 1.0),
     "attraction": (0.56, 0.23, 0.27, 1.0),
+    "scenery": (0.79, 0.7, 0.46, 1.0),
     "person": (0.69, 0.54, 0.43, 1.0),
     "projection_screen": (0.72, 0.74, 0.76, 1.0),
     "tv": (0.09, 0.09, 0.1, 1.0),
@@ -1109,6 +1110,13 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
                                                                   "lamp_height", "curve"))),
                            lambda: attractions.attraction_mesh(spec))
         part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["attraction"])
+        return out
+    if item.kind == "scenery":
+        # Scenografia (u523, scenery.py): płyta z obrysu z nadrukiem Art Deco; kształt, strona, grubość, kolor i nadruk z CRM; spód
+        # na ``z``.
+        spec = scenery.check_spec(p, item.name)
+        key = geo.register(_key("scenery", *(spec[k] for k in ("piece", "side", "thickness", "color", "print"))), lambda: scenery.scenery_mesh(spec))
+        part(item.name, np.eye(4), key, color=COLORS["scenery"])
         return out
     if item.kind == "projection_screen":
         # Ekran zwijany z sufitu (u475, rollscreen.py): kaseta albo maskownica na suficie (``z``), płótno w dół do dolnej krawędzi.

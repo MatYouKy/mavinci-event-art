@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Paleta edytora wizualizacji jako drzewo (Mac, jak `VisualizationPalette` w CRM): grupy (Scena i parkiet, Multimedia,
-// Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i krzesła, Dekoracje i dodatki, Sala), w nich rodzaje elementów i sprzęt
+// Konstrukcje, Oświetlenie, Nagłośnienie, Stoły i meble, Dekoracje i dodatki, Scenografia, Atrakcje, Sala), w nich rodzaje elementów i sprzęt
 // z katalogu wizualizatora, na początku „Zapisane grupy” (biblioteka grup — np. bufet z dekoracjami) i „Kompozycje” (wazony
 // i świeczniki z piórami; „Na stoły” stawia kompozycję na zaznaczonych albo wszystkich stołach). Kliknięcie dodaje element
 // w środku widoku, przeciągnięcie na scenę — w miejscu upuszczenia. Nagłośnienie (u442) — podkategorie z rodzaju głośnika
@@ -216,6 +216,18 @@ struct VisualizationPaletteView: View {
                         }
                         branches.append(PaletteBranch(id: casino ? "attraction:casino" : "attraction:photo", label: casino ? "Kasyno" : "Fotolustro", leaves: leaves))
                     }
+                } else if kind == .scenery {
+                    // Scenografia (u523, jak w CRM): komplet wokół ekranu (grupy: bok lewy, bok prawy, góra nad ekranem) i pojedyncze elementy.
+                    var leaves = [PaletteLeaf(id: "scenery:set:gatsby", label: SceneScenery.setLabel, color: kind.color,
+                                              choice: VisualizationPaletteChoice(kind: .scenery, preset: "set:gatsby"))]
+                    for piece in SceneScenery.Piece.allCases {
+                        for side in SceneScenery.Side.allCases {
+                            leaves.append(PaletteLeaf(id: "scenery:\(piece.rawValue):\(side.rawValue)", label: SceneScenery.label(piece, side),
+                                                      color: Color(nsColor: NSColor(hex: piece.color) ?? .gray),
+                                                      choice: VisualizationPaletteChoice(kind: .scenery, preset: "\(piece.rawValue):\(side.rawValue)")))
+                        }
+                    }
+                    branches.append(PaletteBranch(id: "scenery:gatsby", label: "Gatsby (Art Deco)", leaves: leaves))
                 } else if kind == .decor {
                     for preset in DecorPreset.all {
                         loose.append(PaletteLeaf(id: "decor:\(preset.id)", label: preset.label, color: Color(nsColor: NSColor(hex: preset.color) ?? .gray),

@@ -957,6 +957,9 @@ struct VisualizationItemPanel: View {
                     attractionTools
                         .task(id: item.id) { await store.loadAttractionCards() }
                 }
+                if item.kind == .scenery {
+                    sceneryTools
+                }
                 if item.kind == .person {
                     personTools
                 }
@@ -1752,6 +1755,53 @@ struct VisualizationItemPanel: View {
             if spec.role.hasAccent {
                 dressingColor(spec.role == .drummer ? "Kotły" : "Korpus", spec.accent, "accent")
             }
+        }
+    }
+
+    /// Scenografia (u523, jak `SceneryPanel` w CRM): element (B1, B2, B3, góra nad ekranem) i strona — łuk i nadruk z projektu dla
+    /// tej strony; kolor płyty, grubość płyty, nadruk Art Deco. Nazwa nadana z elementu idzie za zmianą, własna zostaje.
+    @ViewBuilder private var sceneryTools: some View {
+        let S = SceneScenery.self
+        let spec = S.of(item)
+        let named = item.name == S.label(spec.piece, spec.side)
+        let cm = { (v: Double) in String(format: "%g", (v * 10000).rounded() / 100).replacingOccurrences(of: ".", with: ",") }
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Element", selection: Binding(get: { spec.piece }, set: { piece in setScenery(piece, spec.side, from: spec.piece, named: named) })) {
+                ForEach(S.Piece.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(!store.canEdit)
+            Picker("Strona", selection: Binding(get: { spec.side }, set: { side in setScenery(spec.piece, side, from: spec.piece, named: named) })) {
+                ForEach(S.Side.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!store.canEdit)
+            ColorPicker("Kolor płyty", selection: Binding(get: { Color(nsColor: NSColor(hex: spec.color) ?? .gray) }, set: { color in
+                let hex = NSColor(color).hexString.lowercased()
+                guard hex != spec.color else { return }
+                store.update(item.id) { $0.params["color"] = hex == spec.piece.color ? nil : .text(hex) }
+            }), supportsOpacity: false)
+            .disabled(!store.canEdit)
+            field("Grubość płyty [cm]", Binding(get: { (spec.thickness * 10000).rounded() / 100 }, set: { v in
+                guard v.isFinite else { return }
+                let t = Swift.min(S.thicknessRange.upperBound, Swift.max(S.thicknessRange.lowerBound, (v * 100).rounded() / 10000))
+                store.update(item.id) { $0.params["thickness"] = abs(t - S.thicknessDefault) < 1e-9 ? nil : .number(t) }
+            }), step: 0.1)
+            Toggle("Nadruk Art Deco z projektu", isOn: Binding(get: { spec.print }, set: { on in
+                store.update(item.id) { $0.params["print"] = on ? nil : .flag(false) }
+            }))
+            .disabled(!store.canEdit)
+            Text(spec.top ? "\(cm(spec.w)) × \(cm(spec.h)) cm (przy końcu \(cm(S.topPart.low)) cm)" : "\(cm(spec.w)) × \(cm(spec.h)) cm")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Inny element albo strona scenografii (u523): inny element — kolor płyty z projektu (własny kolor zostaje przy zmianie strony).
+    private func setScenery(_ piece: SceneScenery.Piece, _ side: SceneScenery.Side, from old: SceneScenery.Piece, named: Bool) {
+        store.update(item.id) {
+            $0.params["piece"] = .text(piece.rawValue)
+            $0.params["side"] = .text(side.rawValue)
+            if piece != old { $0.params["color"] = nil }
+            if named { $0.name = SceneScenery.label(piece, side) }
         }
     }
 

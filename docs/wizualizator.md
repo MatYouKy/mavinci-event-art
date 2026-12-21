@@ -896,6 +896,43 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
 - **Suwaki z polami** — skala [%] (suwak 1–400%, pole 1–1000%) i przesunięcie w prawo / w dół [px] (suwak ± szerokość / wysokość płótna, pole ± dwie) mają suwak i pole liczby obok siebie (CRM i Mac).
 - **Pola liczb na Macu** — „−” / „+” obok pól i strzałki góra / dół z klawiatury, gdy pole ma fokus: zmiana o krok pola (z Shift — o 10 kroków), nowa wartość od razu w polu, kursor zostaje w polu (wszystkie pola liczb z „−” / „+” w aplikacji, także poza wizualizatorem; liczba wpisana, a jeszcze niezatwierdzona, jest punktem wyjścia). Pola położenia i wymiarów elementów wizualizatora oraz makiety ekranu używają nowego pola liczby (`NumberField`; z suwakiem — `SliderNumberField`), pozostałe dotychczasowych pól (`numberStepper`). W CRM pola liczb (`<input type="number">`) robią to same.
 
+### Scenografia Gatsby: boki i góra nad ekranem, łączenie i rozłączanie (u523)
+
+- Nowa grupa palety **„Scenografia”** (CRM i Mac). Jest w niej komplet **„Backdrop Gatsby — komplet (8 elementów)”** i pojedyncze elementy, każdy w wersji lewej i prawej (patrząc na scenę):
+  - **bok B1** — płyta 110 × 300 cm (plik GATSBY-DEKOR-BACKDROP-1.dxf);
+  - **bok B2 z łukiem** — 110 × 300 cm (…-2.dxf);
+  - **bok B3 z łukiem** — 110 × 215,18 cm (…-3.dxf);
+  - **góra nad ekranem** — 280 cm: 139,46 cm o wysokości 70 cm, dalej 50,27 cm (…-GÓRA-NAD-EKRANEM.dxf).
+- **Kształty z plików DXF projektu, co do milimetra**:
+  - łuk B2 i B3 to ta sama krzywa Béziera 109,84 × 84,72 cm z ramionami 60,66 cm (24 odcinki);
+  - po lewej łuk jest w lewym górnym narożniku, po prawej — w prawym (od zewnątrz, jak w projekcie);
+  - wyższa część góry nad ekranem jest od środka.
+- **Nadruk Art Deco** z projektu SCENA-BACKDROP-1.ai: białe pasy po przekątnej i wzdłuż łuków, na B3 też złote pasy. Lewy i prawy element mają własny nadruk, bo w projekcie się różnią.
+  - Zapis: trójkąty w milimetrach w `sceneryPrints.json`. W projekcie część pasów zasłaniają skrzynie i scena — odtworzono je z warstw pod spodem.
+  - Pominięte, bo to nie nadruk płyt: kolumny na B1, lampy, scena, skrzynie z żarówkami i białe promienie nad górą (wychodzą poza obrys z DXF).
+- **Kolory płyt jak w projekcie**: B1 i B2 złote (#c9b375), B3 grafitowe (#404041), góra szara (#58595b).
+- **Panel elementu**:
+  - „Element” (B1, B2, B3, góra) i „Strona” (lewy, prawy) — łuk i nadruk idą za stroną;
+  - „Kolor płyty”;
+  - „Grubość płyty” — domyślnie 2 cm (do potwierdzenia);
+  - „Nadruk Art Deco z projektu”.
+- **Komplet** stoi w środku widoku albo w miejscu upuszczenia, przodem do widowni (względem osi sceny). Na scenie stoi na jej wierzchu.
+  - Układ: B3, B2, B1, miejsce na ekran 3,40 m, B1, B2, B3. W projekcie ekran ma 3,5 m i zachodzi po 5 cm za boki B1. Ekranu nie ma w komplecie.
+  - Góra nad ekranem (dwie części, razem 5,60 m) stoi na wierzchu boków B1 (3 m).
+  - Grupy: „Backdrop Gatsby” → „Bok lewy”, „Bok prawy”, „Góra nad ekranem”.
+- **Łączenie i rozłączanie**:
+  - rozłączenie — „Rozgrupuj”: najpierw rozdziela boki i górę, potem pojedyncze płyty;
+  - łączenie — zaznacz dwa elementy (albo grupy) i kliknij ikonę łączenia: druga płyta dosuwa się krawędzią do pierwszej (fronty w jednej linii, ta sama wysokość podstawy), a góra nad ekranem staje na wierzchu boku. Lewa góra ustawia się lewym końcem równo z lewą krawędzią boku, prawa — prawym. Przy grupach łączą się najbliższe sobie płyty;
+  - dosuwanie działa przy tym samym kierunku płyt (do 0,5°); przy innym kierunku łączenie robi samą grupę.
+- **Kod**:
+  - CRM: `visualizationScenery.ts`, `sceneryPrints.json`;
+  - Mac: `VisualizationScenery.swift`, `VisualizationSceneryPrints.swift` (generowany);
+  - cad-service: `scenery.py`, `data/scenery_prints.json`; rodzaj `scenery`, warstwa „Efekty i dodatki”.
+- **Zgodność**:
+  - siatki CRM i cad-service są zgodne co do wierzchołka (sprawdzone dla 16 wariantów);
+  - kopie nadruku sprawdza `node scripts/ci/check-scenery-prints.mjs`; `--write` odtwarza kopię i plik Swift z JSON z CRM.
+- Pliki wizualizatora pokażą scenografię dopiero po wdrożeniu cad-service. Starsza aplikacja na Macu nie otworzy scen ze scenografią.
+
 ## Światła na żywo z Mavinci LIVE (Light Desk)
 
 Mavinci LIVE (aplikacja Electron, Light DMX → „Wizualizacja i sieć”) importuje z wizualizacji urządzenia oświetleniowe z adresami

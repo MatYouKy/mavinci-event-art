@@ -28,6 +28,7 @@ import {
 import { fixtureAim } from './visualizationLights';
 import { furnitureMeshes, furnitureOf } from './visualizationFurniture';
 import { attractionMeshes, attractionOf } from './visualizationAttractions';
+import { sceneryMeshes, sceneryOf } from './visualizationScenery';
 import { personMeshes, personOf } from './visualizationPeople';
 import { rollScreenImage, rollScreenMeshes, rollScreenOf } from './visualizationRollScreen';
 import {
@@ -435,6 +436,10 @@ export function sceneItemSolids(
     case 'attraction':
       // Atrakcje (u477): stół do gry, koło, fotolustro z lampą albo ścianka; spód na wysokości elementu.
       parts(attractionMeshes(attractionOf(item, entry)), 0, 0, item.z);
+      break;
+    case 'scenery':
+      // Scenografia (u523): płyta z obrysu z nadrukiem; spód na wysokości elementu.
+      parts(sceneryMeshes(sceneryOf(item)), 0, 0, item.z);
       break;
     case 'person':
       // Postać (u472): postać z instrumentem; stopy na wysokości elementu.

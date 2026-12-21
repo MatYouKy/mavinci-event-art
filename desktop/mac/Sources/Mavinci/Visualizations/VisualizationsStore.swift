@@ -1264,6 +1264,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         if kind == .table_round || kind == .table_rect { item.name = "Stół \(items.filter { $0.kind == .table_round || $0.kind == .table_rect }.count + 1)" }
         if kind == .buffet { item.name = "Bufet \(items.filter { $0.kind == .buffet }.count + 1)" }
         if kind.stackable { item.z = SceneGeometry.surfaceTop(item.x, item.y, items: items) }
+        // Scenografia (u523): góra nad ekranem — na wysokości boków nad podłogą albo sceną.
+        if kind == .scenery, SceneScenery.of(item).top { item.z = ((item.z + SceneScenery.topZ) * 1000).rounded() / 1000 }
         // Wieża (u430): na podłodze albo na scenie pod punktem; podstawa aluminiowa z magazynu.
         if SceneTower.isTower(item) {
             item.z = SceneGeometry.surfaceTop(item.x, item.y, items: items)
@@ -1297,6 +1299,10 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
         if let composition = choice.composition {
             insertComposition(composition, at: point)
+            return
+        }
+        if choice.kind == .scenery, choice.preset?.hasPrefix("set:") == true {
+            insertScenerySet(at: point)
             return
         }
         if choice.kind.equipmentKind == nil {
@@ -1852,10 +1858,14 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             // Kotwiczenie (u430): lampa na wierzchu wieży, urządzenie pod kratownicą — przesuwa się element razem ze swoją grupą.
             var linked = next
             var text = "Połączone w „\(name)” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia."
-            if let first = next.first(where: { $0.id == a }), let second = next.first(where: { $0.id == b }),
+            // Scenografia (u523): para z najbliższych sobie elementów obu jednostek (bok do boku, góra na boku pod nią).
+            let unitA = SceneGroups.clickSelection(items, a), unitB = SceneGroups.clickSelection(items, b)
+            let pair = SceneScenery.closest(next.filter { unitA.contains($0.id) }, next.filter { unitB.contains($0.id) })
+            if let first = pair?.0 ?? next.first(where: { $0.id == a }), let second = pair?.1 ?? next.first(where: { $0.id == b }),
                let anchor = SceneTower.anchor(first, second, entry: { self.entry($0) }) {
-                let fixed = Set(SceneGroups.clickSelection(items, anchor.id == a ? b : a))
-                let moved = Set(SceneGroups.clickSelection(items, anchor.id)).subtracting(fixed)
+                let movedUnit = unitA.contains(anchor.id) ? unitA : unitB
+                let fixed = Set(movedUnit == unitA ? unitB : unitA)
+                let moved = Set(movedUnit).subtracting(fixed)
                 // Zablokowane (u461) zostają na miejscu — bez dosunięcia, samo połączenie.
                 if lockedAmong(moved).isEmpty {
                     linked = next.map { item in
@@ -2090,6 +2100,21 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         for (id, item) in reply.catalog ?? [:] where catalog[id] == nil { catalog[id] = item }
         blocks = reply.blocks
         canSaveBlocks = reply.canCreate ?? false
+    }
+
+    /// Komplet scenografii (u523, jak `insertScenerySet` w CRM): „Backdrop Gatsby” w grupach (bok lewy, bok prawy, góra nad
+    /// ekranem) względem osi tej wizualizacji, środek w punkcie; spód na podłodze albo na scenie pod tym punktem.
+    func insertScenerySet(at point: CGPoint) {
+        guard canEdit else { return }
+        let placed = SceneGroups.placeBlock(SceneScenery.gatsbySet(), at: point, axis: axis.axis, names: groupNames)
+        let base = SceneGeometry.surfaceTop(Double(point.x), Double(point.y), items: items)
+        groupNames = placed.names
+        apply(items + placed.items.map { item in
+            var copy = item
+            copy.z = ((item.z + base) * 1000).rounded() / 1000
+            return copy
+        })
+        selection = Set(placed.created)
     }
 
     /// Grupa z biblioteki w punkcie (kliknięcie — środek widoku, upuszczenie — miejsce), ustawiona względem osi tej wizualizacji.
