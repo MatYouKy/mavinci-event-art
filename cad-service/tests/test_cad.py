@@ -1821,7 +1821,7 @@ def test_attractions():
 def test_scenery():
     """Scenografia (u523, jak ``visualizationScenery.ts``): boki B1, B2, B3 i góra nad ekranem Gatsby — sprawdzenie ustawień, obrysy
     z plików DXF (łuk w zewnętrznym narożniku, wyższa część góry od środka), płyta z nadrukiem przed frontem w obrysie, kopia nadruku
-    zgodna z CRM, warstwa i klucz bryły w scenie."""
+    zgodna z CRM, warstwa i klucz bryły w scenie; dekor stojący „wnęka” (u524) — trzy warstwy płyt, wymiary z rysunku."""
     from matplotlib.path import Path as MplPath
 
     from mavinci_cad import scenery
@@ -1831,7 +1831,8 @@ def test_scenery():
         base.update(kw)
         return base
 
-    for bad in ({"piece": "b9"}, {"side": "middle"}, {"thickness": 0.5}, {"thickness": "gruba"}, {"color": "gold"}, {"print": "tak"}):
+    for bad in ({"piece": "b9"}, {"side": "middle"}, {"thickness": 0.5}, {"thickness": "gruba"}, {"color": "gold"}, {"print": "tak"},
+                {"accent": "zloty"}):
         with pytest.raises(ValueError):
             scenery.check_spec(spec(**bad))
     # Łuk 109,84 × 84,72 cm: prawy B2 — w prawym górnym narożniku, lewy B3 — w lewym, prawa góra — wyższa część z lewej.
@@ -1842,6 +1843,8 @@ def test_scenery():
     assert min(u for u, v in scenery.outline("gatsby-b3", "left") if v == 2.1518) == pytest.approx(1.0984)
     assert [p for p in scenery.outline("gatsby-top", "right") if p[1] == 0.7] == [pytest.approx((1.3946, 0.7)), pytest.approx((0.0, 0.7))]
     for piece, (w, h, _, top) in scenery.PIECES.items():
+        if piece == "gatsby-stand":
+            continue
         for side in scenery.SIDES:
             ring = scenery.outline(piece, side)
             area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1])) / 2
@@ -1874,6 +1877,24 @@ def test_scenery():
                     d = b - a
                     k = np.clip(((q - a) * d).sum(axis=1) / (d * d).sum(axis=1), 0, 1)
                     assert np.hypot(*(a + d * k[:, None] - q).T).min() <= 1.0, (piece, side, color, q)
+    # Dekor stojący „wnęka”: środek 100 cm w barkach na 200 cm, szczyt 220 cm, całość 211,24 cm; trzy warstwy płyt po 2 cm (skrzydła
+    # z tyłu, złote pasy, środek z przodu), bez nadruku; płyty wypukłe, przeciwnie do ruchu wskazówek zegara.
+    stand = scenery.check_spec(spec(piece="gatsby-stand", side="left", color="#1d1d1b", accent="#d3bb73"))
+    assert stand["print"] is False and scenery.layers("gatsby-stand") == 3
+    panels = scenery.panels("gatsby-stand", "left")
+    assert [(accent, layer) for accent, layer, _, _ in panels] == [(False, 0), (False, 0), (True, 1), (True, 1), (False, 2)]
+    for _, _, convex, ring in panels:
+        n = len(ring)
+        assert all((ring[(i + 1) % n][0] - ring[i][0]) * (ring[(i + 2) % n][1] - ring[(i + 1) % n][1])
+                   - (ring[(i + 1) % n][1] - ring[i][1]) * (ring[(i + 2) % n][0] - ring[(i + 1) % n][0]) > 0 for i in range(n))
+    assert sorted(panels[4][3]) == [(-0.5, 2.0), (-0.298, 0.0), (0.0, 2.2), (0.298, 0.0), (0.5, 2.0)]
+    parts = scenery.scenery_parts(stand)
+    assert [color for color, _, _ in parts] == ["#1d1d1b", "#d3bb73"]
+    pts = np.concatenate([p for _, p, _ in parts])
+    assert pts.min(axis=0) == pytest.approx((-0.03, -1.0551, 0.0)) and pts.max(axis=0) == pytest.approx((0.03, 1.0573, 2.2))
+    gold = parts[1][1]
+    assert gold[:, 0].min() == pytest.approx(-0.01) and gold[:, 0].max() == pytest.approx(0.01)
+
     # Kopia nadruku w wizualizatorze — ta sama co w CRM (w repozytorium).
     crm = Path(__file__).resolve().parents[2] / "src" / "lib" / "CRM" / "visualizations" / "sceneryPrints.json"
     if crm.exists():

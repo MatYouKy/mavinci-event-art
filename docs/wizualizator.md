@@ -933,6 +933,21 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
   - kopie nadruku sprawdza `node scripts/ci/check-scenery-prints.mjs`; `--write` odtwarza kopię i plik Swift z JSON z CRM.
 - Pliki wizualizatora pokażą scenografię dopiero po wdrożeniu cad-service. Starsza aplikacja na Macu nie otworzy scen ze scenografią.
 
+### Dekor stojący „wnęka” w stylu Gatsby (u524)
+
+- W palecie „Scenografia”: **„Gatsby — dekor stojący (wnęka)”** — wolno stojący element z pliku STOJĄCY DEKOR - WNĘKA-1.ai (rysunek 1:1). Jeden element, bez wersji lewej i prawej.
+- **Trzy warstwy płyt, jedna przed drugą**:
+  - z tyłu dwa czarne skrzydła;
+  - przed nimi dwa złote pasy;
+  - z przodu czarny środek: 100 cm szerokości w barkach na wysokości 200 cm, szczyt 220 cm, dół 59,6 cm.
+  Całość ma 211,24 × 220 cm, a przy płytach 2 cm — 6 cm głębokości.
+- **Z rysunku**:
+  - dolne narożniki skrzydeł (na rysunku 8–9 mm poniżej reszty) stoją na podłodze;
+  - prawe skrzydło jest na rysunku o 2,5 cm wyżej niż lewe — tak zostało.
+- **Panel**: „Kolor płyt” (czarne, #1d1d1b), „Kolor pasów” (złote, #d3bb73 — kolor marki), „Grubość płyty” (każdej warstwy, domyślnie 2 cm). Nadruku i strony nie ma.
+- **Łączenie** z bokami: bok dosuwa się do krawędzi dekoru (fronty w jednej linii). Dekor stawia się na podłodze albo na scenie.
+- **Kod**: `SCENERY.stand` i `sceneryPanels` w `visualizationScenery.ts`, `SceneScenery.standPanels` i `panels` w `VisualizationScenery.swift`, `SCENERY["stand"]` i `panels` w `scenery.py`. Parametr `accent` — kolor pasów. Zgodność siatek co do wierzchołka sprawdzona dla 20 wariantów.
+
 ## Światła na żywo z Mavinci LIVE (Light Desk)
 
 Mavinci LIVE (aplikacja Electron, Light DMX → „Wizualizacja i sieć”) importuje z wizualizacji urządzenia oświetleniowe z adresami

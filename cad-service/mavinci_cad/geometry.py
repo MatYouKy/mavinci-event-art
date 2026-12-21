@@ -1115,7 +1115,8 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         # Scenografia (u523, scenery.py): płyta z obrysu z nadrukiem Art Deco; kształt, strona, grubość, kolor i nadruk z CRM; spód
         # na ``z``.
         spec = scenery.check_spec(p, item.name)
-        key = geo.register(_key("scenery", *(spec[k] for k in ("piece", "side", "thickness", "color", "print"))), lambda: scenery.scenery_mesh(spec))
+        key = geo.register(_key("scenery", *(spec[k] for k in ("piece", "side", "thickness", "color", "accent", "print"))),
+                           lambda: scenery.scenery_mesh(spec))
         part(item.name, np.eye(4), key, color=COLORS["scenery"])
         return out
     if item.kind == "projection_screen":

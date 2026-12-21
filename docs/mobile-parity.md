@@ -4029,3 +4029,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - cad-service: `scenery.py` (nowy), `data/scenery_prints.json` (kopia z CRM), rodzaj `scenery` (`scene.py`, `geometry.py`), test `test_scenery`, README, `pyproject.toml` (pliki `data/*.json`).
 - Kontrola: `scripts/ci/check-scenery-prints.mjs` (kopia nadruku i plik Swift zgodne z JSON z CRM; `--write` — odtworzenie).
 - iPhone: bez zmian.
+
+## u524 — scenografia: dekor stojący „wnęka” w stylu Gatsby
+
+- CRM: `visualizationScenery.ts` — kształt `gatsby-stand` (`SCENERY.stand`: płyty trzech warstw z rysunku 1:1), `sceneryPanels`, `sceneryLayers`, `sceneryFront`; obrys z płyt, kolor pasów `accent`, łączenie z krawędzi obrysu; `accent` w sprawdzeniu sceny i w plikach (`visualizationScene.ts`); wpis palety bez stron (`VisualizationPalette.tsx`); „Kolor płyt”, „Kolor pasów”, wymiary z głębokością, bez strony i nadruku w `SceneryPanel` (`VisualizationEditor.tsx`).
+- Mac: `VisualizationScenery.swift` — `Piece.stand`, `standPanels`, `panels`, `layers`, `front`, `accent`; wpis palety (`VisualizationPaletteView.swift`); `sceneryTools` i `setScenery` (`VisualizationEditorView.swift`).
+- cad-service: `scenery.py` (`gatsby-stand`, `layers`, `panels`, `accent`), klucz bryły z `accent` (`geometry.py`), test `test_scenery`, README.
+- iPhone: bez zmian.

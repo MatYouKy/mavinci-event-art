@@ -4,7 +4,8 @@ import Foundation
 // Scenografia (u523, rodzaj `scenery`) — te same liczby i bryły co `visualizationScenery.ts` w CRM i `mavinci_cad/scenery.py`
 // w wizualizatorze: płyty wycinane według projektu 2D — scenografia Gatsby (Art Deco) wokół ekranu: bok B1 (110 × 300 cm), bok B2
 // (110 × 300 cm z łukiem w górnym narożniku), bok B3 (110 × 215,18 cm z tym samym łukiem) i góra nad ekranem (280 cm: 139,46 cm
-// o wysokości 70 cm, dalej 50,27 cm). Łuk — krzywa Béziera 109,84 × 84,72 cm z ramionami 60,66 cm (z plików DXF projektu). Lewy
+// o wysokości 70 cm, dalej 50,27 cm), od u524 także dekor stojący „wnęka” (211,24 × 220 cm: czarne skrzydła z tyłu, złote pasy,
+// czarny środek z przodu — trzy warstwy płyt). Łuk — krzywa Béziera 109,84 × 84,72 cm z ramionami 60,66 cm (z plików DXF projektu). Lewy
 // i prawy element: łuk w zewnętrznym narożniku, wyższa część góry od środka; nadruk Art Deco z projektu SCENA-BACKDROP-1.ai
 // (`VisualizationSceneryPrints.swift`, generowany z JSON w CRM). Bryła przodem w +x, środek obrysu w (0, 0), spód w z = 0;
 // płyta grubości `thickness` (domyślnie 2 cm), nadruk 2 mm przed frontem. Komplet „Backdrop Gatsby” — 8 elementów w grupach wokół
@@ -12,7 +13,7 @@ import Foundation
 
 enum SceneScenery {
     enum Piece: String, CaseIterable, Identifiable {
-        case b1 = "gatsby-b1", b2 = "gatsby-b2", b3 = "gatsby-b3", top = "gatsby-top"
+        case b1 = "gatsby-b1", b2 = "gatsby-b2", b3 = "gatsby-b3", top = "gatsby-top", stand = "gatsby-stand"
         var id: String { rawValue }
         var label: String {
             switch self {
@@ -20,15 +21,23 @@ enum SceneScenery {
             case .b2: return "Bok B2 z łukiem (110 × 300 cm)"
             case .b3: return "Bok B3 z łukiem (110 × 215 cm)"
             case .top: return "Góra nad ekranem (280 × 70 cm)"
+            case .stand: return "Dekor stojący — wnęka (211 × 220 cm)"
             }
         }
         /// Szerokość × wysokość [m] (góra — długość × wysokość wyższej części).
-        var w: Double { self == .top ? 2.8 : 1.1 }
+        var w: Double {
+            switch self {
+            case .top: return 2.8
+            case .stand: return 2.1124
+            default: return 1.1
+            }
+        }
         var h: Double {
             switch self {
             case .b1, .b2: return 3.0
             case .b3: return 2.1518
             case .top: return 0.7
+            case .stand: return 2.2
             }
         }
         /// Kolor płyty w projekcie.
@@ -37,8 +46,13 @@ enum SceneScenery {
             case .b1, .b2: return "#c9b375"
             case .b3: return "#404041"
             case .top: return "#58595b"
+            case .stand: return "#1d1d1b"
             }
         }
+        /// Element lewy i prawy (łuk, nadruk); `false` — jeden element.
+        var sided: Bool { self != .stand }
+        /// Nadruk z projektu.
+        var printed: Bool { self != .stand }
     }
 
     enum Side: String, CaseIterable, Identifiable {
@@ -54,6 +68,16 @@ enum SceneScenery {
     /// Komplet: miejsce na ekran między bokami B1 i wysokość spodu góry nad ekranem.
     static let setGap = 3.4, topZ = 3.0
     static let setLabel = "Backdrop Gatsby — komplet (8 elementów)"
+    /// Dekor stojący „wnęka” (u524, jak `SCENERY.stand` w CRM): płyty patrząc na front — y od osi środka, z od podłogi [m], przeciwnie
+    /// do ruchu wskazówek zegara; warstwa 0 — z tyłu; `accent` — płyta złota. Z rysunku 1:1, dolne narożniki skrzydeł na podłodze.
+    static let standAccent = "#d3bb73", standLayers = 3
+    static let standPanels: [(layer: Int, accent: Bool, points: [SIMD2<Double>])] = [
+        (0, false, [SIMD2(-0.7323, 0), SIMD2(-0.3181, 0), SIMD2(-0.42, 1.253), SIMD2(-1.0551, 1.0548)]),
+        (0, false, [SIMD2(0.3181, 0), SIMD2(0.7324, 0), SIMD2(1.0573, 1.0799), SIMD2(0.4225, 1.2813)]),
+        (1, true, [SIMD2(-0.5266, 0), SIMD2(-0.2286, 0), SIMD2(-0.2286, 1.786), SIMD2(-0.7714, 1.6017)]),
+        (1, true, [SIMD2(0.2286, 0), SIMD2(0.5266, 0), SIMD2(0.7714, 1.6004), SIMD2(0.2286, 1.7846)]),
+        (2, false, [SIMD2(-0.298, 0), SIMD2(0.298, 0), SIMD2(0.5, 2.0), SIMD2(0, 2.2), SIMD2(-0.5, 2.0)]),
+    ]
 
     /// Element scenografii (jak `ScenerySpec` w CRM).
     struct Spec: Equatable {
@@ -61,6 +85,8 @@ enum SceneScenery {
         var side: Side
         var thickness: Double
         var color: String
+        /// Kolor płyt złotych dekoru stojącego.
+        var accent: String
         var print: Bool
         var w: Double { piece.w }
         var h: Double { piece.h }
@@ -69,6 +95,7 @@ enum SceneScenery {
 
     /// Nazwa elementu: „Gatsby — bok B1 lewy”, „Gatsby — góra nad ekranem prawa” (jak `sceneryLabel` w CRM).
     static func label(_ piece: Piece, _ side: Side) -> String {
+        if piece == .stand { return "Gatsby — dekor stojący (wnęka)" }
         if piece == .top { return "Gatsby — góra nad ekranem \(side == .left ? "lewa" : "prawa")" }
         return "Gatsby — bok \(String(piece.rawValue.suffix(2)).uppercased()) \(side == .left ? "lewy" : "prawy")"
     }
@@ -85,9 +112,15 @@ enum SceneScenery {
         let p = item.params
         let piece = p["piece"]?.string.flatMap(Piece.init(rawValue:)) ?? .b1
         let thickness = p["thickness"]?.number.map { Swift.min(thicknessRange.upperBound, Swift.max(thicknessRange.lowerBound, $0)) } ?? thicknessDefault
-        let color = p["color"]?.string.flatMap { $0.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil ? $0.lowercased() : nil } ?? piece.color
-        return Spec(piece: piece, side: p["side"]?.string == "right" ? .right : .left, thickness: thickness, color: color, print: p["print"]?.bool != false)
+        func hex(_ key: String) -> String? {
+            p[key]?.string.flatMap { $0.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil ? $0.lowercased() : nil }
+        }
+        return Spec(piece: piece, side: piece.sided && p["side"]?.string == "right" ? .right : .left, thickness: thickness, color: hex("color") ?? piece.color,
+                    accent: piece == .stand ? hex("accent") ?? standAccent : standAccent, print: piece.printed && p["print"]?.bool != false)
     }
+
+    /// Liczba warstw płyt (dekor stojący — trzy, jedna za drugą).
+    static func layers(_ piece: Piece) -> Int { piece == .stand ? standLayers : 1 }
 
     private typealias V3 = SIMD3<Double>
     private typealias P2 = SIMD2<Double>
@@ -115,7 +148,7 @@ enum SceneScenery {
         case .top:
             let T = topPart
             ring = [P2(0, 0), P2(W, 0), P2(W, H), P2(W - T.full, H), P2(W - T.full, T.low), P2(0, T.low)]
-        case .b1:
+        case .b1, .stand:
             ring = [P2(0, 0), P2(W, 0), P2(W, H), P2(0, H)]
         }
         let mirrored = (piece == .b2 && side == .left) || ((piece == .b3 || piece == .top) && side == .right)
@@ -134,9 +167,31 @@ enum SceneScenery {
         ]
     }
 
-    /// Obrys na rzucie w układzie elementu (płyta z nadrukiem).
+    /// Płyta elementu w układzie elementu (y w poprzek, z od spodu): złota, warstwa od tyłu, wielokąty wypukłe i obrys (jak
+    /// `SceneryPanel` w CRM).
+    struct Panel {
+        let accent: Bool
+        let layer: Int
+        let parts: [[SIMD2<Double>]]
+        let ring: [SIMD2<Double>]
+    }
+
+    /// Płyty elementu (boki i góra — jedna płyta z obrysu, dekor stojący — płyty warstw; jak `sceneryPanels` w CRM).
+    static func panels(_ piece: Piece, _ side: Side) -> [Panel] {
+        if piece == .stand { return standPanels.map { Panel(accent: $0.accent, layer: $0.layer, parts: [$0.points], ring: $0.points) } }
+        let hw = piece.w / 2
+        func shift(_ poly: [P2]) -> [P2] { poly.map { P2($0.x - hw, $0.y) } }
+        return [Panel(accent: false, layer: 0, parts: convexParts(piece, side).map(shift), ring: shift(outline(piece, side)))]
+    }
+
+    /// Front elementu (przód płyty najbliżej widowni, bez nadruku) w układzie elementu [m].
+    static func front(_ spec: Spec) -> Double { Double(layers(spec.piece)) * spec.thickness / 2 }
+
+    /// Obrys na rzucie w układzie elementu (płyty z nadrukiem).
     static func footprint(_ spec: Spec) -> (x0: Double, x1: Double, y0: Double, y1: Double) {
-        (-spec.thickness / 2, spec.thickness / 2 + (spec.print ? printGap : 0), -spec.w / 2, spec.w / 2)
+        let ys = panels(spec.piece, spec.side).flatMap { $0.ring.map(\.x) }
+        let f = front(spec)
+        return (-f, f + (spec.print ? printGap : 0), ys.min() ?? -spec.w / 2, ys.max() ?? spec.w / 2)
     }
 
     /// Wierzch elementu nad spodem [m].
@@ -171,35 +226,45 @@ enum SceneScenery {
         }
     }
 
-    /// Bryła (jak `sceneryMeshes` w CRM): płyta z obrysu (przód, tył, boki) i nadruk przed frontem.
+    /// Bryła (jak `sceneryMeshes` w CRM): płyty z obrysów (przód, tył, boki; kolejne warstwy jedna przed drugą) i nadruk przed
+    /// frontem.
     static func meshes(_ spec: Spec) -> [StructureMesh] {
-        let id = "scenery:\(spec.piece.rawValue):\(spec.side.rawValue):\(SceneStructures.mm(spec.thickness)):\(spec.color):\(spec.print ? 1 : 0)"
+        let id = "scenery:\(spec.piece.rawValue):\(spec.side.rawValue):\(SceneStructures.mm(spec.thickness)):\(spec.color):\(spec.accent)"
+            + ":\(spec.print ? 1 : 0)"
         return SceneStructures.cached(id) {
             let parts = Parts()
-            let body = parts.of(spec.color)
-            let hw = spec.w / 2, x0 = -spec.thickness / 2, x1 = spec.thickness / 2
-            func at(_ u: Double, _ v: Double, _ x: Double) -> V3 { V3(x, u - hw, v) }
-            for poly in convexParts(spec.piece, spec.side) {
-                body.flat(poly.map { at($0.x, $0.y, x1) }, V3(1, 0, 0))
-                body.flat(poly.map { at($0.x, $0.y, x0) }, V3(-1, 0, 0))
-            }
-            let ring = outline(spec.piece, spec.side)
-            for i in ring.indices {
-                let a = ring[i], b = ring[(i + 1) % ring.count]
-                let du = b.x - a.x, dv = b.y - a.y
-                let l = (du * du + dv * dv).squareRoot()
-                guard l >= 1e-9 else { continue }
-                body.flat([at(a.x, a.y, x0), at(b.x, b.y, x0), at(b.x, b.y, x1), at(a.x, a.y, x1)], V3(0, dv / l, -du / l))
+            let t = spec.thickness
+            let count = Double(layers(spec.piece))
+            func at(_ y: Double, _ z: Double, _ x: Double) -> V3 { V3(x, y, z) }
+            var front = 0.0
+            for panel in panels(spec.piece, spec.side) {
+                let body = parts.of(panel.accent ? spec.accent : spec.color)
+                let x0 = (-count * t) / 2 + Double(panel.layer) * t
+                let x1 = x0 + t
+                front = Swift.max(front, x1)
+                for poly in panel.parts {
+                    body.flat(poly.map { at($0.x, $0.y, x1) }, V3(1, 0, 0))
+                    body.flat(poly.map { at($0.x, $0.y, x0) }, V3(-1, 0, 0))
+                }
+                let ring = panel.ring
+                for i in ring.indices {
+                    let a = ring[i], b = ring[(i + 1) % ring.count]
+                    let dy = b.x - a.x, dz = b.y - a.y
+                    let l = (dy * dy + dz * dz).squareRoot()
+                    guard l >= 1e-9 else { continue }
+                    body.flat([at(a.x, a.y, x0), at(b.x, b.y, x0), at(b.x, b.y, x1), at(a.x, a.y, x1)], V3(0, dz / l, -dy / l))
+                }
             }
             if spec.print {
-                let x = x1 + printGap
+                let x = front + printGap
+                let hw = spec.w / 2
                 let n = V3(1, 0, 0)
                 for layer in SceneSceneryPrints.all[spec.piece.rawValue]?[spec.side.rawValue] ?? [] {
                     let piece = parts.of(layer.color, "print")
-                    let t = layer.tris.map { Double($0) / 1000 }
+                    let tr = layer.tris.map { Double($0) / 1000 }
                     var k = 0
-                    while k + 5 < t.count {
-                        piece.tri(at(t[k], t[k + 1], x), at(t[k + 2], t[k + 3], x), at(t[k + 4], t[k + 5], x), n, n, n)
+                    while k + 5 < tr.count {
+                        piece.tri(at(tr[k] - hw, tr[k + 1], x), at(tr[k + 2] - hw, tr[k + 3], x), at(tr[k + 4] - hw, tr[k + 5], x), n, n, n)
                         k += 6
                     }
                 }
@@ -229,14 +294,15 @@ enum SceneScenery {
         let r = fixed.rotation * .pi / 180
         let c = cos(r), s = sin(r)
         let across = -(moved.x - fixed.x) * s + (moved.y - fixed.y) * c
-        let along = (F.thickness - M.thickness) / 2
+        let along = front(F) - front(M)
+        let ff = footprint(F), fm = footprint(M)
         let ty: Double, tz: Double, text: String
         if M.top && !F.top {
-            ty = M.side == .left ? -F.w / 2 + M.w / 2 : F.w / 2 - M.w / 2
+            ty = M.side == .left ? ff.y0 - fm.y0 : ff.y1 - fm.y1
             tz = fixed.z + F.h
             text = "na wierzchu „\(fixed.name)” (\(SceneTower.metres(tz)))"
         } else {
-            ty = (across >= 0 ? 1 : -1) * (F.w / 2 + M.w / 2)
+            ty = across >= 0 ? ff.y1 - fm.y0 : ff.y0 - fm.y1
             tz = fixed.z
             text = "obok „\(fixed.name)”"
         }

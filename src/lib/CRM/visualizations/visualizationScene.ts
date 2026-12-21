@@ -318,7 +318,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'prop', label: 'Inny sprzęt', equipmentKind: 'any', layer: 'Efekty i dodatki', color: '#6c757d', group: 'dekoracje' },
   // Atrakcje (u477): stoły do kasyna (ruletka z kołem, blackjack, poker, Texas Hold’em), koło ruletki, fotolustro, ścianka dmuchana.
   { kind: 'attraction', label: 'Atrakcja', equipmentKind: null, layer: 'Efekty i dodatki', color: '#8e3b46', group: 'atrakcje' },
-  // Scenografia (u523): płyty z projektu 2D — Gatsby: boki B1, B2, B3 i góra nad ekranem z nadrukiem Art Deco, komplet wokół ekranu.
+  // Scenografia (u523): płyty z projektu 2D — Gatsby: boki B1, B2, B3 i góra nad ekranem z nadrukiem Art Deco, komplet wokół ekranu;
+  // dekor stojący „wnęka” (u524).
   { kind: 'scenery', label: 'Scenografia', equipmentKind: null, layer: 'Efekty i dodatki', color: '#c9b375', group: 'scenografia' },
   { kind: 'column', label: 'Słup', equipmentKind: null, layer: 'Sala', color: '#a5a5a0', group: 'sala' },
   { kind: 'window', label: 'Okno', equipmentKind: null, layer: 'Sala', color: '#9ecae1', group: 'sala' },
@@ -2744,7 +2745,8 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       }
     }
     if (kind === 'scenery') {
-      // Scenografia (u523): kształt, strona, kolor płyty, nadruk (wyłączony — `false`), grubość płyty.
+      // Scenografia (u523): kształt, strona, kolor płyty, nadruk (wyłączony — `false`), grubość płyty; dekor stojący (u524) —
+      // kolor płyt złotych.
       const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
       if (given('piece')) {
         if (!SCENERY_PIECES.some((p) => p.value === source.piece)) return { scene: null, error: `${info.label}: nieznany element scenografii.` };
@@ -2757,6 +2759,10 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       if (given('color')) {
         if (typeof source.color !== 'string' || !HEX_COLOR.test(source.color)) return { scene: null, error: `${info.label}: kolor w zapisie #rrggbb.` };
         params.color = source.color.toLowerCase();
+      }
+      if (given('accent')) {
+        if (typeof source.accent !== 'string' || !HEX_COLOR.test(source.accent)) return { scene: null, error: `${info.label}: kolor w zapisie #rrggbb.` };
+        params.accent = source.accent.toLowerCase();
       }
       if (source.print === false) params.print = false;
       if (given('thickness')) {
@@ -3410,9 +3416,11 @@ export function cadScene(
         break;
       }
       case 'scenery': {
-        // Scenografia (u523, `scenery.scenery_parts`): kształt, strona, grubość, kolor płyty i nadruk.
+        // Scenografia (u523, `scenery.scenery_parts`): kształt, strona, grubość, kolor płyty i płyt złotych (dekor stojący, u524), nadruk.
         const spec = sceneryOf(item);
-        Object.assign(params, { piece: spec.piece, side: spec.side, thickness: round(spec.thickness, 4), color: spec.color, print: spec.print });
+        Object.assign(params, {
+          piece: spec.piece, side: spec.side, thickness: round(spec.thickness, 4), color: spec.color, accent: spec.accent, print: spec.print,
+        });
         break;
       }
       case 'projection_screen': {

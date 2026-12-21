@@ -89,7 +89,8 @@ import {
   isAttractionDishCard, isAttractionLampCard, isGameTable, type AttractionType, type LampSide,
 } from '@/lib/CRM/visualizations/visualizationAttractions';
 import {
-  SCENERY, SCENERY_PIECES, SCENERY_SIDES, sceneryClosest, sceneryInfo, sceneryLabel, sceneryOf, scenerySet, type SceneryPiece, type ScenerySide,
+  SCENERY, SCENERY_PIECES, SCENERY_SIDES, sceneryClosest, sceneryFootprint, sceneryInfo, sceneryLabel, sceneryOf, scenerySet, type SceneryPiece,
+  type ScenerySide,
 } from '@/lib/CRM/visualizations/visualizationScenery';
 import {
   ROLL_CASINGS, ROLL_FORMATS, ROLL_SCREEN, rollScreenLayout, rollScreenOf, type RollCasing, type RollFormat,
@@ -4677,8 +4678,9 @@ function PersonPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: bo
 }
 
 /**
- * Scenografia (u523): element (B1, B2, B3, góra nad ekranem) i strona — łuk i nadruk z projektu dla tej strony; kolor płyty,
- * nadruk Art Deco, grubość płyty. Nazwa nadana z elementu idzie za zmianą, własna zostaje.
+ * Scenografia (u523): element (B1, B2, B3, góra nad ekranem, dekor stojący) i strona — łuk i nadruk z projektu dla tej strony;
+ * kolor płyty (dekor stojący, u524 — kolor płyt i pasów), nadruk Art Deco, grubość płyty. Nazwa nadana z elementu idzie za
+ * zmianą, własna zostaje.
  */
 function SceneryPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void }) {
   const spec = sceneryOf(item);
@@ -4692,11 +4694,15 @@ function SceneryPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: b
     }
     onChange(name ? { params, name } : { params });
   };
-  // Inny element — kolor płyty z projektu (własny kolor zostaje przy zmianie strony).
-  const choose = (piece: SceneryPiece, side: ScenerySide) => set(
-    { piece, side, ...(piece !== spec.piece ? { color: null } : {}) }, named ? sceneryLabel(piece, side) : undefined,
-  );
+  // Inny element — kolory z projektu (własny kolor zostaje przy zmianie strony); element bez stron — bez strony.
+  const choose = (piece: SceneryPiece, side: ScenerySide) => {
+    const sided = sceneryInfo(piece).sided;
+    set({ piece, side: sided ? side : null, ...(piece !== spec.piece ? { color: null, accent: null } : {}) },
+      named ? sceneryLabel(piece, sided ? side : 'left') : undefined);
+  };
   const info = sceneryInfo(spec.piece);
+  const stand = spec.piece === 'gatsby-stand';
+  const f = sceneryFootprint(spec);
   const cm = (v: number) => plNumber(v * 100, 2);
   return (
     <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
@@ -4707,26 +4713,39 @@ function SceneryPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: b
             {SCENERY_PIECES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
           </select>
         </label>
+        {info.sided && (
+          <label className="block">
+            <span className={label}>Strona</span>
+            <select className={inputClass} disabled={!canEdit} value={spec.side} onChange={(e) => choose(spec.piece, e.target.value as ScenerySide)}>
+              {SCENERY_SIDES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            </select>
+          </label>
+        )}
         <label className="block">
-          <span className={label}>Strona</span>
-          <select className={inputClass} disabled={!canEdit} value={spec.side} onChange={(e) => choose(spec.piece, e.target.value as ScenerySide)}>
-            {SCENERY_SIDES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-          </select>
-        </label>
-        <label className="block">
-          <span className={label}>Kolor płyty</span>
+          <span className={label}>{stand ? 'Kolor płyt' : 'Kolor płyty'}</span>
           <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
             value={spec.color} onChange={(e) => set({ color: e.target.value.toLowerCase() === info.color ? null : e.target.value.toLowerCase() })} />
         </label>
+        {stand && (
+          <label className="block">
+            <span className={label}>Kolor pasów</span>
+            <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
+              value={spec.accent}
+              onChange={(e) => set({ accent: e.target.value.toLowerCase() === SCENERY.stand.accent ? null : e.target.value.toLowerCase() })} />
+          </label>
+        )}
         <RoomDimension text="Grubość płyty" unit="cm" value={Math.round(spec.thickness * 10000) / 100} min={Math.round(T.min * 10000) / 100} max={Math.round(T.max * 10000) / 100} disabled={!canEdit}
           onCommit={(v) => set({ thickness: Math.abs(v / 100 - T.default) < 1e-9 ? null : Math.round(v * 100) / 10000 })} />
       </div>
-      <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
-        <input type="checkbox" disabled={!canEdit} checked={spec.print} onChange={(e) => set({ print: e.target.checked ? null : false })} />
-        Nadruk Art Deco z projektu
-      </label>
+      {info.printed && (
+        <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+          <input type="checkbox" disabled={!canEdit} checked={spec.print} onChange={(e) => set({ print: e.target.checked ? null : false })} />
+          Nadruk Art Deco z projektu
+        </label>
+      )}
       <p className="text-xs text-[#e5e4e2]/60">
-        {spec.top ? `${cm(spec.w)} × ${cm(spec.h)} cm (przy końcu ${cm(SCENERY.top.low)} cm)` : `${cm(spec.w)} × ${cm(spec.h)} cm`}
+        {spec.top ? `${cm(spec.w)} × ${cm(spec.h)} cm (przy końcu ${cm(SCENERY.top.low)} cm)`
+          : stand ? `${cm(f.y1 - f.y0)} × ${cm(spec.h)} cm, głębokość ${cm(f.x1 - f.x0)} cm` : `${cm(spec.w)} × ${cm(spec.h)} cm`}
       </p>
     </div>
   );

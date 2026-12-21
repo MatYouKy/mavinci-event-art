@@ -217,11 +217,12 @@ struct VisualizationPaletteView: View {
                         branches.append(PaletteBranch(id: casino ? "attraction:casino" : "attraction:photo", label: casino ? "Kasyno" : "Fotolustro", leaves: leaves))
                     }
                 } else if kind == .scenery {
-                    // Scenografia (u523, jak w CRM): komplet wokół ekranu (grupy: bok lewy, bok prawy, góra nad ekranem) i pojedyncze elementy.
+                    // Scenografia (u523, jak w CRM): komplet wokół ekranu (grupy: bok lewy, bok prawy, góra nad ekranem), pojedyncze elementy
+                    // (lewe i prawe) i dekor stojący „wnęka” (u524).
                     var leaves = [PaletteLeaf(id: "scenery:set:gatsby", label: SceneScenery.setLabel, color: kind.color,
                                               choice: VisualizationPaletteChoice(kind: .scenery, preset: "set:gatsby"))]
                     for piece in SceneScenery.Piece.allCases {
-                        for side in SceneScenery.Side.allCases {
+                        for side in piece.sided ? SceneScenery.Side.allCases : [.left] {
                             leaves.append(PaletteLeaf(id: "scenery:\(piece.rawValue):\(side.rawValue)", label: SceneScenery.label(piece, side),
                                                       color: Color(nsColor: NSColor(hex: piece.color) ?? .gray),
                                                       choice: VisualizationPaletteChoice(kind: .scenery, preset: "\(piece.rawValue):\(side.rawValue)")))

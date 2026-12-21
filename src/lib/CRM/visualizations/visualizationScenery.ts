@@ -3,13 +3,16 @@
  * - bok B1 — prostokąt 110 × 300 cm (plik GATSBY-DEKOR-BACKDROP-1.dxf),
  * - bok B2 — 110 × 300 cm z łukiem w górnym narożniku (…-2.dxf),
  * - bok B3 — 110 × 215,18 cm z tym samym łukiem (…-3.dxf),
- * - góra nad ekranem — 280 cm: 139,46 cm o wysokości 70 cm, dalej 50,27 cm (…-GÓRA-NAD-EKRANEM.dxf).
+ * - góra nad ekranem — 280 cm: 139,46 cm o wysokości 70 cm, dalej 50,27 cm (…-GÓRA-NAD-EKRANEM.dxf),
+ * - dekor stojący „wnęka” (u524, plik STOJĄCY DEKOR - WNĘKA-1.ai, rysunek 1:1) — trzy warstwy płyt: z tyłu czarne skrzydła,
+ *   przed nimi złote pasy, z przodu czarny środek 100 cm w barkach (200 cm), szczyt 220 cm, dół 59,6 cm; całość 211,24 × 220 cm.
  * Łuk (B2, B3): krzywa Béziera 109,84 × 84,72 cm z ramionami 60,66 cm (z pliku DXF), `SCENERY.corner.segments` odcinków.
  * Każdy element jest lewy albo prawy (patrząc na scenę): łuk B2 i B3 — w zewnętrznym narożniku, wyższa część góry — od środka,
  * jak w projekcie SCENA-BACKDROP-1.ai. Nadruk (białe pasy Art Deco, na B3 też złote) — z tego projektu, osobno dla lewego
  * i prawego elementu: trójkąty w `sceneryPrints.json` [mm], u — od lewej krawędzi patrząc na front, v — od dołu.
  * Bryła: płyta grubości `thickness` (domyślnie 2 cm — do potwierdzenia), przodem w +x, środek obrysu w (0, 0), spód w z = 0;
- * nadruk 2 mm przed frontem. Kolor płyty z ustawień (domyślnie jak w projekcie).
+ * nadruk 2 mm przed frontem. Kolor płyty z ustawień (domyślnie jak w projekcie). Dekor stojący — płyty warstw jedna za drugą
+ * (każda grubości `thickness`), kolor płyt czarnych i złotych (`accent`) z ustawień; środek dekoru w osi y = 0.
  * Komplet „Backdrop Gatsby” (`scenerySet`): 8 elementów w grupach (bok lewy, bok prawy, góra nad ekranem) wokół miejsca na ekran
  * 3,40 m (w projekcie ekran 3,5 m zachodzi po 5 cm za boki B1), góra na wierzchu boków B1 (3 m).
  * Łączenie (szybkie łączenie dwóch zaznaczonych elementów): element dosuwa się krawędzią do drugiego (fronty w jednej linii,
@@ -26,7 +29,7 @@ import PRINTS from './sceneryPrints.json';
 type V3 = [number, number, number];
 type P2 = [number, number];
 
-export type SceneryPiece = 'gatsby-b1' | 'gatsby-b2' | 'gatsby-b3' | 'gatsby-top';
+export type SceneryPiece = 'gatsby-b1' | 'gatsby-b2' | 'gatsby-b3' | 'gatsby-top' | 'gatsby-stand';
 export type ScenerySide = 'left' | 'right';
 
 export interface SceneryPieceInfo {
@@ -39,13 +42,18 @@ export interface SceneryPieceInfo {
   color: string;
   /** Góra nad ekranem (staje na wierzchu boku). */
   top: boolean;
+  /** Element lewy i prawy (łuk, nadruk); `false` — jeden element. */
+  sided: boolean;
+  /** Nadruk z projektu. */
+  printed: boolean;
 }
 
 export const SCENERY_PIECES: readonly SceneryPieceInfo[] = [
-  { value: 'gatsby-b1', label: 'Bok B1 (110 × 300 cm)', w: 1.1, h: 3.0, color: '#c9b375', top: false },
-  { value: 'gatsby-b2', label: 'Bok B2 z łukiem (110 × 300 cm)', w: 1.1, h: 3.0, color: '#c9b375', top: false },
-  { value: 'gatsby-b3', label: 'Bok B3 z łukiem (110 × 215 cm)', w: 1.1, h: 2.1518, color: '#404041', top: false },
-  { value: 'gatsby-top', label: 'Góra nad ekranem (280 × 70 cm)', w: 2.8, h: 0.7, color: '#58595b', top: true },
+  { value: 'gatsby-b1', label: 'Bok B1 (110 × 300 cm)', w: 1.1, h: 3.0, color: '#c9b375', top: false, sided: true, printed: true },
+  { value: 'gatsby-b2', label: 'Bok B2 z łukiem (110 × 300 cm)', w: 1.1, h: 3.0, color: '#c9b375', top: false, sided: true, printed: true },
+  { value: 'gatsby-b3', label: 'Bok B3 z łukiem (110 × 215 cm)', w: 1.1, h: 2.1518, color: '#404041', top: false, sided: true, printed: true },
+  { value: 'gatsby-top', label: 'Góra nad ekranem (280 × 70 cm)', w: 2.8, h: 0.7, color: '#58595b', top: true, sided: true, printed: true },
+  { value: 'gatsby-stand', label: 'Dekor stojący — wnęka (211 × 220 cm)', w: 2.1124, h: 2.2, color: '#1d1d1b', top: false, sided: false, printed: false },
 ];
 export const SCENERY_SIDES: readonly { value: ScenerySide; label: string }[] = [
   { value: 'left', label: 'Lewy' },
@@ -63,6 +71,22 @@ export const SCENERY = {
   printGap: 0.002,
   /** Komplet: miejsce na ekran między bokami B1 i wysokość spodu góry nad ekranem. */
   set: { gap: 3.4, topZ: 3.0 },
+  /**
+   * Dekor stojący „wnęka” (u524): płyty patrząc na front — y od osi środka (w prawo), z od podłogi [m], przeciwnie do ruchu
+   * wskazówek zegara; warstwa 0 — z tyłu. Z rysunku 1:1 (1 pt = 0,3528 mm), podłoga pod środkiem; dolne narożniki skrzydeł, na
+   * rysunku 8–9 mm niżej, na podłodze. Prawe skrzydło jest na rysunku 2,5 cm wyżej niż lewe — tak zostało.
+   */
+  stand: {
+    accent: '#d3bb73',
+    layers: 3,
+    panels: [
+      { layer: 0, accent: false, points: [[-0.7323, 0], [-0.3181, 0], [-0.42, 1.253], [-1.0551, 1.0548]] },
+      { layer: 0, accent: false, points: [[0.3181, 0], [0.7324, 0], [1.0573, 1.0799], [0.4225, 1.2813]] },
+      { layer: 1, accent: true, points: [[-0.5266, 0], [-0.2286, 0], [-0.2286, 1.786], [-0.7714, 1.6017]] },
+      { layer: 1, accent: true, points: [[0.2286, 0], [0.5266, 0], [0.7714, 1.6004], [0.2286, 1.7846]] },
+      { layer: 2, accent: false, points: [[-0.298, 0], [0.298, 0], [0.5, 2.0], [0, 2.2], [-0.5, 2.0]] },
+    ],
+  },
 } as const;
 
 /** Element scenografii: kształt, strona, wymiary, grubość, kolor płyty i nadruk. */
@@ -73,6 +97,8 @@ export interface ScenerySpec {
   h: number;
   thickness: number;
   color: string;
+  /** Kolor płyt złotych dekoru stojącego. */
+  accent: string;
   print: boolean;
   top: boolean;
 }
@@ -87,6 +113,7 @@ export const isScenerySide = (v: unknown): v is ScenerySide => v === 'left' || v
 
 /** Nazwa elementu: „Gatsby — bok B1 lewy”, „Gatsby — góra nad ekranem prawa”. */
 export function sceneryLabel(piece: SceneryPiece, side: ScenerySide): string {
+  if (piece === 'gatsby-stand') return 'Gatsby — dekor stojący (wnęka)';
   if (piece === 'gatsby-top') return `Gatsby — góra nad ekranem ${side === 'left' ? 'lewa' : 'prawa'}`;
   return `Gatsby — bok ${piece.slice(-2).toUpperCase()} ${side === 'left' ? 'lewy' : 'prawy'}`;
 }
@@ -97,18 +124,22 @@ export function sceneryPreset(preset: string | null | undefined): { piece: Scene
   return isSceneryPiece(piece) && isScenerySide(side) ? { piece, side } : null;
 }
 
-/** Element scenografii z parametrów (kształt i strona, grubość w granicach, kolor płyty, nadruk). */
+/** Element scenografii z parametrów (kształt i strona, grubość w granicach, kolor płyty, kolor płyt złotych, nadruk). */
 export function sceneryOf(item: Pick<SceneItem, 'params'>): ScenerySpec {
   const p = item.params;
   const info = sceneryInfo(isSceneryPiece(p.piece) ? p.piece : 'gatsby-b1');
   const T = SCENERY.thickness;
   const thickness = typeof p.thickness === 'number' && Number.isFinite(p.thickness) ? clamp(p.thickness, T.min, T.max) : T.default;
+  const hex = (v: unknown, fallback: string) => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : fallback);
   return {
-    piece: info.value, side: p.side === 'right' ? 'right' : 'left', w: info.w, h: info.h, thickness,
-    color: typeof p.color === 'string' && HEX.test(p.color) ? p.color.toLowerCase() : info.color,
-    print: p.print !== false, top: info.top,
+    piece: info.value, side: info.sided && p.side === 'right' ? 'right' : 'left', w: info.w, h: info.h, thickness,
+    color: hex(p.color, info.color), accent: info.value === 'gatsby-stand' ? hex(p.accent, SCENERY.stand.accent) : SCENERY.stand.accent,
+    print: info.printed && p.print !== false, top: info.top,
   };
 }
+
+/** Liczba warstw płyt (dekor stojący — trzy, jedna za drugą). */
+export const sceneryLayers = (piece: SceneryPiece): number => (piece === 'gatsby-stand' ? SCENERY.stand.layers : 1);
 
 /** Punkty krzywej Béziera od `p0` do `p3` (bez `p0`). */
 function bezier(p0: P2, p1: P2, p2: P2, p3: P2, n: number): P2[] {
@@ -173,46 +204,79 @@ export function sceneryPrint(piece: SceneryPiece, side: ScenerySide): readonly {
   return all[piece]?.[side] ?? [];
 }
 
-/** Obrys na rzucie w układzie elementu (płyta z nadrukiem). */
+/** Płyta elementu w układzie elementu: y w poprzek (w prawo patrząc na front), z od spodu; kolor płyty albo złoty, warstwa od tyłu. */
+export interface SceneryPanel { accent: boolean; layer: number; parts: P2[][]; ring: P2[] }
+
+/** Płyty elementu (boki i góra — jedna płyta z obrysu, dekor stojący — płyty warstw). */
+export function sceneryPanels(piece: SceneryPiece, side: ScenerySide): SceneryPanel[] {
+  if (piece === 'gatsby-stand') {
+    return SCENERY.stand.panels.map((p) => {
+      const ring = p.points.map(([y, z]): P2 => [y, z]);
+      return { accent: p.accent, layer: p.layer, parts: [ring], ring };
+    });
+  }
+  const hw = sceneryInfo(piece).w / 2;
+  const shift = (poly: P2[]) => poly.map(([u, v]): P2 => [u - hw, v]);
+  return [{ accent: false, layer: 0, parts: sceneryConvexParts(piece, side).map(shift), ring: shift(sceneryOutline(piece, side)) }];
+}
+
+/** Front elementu (przód płyty najbliżej widowni, bez nadruku) w układzie elementu [m]. */
+export const sceneryFront = (spec: ScenerySpec) => (sceneryLayers(spec.piece) * spec.thickness) / 2;
+
+/** Obrys na rzucie w układzie elementu (płyty z nadrukiem). */
 export function sceneryFootprint(spec: ScenerySpec): { x0: number; x1: number; y0: number; y1: number } {
-  return { x0: -spec.thickness / 2, x1: spec.thickness / 2 + (spec.print ? SCENERY.printGap : 0), y0: -spec.w / 2, y1: spec.w / 2 };
+  const ys = sceneryPanels(spec.piece, spec.side).flatMap((p) => p.ring.map(([y]) => y));
+  const front = sceneryFront(spec);
+  return { x0: -front, x1: front + (spec.print ? SCENERY.printGap : 0), y0: Math.min(...ys), y1: Math.max(...ys) };
 }
 
 /** Wierzch elementu nad spodem [m]. */
 export const sceneryTop = (spec: ScenerySpec) => spec.h;
 
-/** Bryła (u523): płyta z obrysu (przód, tył, boki) i nadruk przed frontem; części według koloru. */
+/**
+ * Bryła (u523, dekor stojący — u524): płyty z obrysów (przód, tył, boki; kolejne warstwy jedna przed drugą) i nadruk przed
+ * frontem; części według koloru.
+ */
 export function sceneryMeshes(spec: ScenerySpec): MeyerMesh[] {
-  const id = `scenery:${spec.piece}:${spec.side}:${mm(spec.thickness)}:${spec.color}:${spec.print ? 1 : 0}`;
+  const id = `scenery:${spec.piece}:${spec.side}:${mm(spec.thickness)}:${spec.color}:${spec.accent}:${spec.print ? 1 : 0}`;
   return cached(id, () => {
     const parts = new Pieces(`prop:${id}`);
-    const body = parts.of(spec.color);
-    const hw = spec.w / 2;
-    const x0 = -spec.thickness / 2;
-    const x1 = spec.thickness / 2;
-    const at = (u: number, v: number, x: number): V3 => [x, u - hw, v];
-    for (const poly of sceneryConvexParts(spec.piece, spec.side)) {
-      body.flat(poly.map(([u, v]) => at(u, v, x1)), [1, 0, 0]);
-      body.flat(poly.map(([u, v]) => at(u, v, x0)), [-1, 0, 0]);
-    }
-    const ring = sceneryOutline(spec.piece, spec.side);
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i];
-      const b = ring[(i + 1) % ring.length];
-      const du = b[0] - a[0];
-      const dv = b[1] - a[1];
-      const l = Math.hypot(du, dv);
-      if (l < 1e-9) continue;
-      body.flat([at(a[0], a[1], x0), at(b[0], b[1], x0), at(b[0], b[1], x1), at(a[0], a[1], x1)], [0, dv / l, -du / l]);
+    const t = spec.thickness;
+    const layers = sceneryLayers(spec.piece);
+    const at = (y: number, z: number, x: number): V3 => [x, y, z];
+    let front = 0;
+    for (const panel of sceneryPanels(spec.piece, spec.side)) {
+      const body = parts.of(panel.accent ? spec.accent : spec.color);
+      const x0 = (-layers * t) / 2 + panel.layer * t;
+      const x1 = x0 + t;
+      front = Math.max(front, x1);
+      for (const poly of panel.parts) {
+        body.flat(poly.map(([y, z]) => at(y, z, x1)), [1, 0, 0]);
+        body.flat(poly.map(([y, z]) => at(y, z, x0)), [-1, 0, 0]);
+      }
+      const ring = panel.ring;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i];
+        const b = ring[(i + 1) % ring.length];
+        const dy = b[0] - a[0];
+        const dz = b[1] - a[1];
+        const l = Math.hypot(dy, dz);
+        if (l < 1e-9) continue;
+        body.flat([at(a[0], a[1], x0), at(b[0], b[1], x0), at(b[0], b[1], x1), at(a[0], a[1], x1)], [0, dz / l, -dy / l]);
+      }
     }
     if (spec.print) {
-      const x = x1 + SCENERY.printGap;
+      const x = front + SCENERY.printGap;
+      const hw = spec.w / 2;
       const n: V3 = [1, 0, 0];
       for (const layer of sceneryPrint(spec.piece, spec.side)) {
         const piece: Piece = parts.of(layer.color, 'print');
-        const t = layer.tris;
-        for (let k = 0; k + 5 < t.length; k += 6) {
-          piece.tri(at(t[k] / 1000, t[k + 1] / 1000, x), at(t[k + 2] / 1000, t[k + 3] / 1000, x), at(t[k + 4] / 1000, t[k + 5] / 1000, x), n, n, n);
+        const tr = layer.tris;
+        for (let k = 0; k + 5 < tr.length; k += 6) {
+          piece.tri(
+            at(tr[k] / 1000 - hw, tr[k + 1] / 1000, x), at(tr[k + 2] / 1000 - hw, tr[k + 3] / 1000, x), at(tr[k + 4] / 1000 - hw, tr[k + 5] / 1000, x),
+            n, n, n,
+          );
         }
       }
     }
@@ -242,16 +306,18 @@ export function sceneryAnchor(a: SceneItem, b: SceneItem): { id: string; dx: num
   const c = Math.cos(r);
   const s = Math.sin(r);
   const across = -(moved.x - fixed.x) * s + (moved.y - fixed.y) * c;
-  const along = (F.thickness - M.thickness) / 2;
+  const along = sceneryFront(F) - sceneryFront(M);
+  const ff = sceneryFootprint(F);
+  const fm = sceneryFootprint(M);
   let ty: number;
   let tz: number;
   let text: string;
   if (M.top && !F.top) {
-    ty = M.side === 'left' ? -F.w / 2 + M.w / 2 : F.w / 2 - M.w / 2;
+    ty = M.side === 'left' ? ff.y0 - fm.y0 : ff.y1 - fm.y1;
     tz = fixed.z + F.h;
     text = `na wierzchu „${fixed.name}” (${round(tz, 2).toLocaleString('pl-PL')} m)`;
   } else {
-    ty = (across >= 0 ? 1 : -1) * (F.w / 2 + M.w / 2);
+    ty = across >= 0 ? ff.y1 - fm.y0 : ff.y0 - fm.y1;
     tz = fixed.z;
     text = `obok „${fixed.name}”`;
   }

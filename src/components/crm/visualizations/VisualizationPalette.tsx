@@ -148,11 +148,12 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
           });
         }
       } else if (info.kind === 'scenery') {
-        // Scenografia (u523): komplet wokół ekranu (grupy: bok lewy, bok prawy, góra nad ekranem) i pojedyncze elementy.
+        // Scenografia (u523): komplet wokół ekranu (grupy: bok lewy, bok prawy, góra nad ekranem), pojedyncze elementy (lewe i prawe)
+        // i dekor stojący „wnęka” (u524).
         branches.push({
           id: 'scenery:gatsby', label: 'Gatsby (Art Deco)', leaves: [
             ...SCENERY_SETS.map((s): Leaf => ({ id: `scenery:set:${s.value}`, label: s.label, color: info.color, choice: { kind: 'scenery', preset: `set:${s.value}` } })),
-            ...SCENERY_PIECES.flatMap((p) => (['left', 'right'] as const).map((side): Leaf => ({
+            ...SCENERY_PIECES.flatMap((p) => (p.sided ? ['left', 'right'] as const : ['left'] as const).map((side): Leaf => ({
               id: `scenery:${p.value}:${side}`, label: sceneryLabel(p.value, side), color: p.color, choice: { kind: 'scenery', preset: `${p.value}:${side}` },
             }))),
           ],

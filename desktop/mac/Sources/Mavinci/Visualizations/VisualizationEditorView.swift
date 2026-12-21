@@ -1758,8 +1758,9 @@ struct VisualizationItemPanel: View {
         }
     }
 
-    /// Scenografia (u523, jak `SceneryPanel` w CRM): element (B1, B2, B3, góra nad ekranem) i strona — łuk i nadruk z projektu dla
-    /// tej strony; kolor płyty, grubość płyty, nadruk Art Deco. Nazwa nadana z elementu idzie za zmianą, własna zostaje.
+    /// Scenografia (u523, jak `SceneryPanel` w CRM): element (B1, B2, B3, góra nad ekranem, dekor stojący) i strona — łuk i nadruk
+    /// z projektu dla tej strony; kolor płyty (dekor stojący, u524 — kolor płyt i pasów), grubość płyty, nadruk Art Deco. Nazwa nadana
+    /// z elementu idzie za zmianą, własna zostaje.
     @ViewBuilder private var sceneryTools: some View {
         let S = SceneScenery.self
         let spec = S.of(item)
@@ -1770,38 +1771,63 @@ struct VisualizationItemPanel: View {
                 ForEach(S.Piece.allCases) { Text($0.label).tag($0) }
             }
             .disabled(!store.canEdit)
-            Picker("Strona", selection: Binding(get: { spec.side }, set: { side in setScenery(spec.piece, side, from: spec.piece, named: named) })) {
-                ForEach(S.Side.allCases) { Text($0.label).tag($0) }
+            if spec.piece.sided {
+                Picker("Strona", selection: Binding(get: { spec.side }, set: { side in setScenery(spec.piece, side, from: spec.piece, named: named) })) {
+                    ForEach(S.Side.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!store.canEdit)
             }
-            .pickerStyle(.segmented)
-            .disabled(!store.canEdit)
-            ColorPicker("Kolor płyty", selection: Binding(get: { Color(nsColor: NSColor(hex: spec.color) ?? .gray) }, set: { color in
+            ColorPicker(spec.piece == .stand ? "Kolor płyt" : "Kolor płyty",
+                        selection: Binding(get: { Color(nsColor: NSColor(hex: spec.color) ?? .gray) }, set: { color in
                 let hex = NSColor(color).hexString.lowercased()
                 guard hex != spec.color else { return }
                 store.update(item.id) { $0.params["color"] = hex == spec.piece.color ? nil : .text(hex) }
             }), supportsOpacity: false)
             .disabled(!store.canEdit)
+            if spec.piece == .stand {
+                ColorPicker("Kolor pasów", selection: Binding(get: { Color(nsColor: NSColor(hex: spec.accent) ?? .gray) }, set: { color in
+                    let hex = NSColor(color).hexString.lowercased()
+                    guard hex != spec.accent else { return }
+                    store.update(item.id) { $0.params["accent"] = hex == S.standAccent ? nil : .text(hex) }
+                }), supportsOpacity: false)
+                .disabled(!store.canEdit)
+            }
             field("Grubość płyty [cm]", Binding(get: { (spec.thickness * 10000).rounded() / 100 }, set: { v in
                 guard v.isFinite else { return }
                 let t = Swift.min(S.thicknessRange.upperBound, Swift.max(S.thicknessRange.lowerBound, (v * 100).rounded() / 10000))
                 store.update(item.id) { $0.params["thickness"] = abs(t - S.thicknessDefault) < 1e-9 ? nil : .number(t) }
             }), step: 0.1)
-            Toggle("Nadruk Art Deco z projektu", isOn: Binding(get: { spec.print }, set: { on in
-                store.update(item.id) { $0.params["print"] = on ? nil : .flag(false) }
-            }))
-            .disabled(!store.canEdit)
-            Text(spec.top ? "\(cm(spec.w)) × \(cm(spec.h)) cm (przy końcu \(cm(S.topPart.low)) cm)" : "\(cm(spec.w)) × \(cm(spec.h)) cm")
+            if spec.piece.printed {
+                Toggle("Nadruk Art Deco z projektu", isOn: Binding(get: { spec.print }, set: { on in
+                    store.update(item.id) { $0.params["print"] = on ? nil : .flag(false) }
+                }))
+                .disabled(!store.canEdit)
+            }
+            Text(dimensions(spec, cm))
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
 
-    /// Inny element albo strona scenografii (u523): inny element — kolor płyty z projektu (własny kolor zostaje przy zmianie strony).
+    /// Wymiary elementu scenografii pod panelem (dekor stojący — z głębokością trzech warstw płyt).
+    private func dimensions(_ spec: SceneScenery.Spec, _ cm: (Double) -> String) -> String {
+        if spec.top { return "\(cm(spec.w)) × \(cm(spec.h)) cm (przy końcu \(cm(SceneScenery.topPart.low)) cm)" }
+        guard spec.piece == .stand else { return "\(cm(spec.w)) × \(cm(spec.h)) cm" }
+        let f = SceneScenery.footprint(spec)
+        return "\(cm(f.y1 - f.y0)) × \(cm(spec.h)) cm, głębokość \(cm(f.x1 - f.x0)) cm"
+    }
+
+    /// Inny element albo strona scenografii (u523): inny element — kolory z projektu (własny kolor zostaje przy zmianie strony);
+    /// element bez stron (dekor stojący, u524) — bez strony.
     private func setScenery(_ piece: SceneScenery.Piece, _ side: SceneScenery.Side, from old: SceneScenery.Piece, named: Bool) {
         store.update(item.id) {
             $0.params["piece"] = .text(piece.rawValue)
-            $0.params["side"] = .text(side.rawValue)
-            if piece != old { $0.params["color"] = nil }
-            if named { $0.name = SceneScenery.label(piece, side) }
+            $0.params["side"] = piece.sided ? .text(side.rawValue) : nil
+            if piece != old {
+                $0.params["color"] = nil
+                $0.params["accent"] = nil
+            }
+            if named { $0.name = SceneScenery.label(piece, piece.sided ? side : .left) }
         }
     }
 
