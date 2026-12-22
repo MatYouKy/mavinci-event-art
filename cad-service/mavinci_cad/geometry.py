@@ -1019,12 +1019,15 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         head = structures.head_model(entry) if structures.fixture_kind(ftype) == "moving_head" and not (bee_eye or bsw) else None
         # Stairville RevueLED 150 Profile (u531, structures.py): projektor z instrukcji i zdjęć producenta, nie z wymiarów karty.
         revue = structures.revue_model(entry) if structures.fixture_kind(ftype) == "gobo" else None
+        # Cameo Matrix Panel 3 WW (u532, structures.py): lampa retro z rysunku producenta, nie z wymiarów karty.
+        matrix = structures.matrix_model(entry) if structures.fixture_kind(ftype) == "retro" and not portman else None
         uploaded = _model_key(geo, entry, hanging=True)
         key = uploaded or geo.register(
             _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1], cells or 0, layout or "", portman or "", leds or 0,
-                 *((bee_eye,) if bee_eye else ()), *((bsw,) if bsw else ()), *((head,) if head else ()), *((revue,) if revue else ())),
+                 *((bee_eye,) if bee_eye else ()), *((bsw,) if bsw else ()), *((head,) if head else ()), *((revue,) if revue else ()),
+                 *((matrix,) if matrix else ())),
             lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout, portman, leds, bee_eye, bsw, head,
-                                            revue))
+                                            revue, matrix))
         mount = p.get("mount", "hanging")
         if mount not in ("hanging", "standing"):
             raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")

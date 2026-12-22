@@ -9,8 +9,8 @@
  */
 
 import {
-  AIM_LIMITS, clampAim, defaultAim, fixtureBeam, fixtureKind, fixtureLook, fixtureSpec, mirrorBallDiameter, mirrorBallHeight, mirrorBallMotorOf,
-  mirrorBallTiles, type FixtureAim, type FixtureLook,
+  AIM_LIMITS, clampAim, defaultAim, fixtureBeam, fixtureKind, fixtureLook, fixtureSpec, matrixModel, mirrorBallDiameter, mirrorBallHeight,
+  mirrorBallMotorOf, mirrorBallTiles, type FixtureAim, type FixtureLook,
 } from './visualizationStructures';
 import type { SceneCatalogEntry, SceneItem, SceneParamValue } from './visualizationScene';
 import { liveCellIndex, mixLiveCells } from './visualizationLive';
@@ -47,7 +47,10 @@ export const LIGHT_COLORS: { label: string; color: string }[] = [
 export const LIGHT_DEFAULT_COLOR = '#fff3e2';
 /** Lampa retro (u414) świeci domyślnie jak żarówka (emulacja halogenu w Portman EVO). */
 export const RETRO_DEFAULT_COLOR = '#ffa046';
-export const defaultLightColor = (type: unknown) => (fixtureKind(type) === 'retro' ? RETRO_DEFAULT_COLOR : LIGHT_DEFAULT_COLOR);
+/** Cameo Matrix Panel 3 WW (u532, lampa retro) — diody 3300 K: „Biel ciepła”. */
+export const MATRIX_DEFAULT_COLOR = '#ffc27a';
+export const defaultLightColor = (type: unknown, entry?: LightEntry | null) => (fixtureKind(type) !== 'retro' ? LIGHT_DEFAULT_COLOR
+  : matrixModel(entry) ? MATRIX_DEFAULT_COLOR : RETRO_DEFAULT_COLOR);
 
 /**
  * Kąt świecenia [°] (pełny kąt stożka) — zakres i domyślny: z karty producenta (`light.beam`, u414), bez niego według bryły (wash
@@ -85,7 +88,7 @@ export function fixtureLight(item: Pick<SceneItem, 'params'>, entry: LightEntry 
   const beam = finite(p.beam);
   return {
     on: p.light_on !== false,
-    color: typeof p.light_color === 'string' && HEX.test(p.light_color) ? p.light_color.toLowerCase() : defaultLightColor(type),
+    color: typeof p.light_color === 'string' && HEX.test(p.light_color) ? p.light_color.toLowerCase() : defaultLightColor(type, entry),
     level: level === null ? 100 : Math.min(100, Math.max(0, level)),
     beam: beam === null ? defaultBeam(type, look, entry) : Math.min(BEAM_LIMITS.max, Math.max(BEAM_LIMITS.min, beam)),
     aim: clampAim(type, { tilt: finite(p.aim_tilt) ?? base.tilt, pan: finite(p.aim_pan) ?? base.pan }),
@@ -114,7 +117,7 @@ export function withFixtureLight(
   for (const key of ['light_on', 'light_color', 'light_level', 'beam', 'aim_tilt', 'aim_pan']) delete out[key];
   const base = defaultAim(type);
   if (!next.on) out.light_on = false;
-  if (next.color.toLowerCase() !== defaultLightColor(type)) out.light_color = next.color.toLowerCase();
+  if (next.color.toLowerCase() !== defaultLightColor(type, entry)) out.light_color = next.color.toLowerCase();
   const level = Math.round(Math.min(100, Math.max(0, next.level)));
   if (level !== 100) out.light_level = level;
   const beam = Math.round(Math.min(BEAM_LIMITS.max, Math.max(BEAM_LIMITS.min, next.beam)));

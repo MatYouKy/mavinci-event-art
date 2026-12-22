@@ -123,6 +123,8 @@ export interface FixtureSpec {
   head?: HeadModelKey | null;
   /** Reflektor profilowy Stairville RevueLED 150 Profile (u531) z instrukcji i zdjęć producenta zamiast bryły z wymiarów karty. */
   revue?: RevueModel | null;
+  /** Panel matrycowy Cameo Matrix Panel 3 WW (u532) z rysunku producenta zamiast lampy retro z wymiarów karty. */
+  matrix?: MatrixModel | null;
   /** Diody głowy ruchomej typu wash (u455) z nazwy albo modelu karty „19x15”, „7x40W” (liczba × moc); brak — siedem soczewek jak dotąd. */
   leds?: number | null;
 }
@@ -146,6 +148,7 @@ export function fixtureSpec(entry: Pick<SceneCatalogEntry, 'light' | 'name' | 'b
     bsw: bswModel(entry),
     head: headModel(entry),
     revue: revueModel(entry),
+    matrix: matrixModel(entry),
     leds: ledCount(entry),
   };
 }
@@ -1833,6 +1836,7 @@ export function fixtureMeshes(
   const kind = fixtureKind(type);
   const portman = kind === 'retro' ? spec?.portman ?? null : null;
   if (portman) return portmanMeshes(portman, mount, aim);
+  if (kind === 'retro' && spec?.matrix) return matrixMeshes(mount, aim);
   if (kind === 'moving_head' && spec?.beeEye) return beeEyeMeshes(mount, aim);
   if (kind === 'moving_head' && spec?.bsw) return bswMeshes(mount, aim);
   if (kind === 'moving_head' && spec?.head) return headModelMeshes(spec.head, mount, aim);
@@ -2462,6 +2466,207 @@ function revueBeam(aim: FixtureAim): { origins: V3[]; dir: V3; cells: V3[]; radi
   const t = (-aim.tilt * Math.PI) / 180;
   const origin = rotatePoint([R.front + 0.002, 0, R.pivot], [0, 0, R.pivot], [0, 1, 0], t);
   return { origins: [origin], dir: rotatePoint([1, 0, 0], [0, 0, 0], [0, 1, 0], t), cells: [origin], radius: R.lens, aperture: R.lens };
+}
+
+// MARK: Cameo Matrix Panel 3 WW (u532)
+
+/*
+ * Cameo Matrix Panel 3 WW (CLMP3WW) — panel 5 × 5 diod 3 W w odbłyśnikach z rysunku wymiarowego producenta (Adam Hall, D001819:
+ * panel 580 × 580 × 65 mm, pałąk 613 mm szerokości i 631 mm z panelem, z pokrętłami 637,7 mm), niezależnie od wymiarów karty:
+ * obudowa z frontem z 25 okrągłymi otworami Ø 90 mm co 116 mm (odbłyśnik w każdym — głębokość i dno ze zdjęć producenta), na
+ * każdym boku dwa zatrzaski do łączenia paneli (58 × 15 mm, 174 mm od środka boku), z tyłu złącza, wyświetlacz i ucho do linki;
+ * pałąk z ceownika 40 × 10 × 2,5 mm, przy panelu odgięty do płytki z hakiem na śrubę, podkładka dystansowa i pokrętło z dźwignią.
+ * Oś pochylenia w środku panelu, 33,5 mm za frontem, 341 mm od zewnętrznej strony poprzeczki. Oś x — w przód, y — w lewo,
+ * z — w górę; stojąca — poprzeczka na z = 0; 0° — frontem poziomo w przód, dodatnie — w górę (wisząca — w dół). Diody rzędami od
+ * lewej górnej patrząc na front wiszącego (jak na zdjęciach producenta). Te same liczby: `MATRIX_3WW` w `structures.py`,
+ * `SceneStructures.Matrix3ww` na Macu.
+ */
+export const MATRIX_3WW = {
+  width: 0.6377, height: 0.6311, depth: 0.065, panel: 0.58,
+  /** Oś pochylenia (środek panelu) nad poprzeczką; front i tył od osi. */
+  pivot: 0.3411, front: 0.0335, rear: 0.0315,
+  /** Diody: 5 × 5 co 116 mm; otwór odbłyśnika (promień), głębokość odbłyśnika, dno, dioda. */
+  grid: { n: 5, pitch: 0.116, mouth: 0.045, cup: 0.04, base: 0.012, led: 0.006 },
+  /** Pałąk: pół szerokości z zewnątrz, blacha, półki ceownika, pół szerokości ceownika; koniec prostego ramienia i odgięcie (od osi). */
+  bracket: { half: 0.3065, sheet: 0.0025, flange: 0.01, web: 0.02, arm: 0.0417, flangeEnd: 0.0457, joggle: 0.025 },
+  /**
+   * Płytka z hakiem (od y0 do y1, pół szerokości, środek zaokrąglenia i górna krawędź pod osią stojącego), podkładka, śruba,
+   * pokrętło z dźwignią (od osi w dół i w górę stojącego).
+   */
+  plate: { y0: 0.2943, y1: 0.2968, half: 0.03, round: 0.005, top: 0.0252 },
+  spacer: { y0: 0.29, r: 0.0135 },
+  knob: { y0: 0.30675, y1: 0.3188, hw: 0.0065, down: 0.0192, up: 0.0397, bolt: 0.006 },
+  /** Zatrzaski: 2 na boku co 174 mm od środka, długość, szerokość, od frontu (x0–x1 od osi). */
+  latch: { at: 0.174, length: 0.058, x0: -0.014, x1: 0.0009 },
+  /**
+   * Z tyłu (wiszący, patrząc na front: y — w prawo, z — w górę od środka): złącza (powerCON, XLR), wyświetlacz, ucho do linki
+   * — [y0, y1, z0, z1, wysunięcie].
+   */
+  back: {
+    sockets: [0.04, 0.149, -0.19, -0.107, 0.005],
+    display: [-0.093, -0.057, -0.106, -0.094, 0.001],
+    eyelet: [-0.271, -0.249, 0.257, 0.263, 0.018],
+  },
+} as const;
+
+/** Panel matrycowy Cameo Matrix Panel 3 WW (u532). */
+export type MatrixModel = 'matrix3ww';
+
+/**
+ * Model z karty (u532): „Matrix Panel 3 WW” albo numer CLMP3WW w marce, modelu albo nazwie — np. „Cameo MATRIX PANEL 3 WW”.
+ * Jak `matrix_model` w `structures.py` i `SceneStructures.matrixModel` na Macu.
+ */
+export function matrixModel(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null | undefined): MatrixModel | null {
+  if (!entry) return null;
+  const text = `${entry.brand ?? ''} ${entry.model ?? ''} ${entry.name ?? ''}`;
+  return /\bmatrix\s*-?\s*panel\s*-?\s*3\s*-?\s*ww\b/i.test(text) || /\bclmp\s*-?\s*3\s*-?\s*ww\b/i.test(text) ? 'matrix3ww' : null;
+}
+
+/** Z tyłu panelu (u532): [y0, y1, z0, z1, wysunięcie] wiszącego → stojący względem osi (y w lewo, z w górę; obrót o 180° wokół x). */
+function matrixBack(b: readonly number[]): [number, number, number, number, number] {
+  return [-b[1], -b[0], -b[3], -b[2], b[4]];
+}
+
+/** Środki diod względem osi (stojący): rzędami od lewej górnej wiszącego, patrząc na front. */
+function matrixCells(): [number, number][] {
+  const g = MATRIX_3WW.grid;
+  const half = ((g.n - 1) / 2) * g.pitch;
+  return Array.from({ length: g.n * g.n }, (_, k) => {
+    const [r, c] = [Math.floor(k / g.n), k % g.n];
+    return [half - c * g.pitch, -half + r * g.pitch];
+  });
+}
+
+/** Punkty skrajne panelu w płaszczyźnie x–z (od osi, przed pochyleniem): obudowa, zatrzaski, złącza, wyświetlacz, ucho. */
+function matrixReach(): [number, number][] {
+  const M = MATRIX_3WW;
+  const h = M.panel / 2;
+  const pts: [number, number][] = [];
+  const pair = (x: number, z: number) => pts.push([x, z], [x, -z]);
+  pair(-M.rear, h);
+  pair(M.front, h);
+  pair(M.latch.x0, h + 0.0005);
+  pair(M.latch.x1, h + 0.0005);
+  for (const b of [M.back.sockets, M.back.display, M.back.eyelet]) {
+    const [, , z0, z1, out] = matrixBack(b);
+    pts.push([-M.rear - out, z0], [-M.rear - out, z1]);
+  }
+  return pts;
+}
+
+/** Wysokość stojącego na pałąku (u532): wierzch panelu pochylonego o `tilt` albo pokrętła (0° — 632 mm, 90° — 381 mm). */
+export function matrixHeight(tilt: number): number {
+  const M = MATRIX_3WW;
+  const t = (Math.max(-90, Math.min(90, tilt)) * Math.PI) / 180;
+  const head = Math.max(...matrixReach().map(([x, z]) => x * Math.sin(t) + z * Math.cos(t)));
+  return M.pivot + Math.max(M.knob.up, head);
+}
+
+function matrixMesh(parts: Pieces, aim: FixtureAim) {
+  const M = MATRIX_3WW;
+  const body = parts.of(FIXTURE.body);
+  const yoke = parts.of(FIXTURE.yoke);
+  const bezel = parts.of(FIXTURE.bezel);
+  const reflector = parts.of(RETRO.reflector);
+  const glass = parts.of(FIXTURE.cells);
+  const display = parts.of(FIXTURE.display);
+  const z = M.pivot;
+  const B = M.bracket;
+  // Pałąk (ceownik półkami do panelu): poprzeczka na z = 0, ramiona, odgięcie do płytki z hakiem, podkładka, śruba i pokrętło.
+  yoke.box(-B.web, B.web, -B.half, B.half, 0, B.sheet);
+  for (const x of [-B.web, B.web - B.sheet]) yoke.box(x, x + B.sheet, -B.half, B.half, B.sheet, B.flange);
+  const P = M.plate;
+  const K = M.knob;
+  for (const side of [-1, 1]) {
+    const [w0, w1] = [side * (B.half - B.sheet), side * B.half];
+    yoke.box(-B.web, B.web, Math.min(w0, w1), Math.max(w0, w1), B.sheet, z - B.arm);
+    const [f0, f1] = [side * (B.half - B.flange), side * (B.half - B.sheet)];
+    for (const x of [-B.web, B.web - B.sheet]) yoke.box(x, x + B.sheet, Math.min(f0, f1), Math.max(f0, f1), B.flange, z - B.flangeEnd);
+    const mid = B.sheet / 2;
+    yoke.beam([0, side * (B.half - mid), z - B.arm], [0, side * (P.y1 - mid), z - B.joggle], B.web, mid, [1, 0, 0]);
+    const [p0, p1] = [side * P.y0, side * P.y1];
+    yoke.box(-P.half, P.half, Math.min(p0, p1), Math.max(p0, p1), z - P.top, z - P.round);
+    yoke.frustum([0, p0, z - P.round], [0, p1, z - P.round], P.half, P.half, 24, true);
+    yoke.frustum([0, side * (M.panel / 2), z], [0, p0, z], M.spacer.r, M.spacer.r, 16, true);
+    bezel.frustum([0, p1, z], [0, side * K.y0, z], K.bolt, K.bolt, 12, true);
+    const [k0, k1] = [side * K.y0, side * K.y1];
+    bezel.box(-K.hw, K.hw, Math.min(k0, k1), Math.max(k0, k1), z - K.down, z + K.up);
+  }
+  // Panel wzdłuż +x (przed pochyleniem): obudowa za odbłyśnikami, ścianki boczne do frontu, front z otworami, odbłyśniki i diody.
+  const tilted = parts.mark();
+  const g = M.grid;
+  const h = M.panel / 2;
+  const [x0, x1] = [-M.rear, M.front];
+  const deep = x1 - g.cup;
+  body.box(x0, deep, -h, h, z - h, z + h);
+  body.flat([[deep, -h, z + h], [x1, -h, z + h], [x1, h, z + h], [deep, h, z + h]], [0, 0, 1]);
+  body.flat([[deep, -h, z - h], [x1, -h, z - h], [x1, h, z - h], [deep, h, z - h]], [0, 0, -1]);
+  body.flat([[deep, h, z - h], [x1, h, z - h], [x1, h, z + h], [deep, h, z + h]], [0, 1, 0]);
+  body.flat([[deep, -h, z - h], [x1, -h, z - h], [x1, -h, z + h], [deep, -h, z + h]], [0, -1, 0]);
+  // Front: dla każdej diody kwadrat 116 × 116 mm z okrągłym otworem (32 czworokąty między okręgiem a kwadratem).
+  const ring = Array.from({ length: 33 }, (_, i) => {
+    const t = ((i % 32) / 32) * Math.PI * 2;
+    const [c, s] = [Math.cos(t), Math.sin(t)];
+    const q = g.pitch / 2 / Math.max(Math.abs(c), Math.abs(s));
+    return { c: [c * g.mouth, s * g.mouth] as const, q: [c * q, s * q] as const };
+  });
+  const x: V3 = [1, 0, 0];
+  for (const [cy, cz] of matrixCells()) {
+    for (let i = 0; i < 32; i++) {
+      const [a, b] = [ring[i], ring[i + 1]];
+      bezel.flat([
+        [x1, cy + a.c[0], z + cz + a.c[1]], [x1, cy + a.q[0], z + cz + a.q[1]],
+        [x1, cy + b.q[0], z + cz + b.q[1]], [x1, cy + b.c[0], z + cz + b.c[1]],
+      ], x);
+    }
+    reflector.frustum([deep, cy, z + cz], [x1, cy, z + cz], g.base, g.mouth, 32, false);
+    reflector.disk([deep, cy, z + cz], x, g.base, 16);
+    glass.frustum([deep, cy, z + cz], [deep + 0.004, cy, z + cz], g.led, 0.8 * g.led, 12, true);
+  }
+  // Zatrzaski do łączenia paneli: po dwa na każdym boku (góra, dół, lewy, prawy).
+  const L = M.latch;
+  for (const s of [-1, 1]) {
+    for (const at of [-L.at, L.at]) {
+      const [a0, a1] = [at - L.length / 2, at + L.length / 2];
+      const [o0, o1] = [s * h, s * (h + 0.0005)];
+      bezel.box(L.x0, L.x1, a0, a1, z + Math.min(o0, o1), z + Math.max(o0, o1));
+      bezel.box(L.x0, L.x1, Math.min(o0, o1), Math.max(o0, o1), z + a0, z + a1);
+    }
+  }
+  // Tył: złącza, wyświetlacz (nad złączami po prawej, patrząc na tył wiszącego) i ucho do linki zabezpieczającej.
+  for (const [piece, b] of [[bezel, M.back.sockets], [display, M.back.display], [yoke, M.back.eyelet]] as const) {
+    const [y0, y1, z0, z1, out] = matrixBack(b);
+    piece.box(x0 - out, x0, y0, y1, z + z0, z + z1);
+  }
+  parts.rotateSince(tilted, [0, 0, z], [0, 1, 0], (-aim.tilt * Math.PI) / 180);
+}
+
+/** Bryła Matrix Panel 3 WW (u532, z rysunku producenta); `mount` — 'hanging' (pod punktem montażu), 'standing' albo 'stand'. */
+function matrixMeshes(mount: string, aim?: FixtureAim): MeyerMesh[] {
+  const hanging = mount === 'hanging';
+  const a = clampAim('retro', aim ?? defaultAim('retro'));
+  const id = `fx:matrix:3ww:${hanging ? 'h' : 's'}:${Math.round(a.tilt * 10)}`;
+  return cached(id, () => {
+    const parts = new Pieces(`prop:${id}`);
+    matrixMesh(parts, a);
+    return parts.done(hanging);
+  });
+}
+
+/** Światło Matrix Panel 3 WW (przed obrotem wiszącego): środek frontu, diody w odbłyśnikach (rzędami jak `matrixCells`), z panelem. */
+function matrixBeam(aim: FixtureAim): { origins: V3[]; dir: V3; cells: V3[]; radius: number; aperture: number } {
+  const M = MATRIX_3WW;
+  const t = (-aim.tilt * Math.PI) / 180;
+  const pivot: V3 = [0, 0, M.pivot];
+  const y: V3 = [0, 1, 0];
+  const led = M.front - M.grid.cup + 0.004;
+  return {
+    origins: [rotatePoint([M.front + 0.002, 0, M.pivot], pivot, y, t)],
+    dir: rotatePoint([1, 0, 0], [0, 0, 0], y, t),
+    cells: matrixCells().map(([cy, cz]) => rotatePoint([led, cy, M.pivot + cz], pivot, y, t)),
+    radius: M.grid.mouth,
+    aperture: M.panel / 2,
+  };
 }
 
 // MARK: Głowy ruchome z opisu (u499)
@@ -3178,6 +3383,14 @@ export function fixtureBeam(
   } else if (portman) {
     // Portman P1 / P2 EVO (u439): czoła komórek z rysunków producenta.
     const b = portmanBeam(portman, mount, a.tilt);
+    origins = b.origins;
+    dir = b.dir;
+    cells = b.cells;
+    radius = b.radius;
+    aperture = b.aperture;
+  } else if (kind === 'retro' && spec?.matrix) {
+    // Cameo Matrix Panel 3 WW (u532): diody w odbłyśnikach Ø 90 mm z rysunku producenta.
+    const b = matrixBeam(a);
     origins = b.origins;
     dir = b.dir;
     cells = b.cells;

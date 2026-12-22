@@ -76,7 +76,7 @@ function bodyFacts(entry: VisualCatalogItem | null) {
   const up = box(moving ? 90 : 0);
   const flat = moving ? box(0) : null;
   const head = moving ? headModel(c) : null;
-  const drawn = moving ? spec.beeEye || spec.bsw || head : (type === 'retro' && spec.portman) || (type === 'gobo' && spec.revue);
+  const drawn = moving ? spec.beeEye || spec.bsw || head : (type === 'retro' && (spec.portman || spec.matrix)) || (type === 'gobo' && spec.revue);
   return {
     up, flat,
     source: drawn ? 'Bryła z rysunku i zdjęć producenta (wizualizator)' : 'Bryła z wymiarów karty (wizualizator)',

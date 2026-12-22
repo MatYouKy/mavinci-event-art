@@ -1980,6 +1980,45 @@ def test_revue_150():
     assert out[0].geom_key.endswith("revue150") and not out[1].geom_key.endswith("revue150")
 
 
+def test_matrix_3ww():
+    """Cameo Matrix Panel 3 WW (u532, jak sekcja „Cameo Matrix Panel 3 WW” w `visualizationStructures.ts`): model z karty, panel
+    z rysunku producenta niezależnie od wymiarów karty (z pokrętłami 637,7 mm, 65 mm głębokości, 631 mm z pałąkiem), wisząca pod
+    punktem montażu; w scenie — klucz bryły z modelem."""
+    from mavinci_cad import structures
+
+    def entry(name, brand, model):
+        return CatalogEntry(key="k", name=name, brand=brand, model=model, size_m={"w": 0.58, "d": 0.067, "h": 0.58})
+
+    assert structures.matrix_model(entry("Cameo MATRIX PANEL 3 WW", "Cameo ", "MATRIX PANEL 3 WW")) == "matrix3ww"
+    assert structures.matrix_model(entry("Panel CLMP3WW", None, None)) == "matrix3ww"
+    assert structures.matrix_model(entry("Cameo Matrix Panel 10 W RGB", "Cameo", None)) is None
+
+    def bounds(tilt, mount="standing"):
+        parts = structures.fixture_parts("retro", "cells", mount, 0.58, 0.067, 0.58, (tilt, 0.0), None, None, None, None, None, None,
+                                         None, None, "matrix3ww")
+        for _, _, nrm in parts:
+            assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+        pts = np.concatenate([p for _, p, _ in parts])
+        return pts.min(axis=0), pts.max(axis=0)
+
+    k = structures.MATRIX_3WW
+    lo, hi = bounds(0)
+    assert (lo[1], hi[1]) == pytest.approx((-0.3188, 0.3188), abs=1e-9)
+    assert (lo[0], hi[0]) == pytest.approx((-k["rear"] - 0.018, k["front"]), abs=1e-9)
+    assert lo[2] == pytest.approx(0.0, abs=1e-9) and k["pivot"] + k["panel"] / 2 == pytest.approx(0.6311)
+    for tilt in (-90, -45, 0, 30, 60, 90):
+        assert bounds(tilt)[1][2] == pytest.approx(structures.matrix_height(tilt), abs=2e-6)
+    assert structures.matrix_height(0) == pytest.approx(0.6316) and structures.matrix_height(90) == pytest.approx(0.3808)
+    lo, hi = bounds(30, "hanging")
+    assert hi[2] == pytest.approx(0.0, abs=1e-9) and lo[2] == pytest.approx(-structures.matrix_height(30), abs=2e-6)
+
+    scene = Scene(name="matrix", catalog={"k": entry("Cameo MATRIX PANEL 3 WW", "Cameo ", "MATRIX PANEL 3 WW")})
+    scene.add(Item("fixture", "Matrix", catalog="k", z=3.0, params={"type": "retro", "mount": "hanging", "aim": [0, 0]}))
+    scene.add(Item("fixture", "PAR", catalog="k", z=0.0, params={"type": "par", "mount": "standing"}))
+    out, geo = expand_scene(scene)
+    assert out[0].geom_key.endswith("matrix3ww") and not out[1].geom_key.endswith("matrix3ww")
+
+
 def test_head_models():
     """Głowy ruchome z opisu (u499, jak sekcja „Głowy ruchome z opisu” w `visualizationStructures.ts`): SHEHDS 19x15 beam/wash
     (400 × 310 × 220 mm z instrukcji SHEHDS, 19 soczewek) i IMRELAX 300 W (590 mm z karty, jedna soczewka) — model z marki, modelu

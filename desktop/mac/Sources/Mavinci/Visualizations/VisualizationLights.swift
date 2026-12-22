@@ -258,7 +258,12 @@ enum SceneLights {
     static let defaultColor = "#fff3e2"
     /// Lampa retro (u414) świeci domyślnie jak żarówka (emulacja halogenu w Portman EVO).
     static let retroColor = "#ffa046"
-    static func defaultColor(_ type: String) -> String { FixtureAim.kind(type) == "retro" ? retroColor : defaultColor }
+    /// Cameo Matrix Panel 3 WW (u532, lampa retro) — diody 3300 K: „Biel ciepła” (jak `MATRIX_DEFAULT_COLOR` w CRM).
+    static let matrixColor = "#ffc27a"
+    static func defaultColor(_ type: String, _ entry: SceneCatalogEntry? = nil) -> String {
+        guard FixtureAim.kind(type) == "retro" else { return defaultColor }
+        return SceneStructures.matrixModel(entry) != nil ? matrixColor : retroColor
+    }
     /// Kąt świecenia [°] (pełny kąt stożka).
     static let beamRange = 2.0...120.0
     /// Snop najdalej na tyle metrów (duże sale, światło w otwartą przestrzeń).
@@ -301,7 +306,7 @@ enum SceneLights {
         let level = p["light_level"]?.number.flatMap { $0.isFinite ? $0 : nil }
         let beam = p["beam"]?.number.flatMap { $0.isFinite ? $0 : nil }
         let color = p["light_color"]?.string.flatMap { isHex($0) ? $0.lowercased() : nil }
-        return FixtureLight(on: p["light_on"]?.bool != false, color: color ?? defaultColor(type),
+        return FixtureLight(on: p["light_on"]?.bool != false, color: color ?? defaultColor(type, entry),
                             level: level.map { Swift.min(100, Swift.max(0, $0)) } ?? 100,
                             beam: beam.map { Swift.min(beamRange.upperBound, Swift.max(beamRange.lowerBound, $0)) }
                                 ?? defaultBeam(type: type, look: SceneStructures.look(entry), entry: entry),
@@ -316,8 +321,8 @@ enum SceneLights {
         let base = FixtureAim.defaults(type)
         let aim = light.aim.clamped(type)
         if !light.on { item.params["light_on"] = .flag(false) }
-        let color = isHex(light.color) ? light.color.lowercased() : defaultColor(type)
-        if color != defaultColor(type) { item.params["light_color"] = .text(color) }
+        let color = isHex(light.color) ? light.color.lowercased() : defaultColor(type, entry)
+        if color != defaultColor(type, entry) { item.params["light_color"] = .text(color) }
         let level = Swift.min(100, Swift.max(0, light.level.rounded()))
         if level != 100 { item.params["light_level"] = .number(level) }
         let beam = Swift.min(beamRange.upperBound, Swift.max(beamRange.lowerBound, light.beam.rounded()))

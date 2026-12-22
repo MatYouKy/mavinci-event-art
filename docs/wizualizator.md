@@ -1033,6 +1033,26 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
   - cad-service: `REVUE_150`, `revue_model`, `revue_height`, `revue_parts` w `structures.py`, wykrywanie w `geometry.py` (test `test_revue_150`).
 - **Zgodność** — siatki w CRM i cad-service zgodne co do wierzchołka (5 ustawień, stojąca i wisząca). Starsza aplikacja na Macu i cad-service przed wdrożeniem pokażą zwykły projektor gobo z wymiarów (przypisanych we wpisie).
 
+### Panel matrycowy Cameo Matrix Panel 3 WW (u532)
+
+- **Sprzęt**: Cameo MATRIX PANEL 3 WW (CLMP3WW, karta w magazynie, 6 szt.) — panel 5 × 5 diod 3 W, 3300 K, kąt 40°, DMX 2/5/10/28 kanałów (w 28 — każda dioda osobno).
+- **Migracja** `20261222110000_equipment_visual_cameo_matrix.sql` (uruchamia właściciel) dodaje wpis wizualizatora: „Lampa retro”, stojący, 25 komórek, kąt 40°. Wymiary karty są bez zamiany.
+- **Bryła** z rysunku wymiarowego producenta (Adam Hall, rysunek 2D D001819), niezależnie od wymiarów karty. Wizualizator rozpoznaje „Matrix Panel 3 WW” albo „CLMP3WW” w marce, modelu albo nazwie karty:
+  - panel 580 × 580 × 65 mm (instrukcja podaje 67 mm);
+  - front z 25 otworami Ø 90 mm co 116 mm, w każdym odbłyśnik z diodą; głębokość odbłyśnika (40 mm) i jego dno — ze zdjęć producenta;
+  - na każdym boku 2 zatrzaski do łączenia paneli (58 × 15 mm, 174 mm od środka boku);
+  - z tyłu złącza, wyświetlacz i ucho do linki zabezpieczającej (położenie wyświetlacza i ucha — ze zdjęć);
+  - pałąk z ceownika 40 × 10 × 2,5 mm, 613 mm szerokości. Przy panelu odgięty do płytki z hakiem na śrubę, z podkładką i pokrętłem z dźwignią (z pokrętłami 637,7 mm). Oś pochylenia w środku panelu, 33,5 mm za frontem i 341 mm od poprzeczki (z panelem 631 mm).
+- **Pochylenie** z panelu „Światło” (−90…90°, 0° — frontem poziomo w przód). Stojący — na poprzeczce pałąka: 63 cm wysokości frontem w przód, 38 cm frontem w górę. Wiszący — poprzeczka w punkcie montażu (jak na zdjęciach producenta).
+- **Obrys** na rzucie: 637,7 × 65 mm (z pokrętłami), od tyłu do frontu względem osi pałąka.
+- **Światło**: 25 diod w odbłyśnikach (świecą dioda i — połową jasności — odbłyśnik, jak w lampie retro), snop ze środka frontu, kąt z wpisu (40°). Domyślna barwa „Biel ciepła” (zamiast „Żarówka” innych lamp retro). Kolejność diod dla Mavinci LIVE: rzędami od lewej górnej, patrząc na front wiszącego panelu. Tabela DMX producenta nie podaje rozmieszczenia diod — do sprawdzenia na panelu.
+- **Uproszczenia**: odbłyśniki gładkie (na zdjęciach fasetowane). Omegi do kratownicy (2 w zestawie) nie są rysowane — panel zawsze z pałąkiem.
+- **Kod**:
+  - CRM: `MATRIX_3WW`, `matrixModel`, `matrixHeight`, `matrixMeshes`, `matrixBeam` w `visualizationStructures.ts`; `isMatrix`, obrys i wysokość w `visualizationScene.ts`; `MATRIX_DEFAULT_COLOR`, `defaultLightColor(type, entry)` w `visualizationLights.ts`; „Bryła z rysunku i zdjęć producenta” w bibliotece lamp (`FixtureLibraryTab.tsx`);
+  - Mac: `SceneStructures.Matrix3ww`, `matrixModel`, `matrixMeshes`, `matrixBeam` w `VisualizationStructures.swift`; `isMatrix`, obrys i wysokość w `VisualizationModels.swift`; `SceneLights.matrixColor`, `defaultColor(type, entry)` w `VisualizationLights.swift`;
+  - cad-service: `MATRIX_3WW`, `matrix_model`, `matrix_height`, `matrix_parts` w `structures.py`, wykrywanie w `geometry.py` (test `test_matrix_3ww`).
+- **Zgodność** — siatki w CRM i cad-service zgodne co do wierzchołka (5 ustawień, stojący i wiszący). Starsza aplikacja na Macu i cad-service przed wdrożeniem pokażą zwykłą lampę retro z wymiarów karty (25 komórek).
+
 ## Światła na żywo z Mavinci LIVE (Light Desk)
 
 Mavinci LIVE (aplikacja Electron, Light DMX → „Wizualizacja i sieć”) importuje z wizualizacji urządzenia oświetleniowe z adresami

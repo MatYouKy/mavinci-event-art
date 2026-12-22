@@ -4083,3 +4083,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Mac: `SceneStructures.Revue150`, `revueModel`, `revueMeshes`, `revueBeam`, `FixtureSpec.revue` (`VisualizationStructures.swift`); `isRevue`, obrys i wysokość (`VisualizationModels.swift`).
 - cad-service: `REVUE_150`, `revue_model`, `revue_height`, `revue_parts` (`structures.py`), wykrywanie przy lampie (`geometry.py`), test `test_revue_150`, README.
 - iPhone: bez zmian.
+
+## u532 — panel matrycowy Cameo Matrix Panel 3 WW w wizualizatorze
+
+- Baza: migracja `20261222110000_equipment_visual_cameo_matrix.sql` — wpis katalogu wizualizatora (lampa retro, stojący, 25 komórek, 40°).
+- CRM: `MATRIX_3WW`, `matrixModel`, `matrixHeight`, `matrixMeshes`, `matrixBeam`, `FixtureSpec.matrix` (`visualizationStructures.ts`); `isMatrix`, obrys i wysokość (`visualizationScene.ts`); domyślna barwa „Biel ciepła” — `defaultLightColor(type, entry)` (`visualizationLights.ts`); bryła z rysunku w bibliotece lamp (`FixtureLibraryTab.tsx`).
+- Mac: `SceneStructures.Matrix3ww`, `matrixModel`, `matrixMeshes`, `matrixBeam`, `FixtureSpec.matrix` (`VisualizationStructures.swift`); `isMatrix`, obrys i wysokość (`VisualizationModels.swift`); `SceneLights.matrixColor`, `defaultColor(type, entry)` (`VisualizationLights.swift`).
+- cad-service: `MATRIX_3WW`, `matrix_model`, `matrix_height`, `matrix_parts` (`structures.py`), wykrywanie przy lampie (`geometry.py`), test `test_matrix_3ww`, README.
+- iPhone: bez zmian.

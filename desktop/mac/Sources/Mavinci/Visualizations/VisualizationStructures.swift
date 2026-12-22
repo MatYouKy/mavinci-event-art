@@ -58,6 +58,8 @@ struct FixtureSpec: Equatable {
     /// Reflektor profilowy Stairville RevueLED 150 Profile (u531, "revue150") z instrukcji i zdjęć producenta zamiast bryły
     /// z wymiarów karty.
     var revue: String? = nil
+    /// Panel matrycowy Cameo Matrix Panel 3 WW (u532, "matrix3ww") z rysunku producenta zamiast lampy retro z wymiarów karty.
+    var matrix: String? = nil
 
     static func of(_ entry: SceneCatalogEntry?) -> FixtureSpec {
         let light = entry?.light ?? [:]
@@ -67,7 +69,8 @@ struct FixtureSpec: Equatable {
         let checked = layout == "hex" || layout == "line" ? layout : nil
         return FixtureSpec(cells: cells, layout: checked, portman: SceneStructures.portman(entry), leds: SceneStructures.ledCount(entry),
                            beeEye: SceneStructures.beeEyeModel(entry), bsw: SceneStructures.bswModel(entry),
-                           head: SceneStructures.headModel(entry), revue: SceneStructures.revueModel(entry))
+                           head: SceneStructures.headModel(entry), revue: SceneStructures.revueModel(entry),
+                           matrix: SceneStructures.matrixModel(entry))
     }
 }
 
@@ -876,6 +879,7 @@ enum SceneStructures {
         let W = Swift.max(0.05, w), D = Swift.max(0.05, d), Hh = Swift.max(0.05, h)
         let kind = FixtureAim.kind(type)
         if kind == "retro", let portman = spec.portman { return portmanMeshes(portman, mount: mount, aim: aim) }
+        if kind == "retro", spec.matrix != nil { return matrixMeshes(mount: mount, aim: aim) }
         if kind == "moving_head", spec.beeEye != nil { return beeEyeMeshes(mount: mount, aim: aim) }
         if kind == "moving_head", spec.bsw != nil { return bswMeshes(mount: mount, aim: aim) }
         if kind == "moving_head", let head = spec.head { return headModelMeshes(head, mount: mount, aim: aim) }
@@ -1777,6 +1781,170 @@ enum SceneStructures {
         return ([origin], rotated(SIMD3(1, 0, 0), pivot: o, axis: y, angle: t), [origin], R.lens, R.lens)
     }
 
+    /// Model z karty (u532, jak `matrixModel` w CRM): „Matrix Panel 3 WW” albo numer CLMP3WW w marce, modelu albo nazwie —
+    /// "matrix3ww"; `nil` — inna lampa.
+    static func matrixModel(_ entry: SceneCatalogEntry?) -> String? {
+        guard let entry else { return nil }
+        let text = "\(entry.brand ?? "") \(entry.model ?? "") \(entry.name)"
+        func has(_ pattern: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        return has(#"\bmatrix\s*-?\s*panel\s*-?\s*3\s*-?\s*ww\b"#) || has(#"\bclmp\s*-?\s*3\s*-?\s*ww\b"#) ? "matrix3ww" : nil
+    }
+
+    /// Cameo Matrix Panel 3 WW (u532, jak sekcja „Cameo Matrix Panel 3 WW” w `visualizationStructures.ts` i `MATRIX_3WW`
+    /// w `structures.py`) — z rysunku wymiarowego producenta (Adam Hall, D001819: panel 580 × 580 × 65 mm, pałąk 613 mm i 631 mm
+    /// z panelem, z pokrętłami 637,7 mm): obudowa z frontem z 25 otworami Ø 90 mm co 116 mm (odbłyśniki z diodami), po dwa
+    /// zatrzaski na każdym boku, z tyłu złącza, wyświetlacz i ucho do linki; pałąk z ceownika 40 × 10 × 2,5 mm z odgięciem do płytki
+    /// z hakiem, podkładką i pokrętłem z dźwignią. Oś pochylenia w środku panelu, 33,5 mm za frontem, 341 mm od zewnętrznej strony
+    /// poprzeczki. Stojący — poprzeczka na z = 0; 0° — frontem poziomo w przód, dodatnie — w górę (wiszący — w dół).
+    enum Matrix3ww {
+        static let width = 0.6377, height = 0.6311, depth = 0.065, panel = 0.58
+        static let pivot = 0.3411, front = 0.0335, rear = 0.0315
+        static let grid = (n: 5, pitch: 0.116, mouth: 0.045, cup: 0.04, base: 0.012, led: 0.006)
+        static let bracket = (half: 0.3065, sheet: 0.0025, flange: 0.01, web: 0.02, arm: 0.0417, flangeEnd: 0.0457, joggle: 0.025)
+        static let plate = (y0: 0.2943, y1: 0.2968, half: 0.03, round: 0.005, top: 0.0252)
+        static let spacer = (y0: 0.29, r: 0.0135)
+        static let knob = (y0: 0.30675, y1: 0.3188, hw: 0.0065, down: 0.0192, up: 0.0397, bolt: 0.006)
+        static let latch = (at: 0.174, length: 0.058, x0: -0.014, x1: 0.0009)
+        /// Z tyłu (wiszący, patrząc na front: y — w prawo, z — w górę od środka): [y0, y1, z0, z1, wysunięcie].
+        static let sockets: [Double] = [0.04, 0.149, -0.19, -0.107, 0.005]
+        static let display: [Double] = [-0.093, -0.057, -0.106, -0.094, 0.001]
+        static let eyelet: [Double] = [-0.271, -0.249, 0.257, 0.263, 0.018]
+
+        /// Z tyłu: wiszący → stojący względem osi (obrót o 180° wokół x) — jak `matrixBack` w CRM.
+        static func back(_ b: [Double]) -> (y0: Double, y1: Double, z0: Double, z1: Double, out: Double) {
+            (-b[1], -b[0], -b[3], -b[2], b[4])
+        }
+
+        /// Środki diod względem osi (stojący): rzędami od lewej górnej wiszącego, patrząc na front — jak `matrixCells` w CRM.
+        static func cells() -> [SIMD2<Double>] {
+            let half = Double(grid.n - 1) / 2 * grid.pitch
+            return (0..<(grid.n * grid.n)).map { k in
+                SIMD2(half - Double(k % grid.n) * grid.pitch, -half + Double(k / grid.n) * grid.pitch)
+            }
+        }
+
+        /// Punkty skrajne panelu w płaszczyźnie x–z (od osi, przed pochyleniem) — jak `matrixReach` w CRM.
+        static func reach() -> [(Double, Double)] {
+            let h = panel / 2
+            var pts: [(Double, Double)] = []
+            func pair(_ x: Double, _ z: Double) { pts += [(x, z), (x, -z)] }
+            pair(-rear, h)
+            pair(front, h)
+            pair(latch.x0, h + 0.0005)
+            pair(latch.x1, h + 0.0005)
+            for b in [sockets, display, eyelet] {
+                let r = back(b)
+                pts += [(-rear - r.out, r.z0), (-rear - r.out, r.z1)]
+            }
+            return pts
+        }
+
+        /// Wysokość stojącego na pałąku (jak `matrixHeight` w CRM): 0° — 632 mm, 90° — 381 mm (pokrętła).
+        static func top(tilt: Double) -> Double {
+            let t = Swift.max(-90, Swift.min(90, tilt)) * .pi / 180
+            let head = reach().map { $0.0 * sin(t) + $0.1 * cos(t) }.max() ?? 0
+            return pivot + Swift.max(knob.up, head)
+        }
+    }
+
+    /// Bryła Matrix Panel 3 WW (u532, jak `matrixMeshes` w CRM); `mount` — "hanging" (pod punktem montażu), "standing" albo "stand".
+    static func matrixMeshes(mount: String, aim: FixtureAim?) -> [StructureMesh] {
+        let hanging = mount == "hanging"
+        let a = (aim ?? FixtureAim.defaults("retro")).clamped("retro")
+        let id = "fx:matrix:3ww:\(hanging ? "h" : "s"):\(Int((a.tilt * 10).rounded()))"
+        return cached(id) {
+            let parts = Pieces("prop:\(id)")
+            matrixBuild(parts, a)
+            return parts.done(flip: hanging)
+        }
+    }
+
+    private static func matrixBuild(_ parts: Pieces, _ aim: FixtureAim) {
+        let M = Matrix3ww.self
+        let body = parts.of(fxBody), yoke = parts.of(fxYoke), bezel = parts.of(fxBezel), reflector = parts.of(retroReflector)
+        let glass = parts.of(fxCells), display = parts.of(fxDisplay)
+        let z = M.pivot, B = M.bracket, P = M.plate, K = M.knob
+        // Pałąk (ceownik półkami do panelu): poprzeczka na z = 0, ramiona, odgięcie do płytki z hakiem, podkładka, śruba i pokrętło.
+        yoke.box(-B.web, B.web, -B.half, B.half, 0, B.sheet)
+        for x in [-B.web, B.web - B.sheet] { yoke.box(x, x + B.sheet, -B.half, B.half, B.sheet, B.flange) }
+        for side in [-1.0, 1.0] {
+            let w0 = side * (B.half - B.sheet), w1 = side * B.half
+            yoke.box(-B.web, B.web, Swift.min(w0, w1), Swift.max(w0, w1), B.sheet, z - B.arm)
+            let f0 = side * (B.half - B.flange), f1 = side * (B.half - B.sheet)
+            for x in [-B.web, B.web - B.sheet] {
+                yoke.box(x, x + B.sheet, Swift.min(f0, f1), Swift.max(f0, f1), B.flange, z - B.flangeEnd)
+            }
+            let mid = B.sheet / 2
+            yoke.beam(SIMD3(0, side * (B.half - mid), z - B.arm), SIMD3(0, side * (P.y1 - mid), z - B.joggle), B.web, mid, SIMD3(1, 0, 0))
+            let p0 = side * P.y0, p1 = side * P.y1
+            yoke.box(-P.half, P.half, Swift.min(p0, p1), Swift.max(p0, p1), z - P.top, z - P.round)
+            yoke.frustum(SIMD3(0, p0, z - P.round), SIMD3(0, p1, z - P.round), P.half, P.half, 24)
+            yoke.frustum(SIMD3(0, side * (M.panel / 2), z), SIMD3(0, p0, z), M.spacer.r, M.spacer.r, 16)
+            bezel.frustum(SIMD3(0, p1, z), SIMD3(0, side * K.y0, z), K.bolt, K.bolt, 12)
+            let k0 = side * K.y0, k1 = side * K.y1
+            bezel.box(-K.hw, K.hw, Swift.min(k0, k1), Swift.max(k0, k1), z - K.down, z + K.up)
+        }
+        // Panel wzdłuż +x (przed pochyleniem): obudowa za odbłyśnikami, ścianki boczne do frontu, front z otworami, odbłyśniki i diody.
+        let tilted = parts.mark()
+        let g = M.grid
+        let h = M.panel / 2
+        let x0 = -M.rear, x1 = M.front
+        let deep = x1 - g.cup
+        body.box(x0, deep, -h, h, z - h, z + h)
+        body.flat([SIMD3(deep, -h, z + h), SIMD3(x1, -h, z + h), SIMD3(x1, h, z + h), SIMD3(deep, h, z + h)], SIMD3(0, 0, 1))
+        body.flat([SIMD3(deep, -h, z - h), SIMD3(x1, -h, z - h), SIMD3(x1, h, z - h), SIMD3(deep, h, z - h)], SIMD3(0, 0, -1))
+        body.flat([SIMD3(deep, h, z - h), SIMD3(x1, h, z - h), SIMD3(x1, h, z + h), SIMD3(deep, h, z + h)], SIMD3(0, 1, 0))
+        body.flat([SIMD3(deep, -h, z - h), SIMD3(x1, -h, z - h), SIMD3(x1, -h, z + h), SIMD3(deep, -h, z + h)], SIMD3(0, -1, 0))
+        // Front: dla każdej diody kwadrat 116 × 116 mm z okrągłym otworem (32 czworokąty między okręgiem a kwadratem).
+        let ring = (0...32).map { i -> (c: SIMD2<Double>, q: SIMD2<Double>) in
+            let t = Double(i % 32) / 32 * .pi * 2
+            let c = cos(t), sn = sin(t)
+            let q = g.pitch / 2 / Swift.max(abs(c), abs(sn))
+            return (SIMD2(c * g.mouth, sn * g.mouth), SIMD2(c * q, sn * q))
+        }
+        let ax = SIMD3<Double>(1, 0, 0)
+        for cell in Matrix3ww.cells() {
+            let cy = cell.x, cz = cell.y
+            for i in 0..<32 {
+                let a = ring[i], b = ring[i + 1]
+                let pa = SIMD3(x1, cy + a.c.x, z + cz + a.c.y), qa = SIMD3(x1, cy + a.q.x, z + cz + a.q.y)
+                let qb = SIMD3(x1, cy + b.q.x, z + cz + b.q.y), pb = SIMD3(x1, cy + b.c.x, z + cz + b.c.y)
+                bezel.flat([pa, qa, qb, pb], ax)
+            }
+            reflector.frustum(SIMD3(deep, cy, z + cz), SIMD3(x1, cy, z + cz), g.base, g.mouth, 32, caps: false)
+            reflector.disk(SIMD3(deep, cy, z + cz), ax, g.base, 16)
+            glass.frustum(SIMD3(deep, cy, z + cz), SIMD3(deep + 0.004, cy, z + cz), g.led, 0.8 * g.led, 12)
+        }
+        // Zatrzaski do łączenia paneli: po dwa na każdym boku (góra, dół, lewy, prawy).
+        let L = M.latch
+        for s in [-1.0, 1.0] {
+            for at in [-L.at, L.at] {
+                let a0 = at - L.length / 2, a1 = at + L.length / 2
+                let o0 = s * h, o1 = s * (h + 0.0005)
+                bezel.box(L.x0, L.x1, a0, a1, z + Swift.min(o0, o1), z + Swift.max(o0, o1))
+                bezel.box(L.x0, L.x1, Swift.min(o0, o1), Swift.max(o0, o1), z + a0, z + a1)
+            }
+        }
+        // Tył: złącza, wyświetlacz (nad złączami po prawej, patrząc na tył wiszącego) i ucho do linki zabezpieczającej.
+        for (piece, b) in [(bezel, M.sockets), (display, M.display), (yoke, M.eyelet)] {
+            let r = Matrix3ww.back(b)
+            piece.box(x0 - r.out, x0, r.y0, r.y1, z + r.z0, z + r.z1)
+        }
+        parts.rotateSince(tilted, pivot: SIMD3(0, 0, z), axis: SIMD3(0, 1, 0), angle: -aim.tilt * .pi / 180)
+    }
+
+    /// Światło Matrix Panel 3 WW (przed obrotem wiszącego): środek frontu, diody w odbłyśnikach (rzędami jak `cells()`), z panelem.
+    private static func matrixBeam(_ aim: FixtureAim)
+        -> (origins: [SIMD3<Double>], dir: SIMD3<Double>, cells: [SIMD3<Double>], radius: Double, aperture: Double) {
+        let M = Matrix3ww.self
+        let t = -aim.tilt * .pi / 180
+        let y = SIMD3<Double>(0, 1, 0), o = SIMD3<Double>(0, 0, 0), pv = SIMD3<Double>(0, 0, M.pivot)
+        let led = M.front - M.grid.cup + 0.004
+        let origin = rotated(SIMD3(M.front + 0.002, 0, M.pivot), pivot: pv, axis: y, angle: t)
+        let cells = Matrix3ww.cells().map { rotated(SIMD3(led, $0.x, M.pivot + $0.y), pivot: pv, axis: y, angle: t) }
+        return ([origin], rotated(SIMD3(1, 0, 0), pivot: o, axis: y, angle: t), cells, M.grid.mouth, M.panel / 2)
+    }
+
     /// Model Portman z karty (u439, jak `portmanModel` w CRM): marka Portman (albo nazwa od „Portman”) i P1 / P2 w modelu albo
     /// nazwie — bez P1 Hexaline i wersji mini; `nil` — inna lampa.
     static func portman(_ entry: SceneCatalogEntry?) -> String? {
@@ -2095,6 +2263,14 @@ enum SceneStructures {
             if let portman = spec.portman {
                 // Portman P1 / P2 EVO (u439): czoła komórek z rysunków producenta.
                 let b = portmanBeam(portman, mount: mount, tilt: a.tilt)
+                origins = b.origins
+                dir = b.dir
+                cells = b.cells
+                radius = b.radius
+                aperture = b.aperture
+            } else if spec.matrix != nil {
+                // Cameo Matrix Panel 3 WW (u532): diody w odbłyśnikach Ø 90 mm z rysunku producenta.
+                let b = matrixBeam(a)
                 origins = b.origins
                 dir = b.dir
                 cells = b.cells

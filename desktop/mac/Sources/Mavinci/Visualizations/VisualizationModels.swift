@@ -2534,6 +2534,12 @@ enum SceneGeometry {
         item.kind == .fixture && FixtureAim.kind(item.params["type"]?.string) == "gobo" && SceneStructures.revueModel(entry) != nil
     }
 
+    /// Panel matrycowy Cameo Matrix Panel 3 WW (u532, jak `isMatrix` w CRM; lampa retro) — bryła, obrys i wysokość z rysunku
+    /// producenta.
+    static func isMatrix(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Bool {
+        item.kind == .fixture && FixtureAim.kind(item.params["type"]?.string) == "retro" && SceneStructures.matrixModel(entry) != nil
+    }
+
     static func shape(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> SceneShape {
         // Claypaky A.leda B-EYE K10 (u470): obrys z rysunku producenta (podstawa 360 mm, jarzmo 358 mm), nie z karty.
         let B = SceneStructures.BeeEye.self
@@ -2548,6 +2554,9 @@ enum SceneGeometry {
         } else if isRevue(item, entry) {
             // Stairville RevueLED 150 Profile (u531): 360 × 643 mm z instrukcji (niżej — od tyłu do ramki filtra względem osi pałąka).
             size = SceneSize(w: SceneStructures.Revue150.width, d: SceneStructures.Revue150.depth, h: SceneStructures.Revue150.height)
+        } else if isMatrix(item, entry) {
+            // Cameo Matrix Panel 3 WW (u532): 637,7 × 65 mm z rysunku (z pokrętłami; niżej — od tyłu do frontu względem osi).
+            size = SceneSize(w: SceneStructures.Matrix3ww.width, d: SceneStructures.Matrix3ww.depth, h: SceneStructures.Matrix3ww.height)
         }
         if item.kind == .table_round {
             let r = item.number("diameter", 1.8) / 2
@@ -2648,6 +2657,10 @@ enum SceneGeometry {
             if isRevue(item, entry) {
                 x0 = -SceneStructures.Revue150.rear; x1 = SceneStructures.Revue150.front
             }
+            // Cameo Matrix Panel 3 WW (u532): od tyłu do frontu panelu względem osi pałąka.
+            if isMatrix(item, entry) {
+                x0 = -SceneStructures.Matrix3ww.rear; x1 = SceneStructures.Matrix3ww.front
+            }
         case .speaker:
             // Meyer Sound: obrys skrzyń, ramy i uchwytów z olinowania (`VisualizationMeyer.swift`).
             if let rig = SceneMeyer.rig(item, entry) {
@@ -2705,6 +2718,8 @@ enum SceneGeometry {
                 beeEye = SceneStructures.Bsw350.top(tilt: tilt)
             } else if isRevue(item, entry) {
                 beeEye = SceneStructures.Revue150.top(tilt: tilt)
+            } else if isMatrix(item, entry) {
+                beeEye = SceneStructures.Matrix3ww.top(tilt: tilt)
             }
             return mount == "hanging" ? item.z : item.z + (portman ?? beeEye ?? size.h)
         case .table_round, .table_rect: return 0.76

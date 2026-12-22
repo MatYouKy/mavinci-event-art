@@ -628,7 +628,7 @@ def clamp_aim(ftype: str, aim) -> tuple[float, float]:
 
 
 def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None,
-                  leds=None, bee_eye=None, bsw=None, head=None, revue=None):
+                  leds=None, bee_eye=None, bsw=None, head=None, revue=None, matrix=None):
     """Urządzenie z wymiarów karty — jak ``fixtureMeshes`` w CRM (stojące: podstawa na z = 0; wiszące: obrót o 180° wokół X);
     ``aim`` — (pochylenie, obrót) głowicy [°], brak — domyślne; ``cells`` / ``layout`` (u414) — komórki / sekcje / diody i układ
     komórek lampy retro z karty; ``portman`` (u439, ``portman_model``) — lampa retro Portman P1 / P2 EVO z rysunków producenta
@@ -636,13 +636,16 @@ def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: floa
     diody głowy ruchomej wash z nazwy karty („19x15” — 19), brak albo 7 — siedem soczewek; ``bee_eye`` (u470, ``bee_eye_model``) —
     głowa ruchoma Claypaky A.leda B-EYE K10 z rysunku producenta; ``bsw`` (u498, ``bsw_model``) — Stairville BSW-350 LED
     z rysunku producenta; ``head`` (u499, ``head_model``) — głowa ruchoma z opisu (SHEHDS 19x15, IMRELAX 300 W); ``revue`` (u531,
-    ``revue_model``) — projektor Stairville RevueLED 150 Profile z instrukcji i zdjęć producenta."""
+    ``revue_model``) — projektor Stairville RevueLED 150 Profile z instrukcji i zdjęć producenta; ``matrix`` (u532, ``matrix_model``)
+    — lampa retro Cameo Matrix Panel 3 WW z rysunku producenta."""
     W, D, Hh = max(0.05, w), max(0.05, d), max(0.05, h)
     kind = fixture_kind(ftype)
     style = ("cells" if look == "cells" else "lens") if kind == "moving_head" else "cells"
     tilt, pan = clamp_aim(kind, aim)
     if kind == "retro" and portman in ("p1", "p2"):
         return portman_parts(portman, mount, tilt)
+    if kind == "retro" and matrix == "matrix3ww":
+        return matrix_parts(mount, tilt)
     if kind == "moving_head" and bee_eye == "k10":
         return bee_eye_parts(mount, tilt, pan)
     if kind == "moving_head" and bsw == "bsw350":
@@ -1444,6 +1447,159 @@ def revue_parts(mount: str, tilt: float = 0.0):
     tilt, _ = clamp_aim("gobo", (tilt, 0.0))
     parts = _Pieces()
     _revue(parts, tilt)
+    return parts.done(flip=mount == "hanging")
+
+
+# --- Cameo Matrix Panel 3 WW (u532) ------------------------------------------------------------------------------------------
+# Z rysunku wymiarowego producenta (Adam Hall, D001819: panel 580 × 580 × 65 mm, pałąk 613 mm i 631 mm z panelem, z pokrętłami
+# 637,7 mm) — jak ``MATRIX_3WW`` w CRM i ``SceneStructures.Matrix3ww`` na Macu: obudowa z frontem z 25 otworami Ø 90 mm co 116 mm
+# (odbłyśniki z diodami), po dwa zatrzaski na każdym boku, z tyłu złącza, wyświetlacz i ucho do linki; pałąk z ceownika
+# 40 × 10 × 2,5 mm z odgięciem do płytki z hakiem, podkładką i pokrętłem z dźwignią. Oś pochylenia w środku panelu, 33,5 mm za
+# frontem, 341 mm od zewnętrznej strony poprzeczki. Stojący — poprzeczka na z = 0; 0° — frontem poziomo w przód, dodatnie — w górę.
+MATRIX_3WW = {
+    "width": 0.6377, "height": 0.6311, "depth": 0.065, "panel": 0.58,
+    "pivot": 0.3411, "front": 0.0335, "rear": 0.0315,
+    "grid": {"n": 5, "pitch": 0.116, "mouth": 0.045, "cup": 0.04, "base": 0.012, "led": 0.006},
+    "bracket": {"half": 0.3065, "sheet": 0.0025, "flange": 0.01, "web": 0.02, "arm": 0.0417, "flange_end": 0.0457, "joggle": 0.025},
+    "plate": {"y0": 0.2943, "y1": 0.2968, "half": 0.03, "round": 0.005, "top": 0.0252},
+    "spacer": {"y0": 0.29, "r": 0.0135},
+    "knob": {"y0": 0.30675, "y1": 0.3188, "hw": 0.0065, "down": 0.0192, "up": 0.0397, "bolt": 0.006},
+    "latch": {"at": 0.174, "length": 0.058, "x0": -0.014, "x1": 0.0009},
+    "back": {
+        "sockets": (0.04, 0.149, -0.19, -0.107, 0.005),
+        "display": (-0.093, -0.057, -0.106, -0.094, 0.001),
+        "eyelet": (-0.271, -0.249, 0.257, 0.263, 0.018),
+    },
+}
+
+
+def matrix_model(entry) -> str | None:
+    """Model z karty — jak ``matrixModel`` w CRM: „Matrix Panel 3 WW” albo numer CLMP3WW w marce, modelu albo nazwie; ``None`` —
+    inna lampa."""
+    if entry is None:
+        return None
+    text = " ".join(str(getattr(entry, k, None) or "") for k in ("brand", "model", "name"))
+    hit = re.search(r"\bmatrix\s*-?\s*panel\s*-?\s*3\s*-?\s*ww\b", text, re.I) or re.search(r"\bclmp\s*-?\s*3\s*-?\s*ww\b", text, re.I)
+    return "matrix3ww" if hit else None
+
+
+def _matrix_back(b):
+    """Z tyłu panelu: (y0, y1, z0, z1, wysunięcie) wiszącego → stojący względem osi (obrót o 180° wokół x) — jak ``matrixBack``."""
+    return -b[1], -b[0], -b[3], -b[2], b[4]
+
+
+def _matrix_cells():
+    """Środki diod względem osi (stojący): rzędami od lewej górnej wiszącego, patrząc na front — jak ``matrixCells`` w CRM."""
+    g = MATRIX_3WW["grid"]
+    half = (g["n"] - 1) / 2 * g["pitch"]
+    return [(half - (k % g["n"]) * g["pitch"], -half + (k // g["n"]) * g["pitch"]) for k in range(g["n"] * g["n"])]
+
+
+def _matrix_reach():
+    """Punkty skrajne panelu w płaszczyźnie x–z (od osi, przed pochyleniem) — jak ``matrixReach`` w CRM."""
+    k = MATRIX_3WW
+    h = k["panel"] / 2
+    pts = []
+
+    def pair(x, z):
+        pts.extend(((x, z), (x, -z)))
+
+    pair(-k["rear"], h)
+    pair(k["front"], h)
+    pair(k["latch"]["x0"], h + 0.0005)
+    pair(k["latch"]["x1"], h + 0.0005)
+    for b in (k["back"]["sockets"], k["back"]["display"], k["back"]["eyelet"]):
+        _, _, z0, z1, out = _matrix_back(b)
+        pts.extend(((-k["rear"] - out, z0), (-k["rear"] - out, z1)))
+    return pts
+
+
+def matrix_height(tilt: float) -> float:
+    """Wysokość stojącego na pałąku (jak ``matrixHeight`` w CRM): 0° — 632 mm, 90° — 381 mm (pokrętła)."""
+    k = MATRIX_3WW
+    t = math.radians(max(-90.0, min(90.0, tilt)))
+    head = max(x * math.sin(t) + z * math.cos(t) for x, z in _matrix_reach())
+    return k["pivot"] + max(k["knob"]["up"], head)
+
+
+def _matrix(parts: _Pieces, tilt: float) -> None:
+    """Bryła Matrix Panel 3 WW — jak ``matrixMesh`` w CRM: pałąk z ceownika z płytkami, podkładkami i pokrętłami, panel z frontem
+    z otworami, odbłyśnikami i diodami, zatrzaskami i tyłem (złącza, wyświetlacz, ucho)."""
+    k = MATRIX_3WW
+    body = parts.of(FIXTURE["body"])
+    yoke = parts.of(FIXTURE["yoke"])
+    bezel = parts.of(FIXTURE["bezel"])
+    reflector = parts.of(RETRO["reflector"])
+    glass = parts.of(FIXTURE["cells"])
+    display = parts.of(FIXTURE["display"])
+    z = k["pivot"]
+    b = k["bracket"]
+    yoke.box(-b["web"], b["web"], -b["half"], b["half"], 0.0, b["sheet"])
+    for x in (-b["web"], b["web"] - b["sheet"]):
+        yoke.box(x, x + b["sheet"], -b["half"], b["half"], b["sheet"], b["flange"])
+    p = k["plate"]
+    kn = k["knob"]
+    for side in (-1, 1):
+        w0, w1 = side * (b["half"] - b["sheet"]), side * b["half"]
+        yoke.box(-b["web"], b["web"], min(w0, w1), max(w0, w1), b["sheet"], z - b["arm"])
+        f0, f1 = side * (b["half"] - b["flange"]), side * (b["half"] - b["sheet"])
+        for x in (-b["web"], b["web"] - b["sheet"]):
+            yoke.box(x, x + b["sheet"], min(f0, f1), max(f0, f1), b["flange"], z - b["flange_end"])
+        mid = b["sheet"] / 2
+        yoke.beam((0.0, side * (b["half"] - mid), z - b["arm"]), (0.0, side * (p["y1"] - mid), z - b["joggle"]), b["web"], mid,
+                  (1.0, 0.0, 0.0))
+        p0, p1 = side * p["y0"], side * p["y1"]
+        yoke.box(-p["half"], p["half"], min(p0, p1), max(p0, p1), z - p["top"], z - p["round"])
+        yoke.frustum((0.0, p0, z - p["round"]), (0.0, p1, z - p["round"]), p["half"], p["half"], 24, True)
+        yoke.frustum((0.0, side * (k["panel"] / 2), z), (0.0, p0, z), k["spacer"]["r"], k["spacer"]["r"], 16, True)
+        bezel.frustum((0.0, p1, z), (0.0, side * kn["y0"], z), kn["bolt"], kn["bolt"], 12, True)
+        k0, k1 = side * kn["y0"], side * kn["y1"]
+        bezel.box(-kn["hw"], kn["hw"], min(k0, k1), max(k0, k1), z - kn["down"], z + kn["up"])
+    tilted = parts.mark()
+    g = k["grid"]
+    h = k["panel"] / 2
+    x0, x1 = -k["rear"], k["front"]
+    deep = x1 - g["cup"]
+    body.box(x0, deep, -h, h, z - h, z + h)
+    body.flat([(deep, -h, z + h), (x1, -h, z + h), (x1, h, z + h), (deep, h, z + h)], (0.0, 0.0, 1.0))
+    body.flat([(deep, -h, z - h), (x1, -h, z - h), (x1, h, z - h), (deep, h, z - h)], (0.0, 0.0, -1.0))
+    body.flat([(deep, h, z - h), (x1, h, z - h), (x1, h, z + h), (deep, h, z + h)], (0.0, 1.0, 0.0))
+    body.flat([(deep, -h, z - h), (x1, -h, z - h), (x1, -h, z + h), (deep, -h, z + h)], (0.0, -1.0, 0.0))
+    ring = []
+    for i in range(33):
+        t = (i % 32) / 32 * math.pi * 2
+        c, sn = math.cos(t), math.sin(t)
+        q = g["pitch"] / 2 / max(abs(c), abs(sn))
+        ring.append(((c * g["mouth"], sn * g["mouth"]), (c * q, sn * q)))
+    xa = (1.0, 0.0, 0.0)
+    for cy, cz in _matrix_cells():
+        for i in range(32):
+            (ac, aq), (bc, bq) = ring[i], ring[i + 1]
+            bezel.flat([
+                (x1, cy + ac[0], z + cz + ac[1]), (x1, cy + aq[0], z + cz + aq[1]),
+                (x1, cy + bq[0], z + cz + bq[1]), (x1, cy + bc[0], z + cz + bc[1]),
+            ], xa)
+        reflector.frustum((deep, cy, z + cz), (x1, cy, z + cz), g["base"], g["mouth"], 32, False)
+        reflector.disk((deep, cy, z + cz), xa, g["base"], 16)
+        glass.frustum((deep, cy, z + cz), (deep + 0.004, cy, z + cz), g["led"], 0.8 * g["led"], 12, True)
+    lt = k["latch"]
+    for s in (-1, 1):
+        for at in (-lt["at"], lt["at"]):
+            a0, a1 = at - lt["length"] / 2, at + lt["length"] / 2
+            o0, o1 = s * h, s * (h + 0.0005)
+            bezel.box(lt["x0"], lt["x1"], a0, a1, z + min(o0, o1), z + max(o0, o1))
+            bezel.box(lt["x0"], lt["x1"], min(o0, o1), max(o0, o1), z + a0, z + a1)
+    for piece, bk in ((bezel, k["back"]["sockets"]), (display, k["back"]["display"]), (yoke, k["back"]["eyelet"])):
+        y0, y1, z0, z1, out = _matrix_back(bk)
+        piece.box(x0 - out, x0, y0, y1, z + z0, z + z1)
+    parts.rotate_since(tilted, (0.0, 0.0, z), (0.0, 1.0, 0.0), math.radians(-tilt))
+
+
+def matrix_parts(mount: str, tilt: float = 0.0):
+    """Części Matrix Panel 3 WW (u532); ``mount`` — ``hanging`` (pod punktem montażu) albo stojący (na pałąku)."""
+    tilt, _ = clamp_aim("retro", (tilt, 0.0))
+    parts = _Pieces()
+    _matrix(parts, tilt)
     return parts.done(flip=mount == "hanging")
 
 
@@ -2465,12 +2621,13 @@ def lift_mesh(height: float) -> trimesh.Trimesh:
 
 
 def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None,
-                 leds=None, bee_eye=None, bsw=None, head=None, revue=None) -> trimesh.Trimesh:
+                 leds=None, bee_eye=None, bsw=None, head=None, revue=None, matrix=None) -> trimesh.Trimesh:
     """Urządzenie w pozycji wiszącej (jak GDTF: korpus pod punktem montażu); ``aim`` — pochylenie i obrót głowicy, ``cells`` /
     ``layout`` — komórki i układ z karty (u414), ``portman`` — lampa Portman P1 / P2 EVO (u439; P2 bez podstawy), ``leds`` —
     diody głowy ruchomej wash (u455), ``bee_eye`` — A.leda B-EYE K10 (u470), ``bsw`` — Stairville BSW-350 LED (u498),
-    ``head`` — głowa ruchoma z opisu (u499), ``revue`` — Stairville RevueLED 150 Profile (u531)."""
-    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout, portman, leds, bee_eye, bsw, head, revue))
+    ``head`` — głowa ruchoma z opisu (u499), ``revue`` — Stairville RevueLED 150 Profile (u531), ``matrix`` — Cameo Matrix Panel
+    3 WW (u532)."""
+    return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout, portman, leds, bee_eye, bsw, head, revue, matrix))
 
 
 # --- gotowe modele głośników --------------------------------------------------------------------------------------------------
