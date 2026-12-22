@@ -14,6 +14,49 @@ enum SceneStand {
     /// Urządzenie oświetleniowe na statywie Gravity.
     static func onStand(_ item: SceneItem) -> Bool { item.kind == .fixture && item.params["mount"]?.string == "stand" }
 
+    /// Urządzenie na statywie, które może dzielić płytę z drugim (jak `standShares` w CRM); belka LED (u533) wisi pionowo przed
+    /// własną sztycą — zawsze z własną płytą.
+    static func shares(_ item: SceneItem) -> Bool { onStand(item) && FixtureAim.kind(item.params["type"]?.string) != "bar" }
+
+    /// Promień sztycy statywu w obrysie belki na statywie (u533) [m].
+    static let poleHalf = 0.02
+
+    /// Mocowania belki LED (u533, jak `BAR_MOUNTS` w CRM): leżąca na podłodze, stojąca pionowo na końcu albo pionowo na statywie
+    /// Gravity (statyw tuż za belką); inne urządzenia — wisząca, stojąca, na statywie.
+    static func mounts(_ type: String?) -> [(value: String, label: String)] {
+        FixtureAim.kind(type) == "bar"
+            ? [("hanging", "Wisząca"), ("standing", "Leżąca"), ("upright", "Stojąca"), ("stand", "Na statywie Gravity")]
+            : [("hanging", "Wisząca"), ("standing", "Stojąca"), ("stand", "Na statywie Gravity")]
+    }
+
+    /// Prześwit nad płytą statywu pod belką LED na statywie (u533) [m].
+    private static let barClearance = 0.01
+
+    /// Zmiana mocowania urządzenia (jak `mountPatch` w CRM; "upright" — belka stojąca pionowo, `mount` "standing" + `upright`). Belka
+    /// LED (u533) na statywie wisi od wierzchu sztycy — przy przejściu na statyw stoi spodem tuż nad płytą (albo zostaje w miejscu,
+    /// jeśli stała), przy zejściu ze statywu na podłogę — spód zostaje, gdzie był. Inne — na statyw spoza zakresu: 1,8 m.
+    static func setMount(_ item: inout SceneItem, _ value: String, size: SceneSize?, cards: [String: SceneCatalogItem]?) {
+        let wasStand = item.params["mount"]?.string == "stand"
+        let wasHanging = item.params["mount"]?.string == "hanging"
+        let stand = value == "stand"
+        item.params["mount"] = .text(value == "upright" ? "standing" : value)
+        if value == "upright" { item.params["upright"] = .flag(true) } else { item.params["upright"] = nil }
+        func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+        if FixtureAim.kind(item.params["type"]?.string) == "bar" && stand != wasStand {
+            let length = SceneStructures.Bar.uprightHeight(size?.w ?? SceneGeometry.defaultSize.w)
+            let G = SceneStructures.Gravity.self
+            if !stand {
+                if value != "hanging" { item.z = Swift.max(0, r3(item.z - length - G.plateTop - barClearance)) }
+                return
+            }
+            let top = (wasHanging ? 0 : item.z) + G.plateTop + length + barClearance
+            item.z = r3(Swift.min(G.range.upperBound, Swift.max(G.range.lowerBound, top)))
+        } else if stand && !SceneStructures.Gravity.range.contains(item.z) {
+            item.z = 1.8
+        }
+        if stand { choose(&item, z: item.z, cards: cards) }
+    }
+
     /// Sztyca wybrana w panelu (`stand_pole`); `nil` — starsze sceny, Gravity dobierana po wysokości.
     static func pole(_ item: SceneItem) -> String? {
         guard let raw = item.params["stand_pole"]?.string, SceneStructures.Gravity.poleKinds.contains(raw) else { return nil }
@@ -33,8 +76,8 @@ enum SceneStand {
 
     /// Gospodarz z `stand_host`, jeśli urządzenie stoi w jego gnieździe (bez sprawdzania, czy gospodarz sam stoi na cudzej płycie).
     private static func socketOf(_ item: SceneItem, _ items: [SceneItem]) -> (host: SceneItem, socket: Int)? {
-        guard onStand(item), let id = item.params["stand_host"]?.string, id != item.id,
-              let host = items.first(where: { $0.id == id }), onStand(host) else { return nil }
+        guard shares(item), let id = item.params["stand_host"]?.string, id != item.id,
+              let host = items.first(where: { $0.id == id }), shares(host) else { return nil }
         let socket = item.params["stand_socket"]?.number == 2 ? 2 : 1
         let at = socketPoint(host, socket)
         return hypot(item.x - at.x, item.y - at.y) <= tolerance ? (host, socket) : nil
@@ -70,7 +113,7 @@ enum SceneStand {
 
     /// Szybkie łączenie dwóch urządzeń na statywach: niższe zostaje (sztyca w środku płyty), wyższe staje za nim w wolnym gnieździe.
     static func link(_ a: SceneItem, _ b: SceneItem, _ items: [SceneItem]) -> (hostId: String, guestId: String, socket: Int, dx: Double, dy: Double)? {
-        guard onStand(a), onStand(b), a.id != b.id else { return nil }
+        guard shares(a), shares(b), a.id != b.id else { return nil }
         let (host, guest) = b.z < a.z - 1e-6 ? (b, a) : (a, b)
         guard Self.host(host, items) == nil else { return nil }
         let taken = Set(guests(host, items).filter { $0.id != guest.id }.map { $0.params["stand_socket"]?.number == 2 ? 2 : 1 })

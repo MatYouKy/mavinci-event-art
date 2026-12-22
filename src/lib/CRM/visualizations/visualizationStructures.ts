@@ -110,6 +110,16 @@ export const AIM_LIMITS = {
 export const defaultAim = (type: string): FixtureAim => (fixtureKind(type) === 'moving_head' ? { tilt: 45, pan: 0 } : { tilt: 0, pan: 0 });
 
 /**
+ * Mocowanie urządzenia dla bryły i światła (`fixtureMeshes`, `fixtureBeam`): wiszące, stojące, na statywie Gravity; belka LED
+ * (u533) stojąca — leżąca na podłodze (`mount: standing`) albo pionowo (`upright: true`), na statywie zawsze pionowo.
+ */
+export type FixtureMount = 'hanging' | 'standing' | 'stand' | 'upright';
+export function fixtureMount(params: Record<string, unknown>): FixtureMount {
+  if (params.mount === 'hanging' || params.mount === 'stand') return params.mount;
+  return fixtureKind(params.type) === 'bar' && params.upright === true ? 'upright' : 'standing';
+}
+
+/**
  * Komórki / sekcje / diody i układ z karty (`SceneCatalogEntry.light`, u414); `null` — z bryły. `portman` (u439) — lampa Portman
  * P1 / P2 EVO z marki i modelu karty (lampa retro rysowana z rysunków producenta).
  */
@@ -1825,7 +1835,8 @@ export function poleMeshes(z1: number, T: number): MeyerMesh[] {
  * wiszące — punkt montażu w z = 0, korpus pod nim (obrót o 180° wokół osi x). Głowa ruchoma świeci domyślnie 45° w przód
  * (stojąca — w górę, wisząca — w dół), PAR — przodem w górę (wiszący — w dół); `aim` (u413) — pochylenie i obrót głowicy.
  * `mount`: 'hanging', 'standing' albo 'stand' (na statywie — jak stojące; u439: Portman P2 stojąca stoi na podstawie
- * z przedłużką, na statywie — bez nich). Portman P1 / P2 EVO (u439) — z rysunków producenta, nie z wymiarów karty.
+ * z przedłużką, na statywie — bez nich), 'upright' — belka LED stojąca pionowo (u533, `fixtureMount`; na statywie też pionowo). Portman
+ * P1 / P2 EVO (u439) — z rysunków producenta, nie z wymiarów karty.
  */
 export function fixtureMeshes(
   type: string, look: FixtureLook, mount: string, w: number, d: number, h: number, aim?: FixtureAim, spec?: FixtureSpec,
@@ -1847,12 +1858,15 @@ export function fixtureMeshes(
   // Głowa ruchoma wash (u455): liczba diod z nazwy karty („19x15” — 19 diod).
   const cells = kind === 'moving_head' ? headLeds(style, spec) : spec?.cells ?? null;
   const layout = kind === 'retro' ? spec?.layout ?? null : null;
-  const id = `fx:${kind}:${style}:${hanging ? 'h' : 's'}:${mm(W)}:${mm(D)}:${mm(Hh)}:${Math.round(a.tilt * 10)}:${Math.round(a.pan * 10)}:${cells ?? ''}:${layout ?? ''}`;
+  // Belka LED pionowo (u533): stojąca na końcu albo na statywie Gravity (górnym wspornikiem przy sztycy za belką).
+  const upright = kind === 'bar' ? barUprightOf(mount) : null;
+  const id = `fx:${kind}:${style}:${hanging ? 'h' : 's'}:${mm(W)}:${mm(D)}:${mm(Hh)}:${Math.round(a.tilt * 10)}:${Math.round(a.pan * 10)}:${cells ?? ''}:${layout ?? ''}`
+    + (upright ? `:u${upright}` : '');
   return cached(id, () => {
     const parts = new Pieces(`prop:${id}`);
     if (kind === 'par') parMesh(parts, W, D, Hh, a, cells);
     else if (kind === 'retro') retroMesh(parts, W, D, Hh, a, { cells, layout });
-    else if (kind === 'bar') barMesh(parts, W, D, Hh, a, cells);
+    else if (kind === 'bar') barMesh(parts, W, D, Hh, a, cells, upright);
     else if (kind === 'gobo') projectorMesh(parts, W, D, Hh, a);
     else movingHeadMesh(parts, style, W, D, Hh, a, cells);
     return parts.done(hanging);
@@ -2112,33 +2126,70 @@ function barFrame(w: number, d: number, h: number, cells: number | null) {
   };
 }
 
+/** Pokrętło blokady na końcu belki: od końca korpusu do końca pokrętła [m]. */
+const BAR_KNOB = 0.022;
+
+/**
+ * Belka LED pionowo (u533): `floor` — stojąca na końcu (dolne pokrętło na podłodze), `stand` — na statywie Gravity: górny wspornik
+ * w uchwycie na sztycy (oś sztycy `gap` za wspornikami, uchwyt `clamp` wysokości), wierzch belki i sztycy na wysokości elementu;
+ * `null` — leżąca albo wisząca.
+ */
+export type BarUpright = 'floor' | 'stand' | null;
+export const BAR_UPRIGHT = { gap: 0.03, clamp: 0.03 } as const;
+export const barUprightOf = (mount: string): BarUpright => (mount === 'upright' ? 'floor' : mount === 'stand' ? 'stand' : null);
+/** Wysokość belki pionowej — od pokrętła do pokrętła [m]. */
+export const barUprightHeight = (w: number) => Math.max(0.05, w) + 2 * BAR_KNOB;
+/** Oś sztycy statywu za belką pionową (u533) w układzie elementu: x od środka korpusu [m]. */
+export const barStandOffset = (h: number) => -(BAR_LIFT + Math.max(0.05, h) / 2) - BAR_UPRIGHT.gap;
+/** Obrys belki pionowej w rzucie (u533): od tyłu wsporników do soczewek (x), stopka wspornika (y) [m]. */
+export function barUprightBounds(d: number, h: number): { x0: number; x1: number; y0: number; y1: number } {
+  const D = Math.max(0.05, d);
+  const H = Math.max(0.05, h);
+  const half = Math.max(0.05, D / 2 + 0.02);
+  return { x0: -(BAR_LIFT + H / 2), x1: H / 2 + 2 * BAR_LENS.rise, y0: -half, y1: half };
+}
+
 /**
  * Belka LED: korpus (prostopadłościan z karty, na nóżkach 3 cm), na wierzchu okrągłe soczewki diod w kołnierzach (u469), na końcach
  * wsporniki z oparciem na podłodze i pokrętłem na osi; pochylenie `tilt` — wierzch w przód (+x), wokół osi przez środek korpusu
- * (jak PAR na pałąku).
+ * (jak PAR na pałąku). Pionowo (u533, `upright`): ta sama belka obrócona — oś belki w pionie, soczewki w przód; z leżącej z (od
+ * podłogi) → x (od środka korpusu), x → y, y → z; pochylenie obraca belkę wokół jej osi (dodatnie — soczewki w lewo); na statywie
+ * uchwyt górnego wspornika na sztycy za belką.
  */
-function barMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim, cells: number | null) {
+function barMesh(parts: Pieces, w: number, d: number, h: number, aim: FixtureAim, cells: number | null, upright: BarUpright = null) {
   const body = parts.of(FIXTURE.body);
   const bezel = parts.of(FIXTURE.bezel);
   const glass = parts.of(FIXTURE.cells);
   const steel = parts.of(FIXTURE.steel);
   const f = barFrame(w, d, h, cells);
+  const zp = f.pivot[2];
+  const lift = (upright === 'stand' ? -1 : 1) * (w / 2 + BAR_KNOB);
+  const at = (p: V3): V3 => (upright ? [p[2] - zp, p[0], p[1] + lift] : p);
+  const box = (piece: Piece, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
+    if (upright) piece.box(z0 - zp, z1 - zp, x0, x1, y0 + lift, y1 + lift);
+    else piece.box(x0, x1, y0, y1, z0, z1);
+  };
   const tilted = parts.mark();
-  body.box(-d / 2, d / 2, -w / 2, w / 2, BAR_LIFT, f.top - 0.003);
-  bezel.box(-d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f.top - 0.003, f.top);
+  box(body, -d / 2, d / 2, -w / 2, w / 2, BAR_LIFT, f.top - 0.003);
+  box(bezel, -d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f.top - 0.003, f.top);
   const L = BAR_LENS;
   for (const y of f.centers) {
-    bezel.frustum([0, y, f.top], [0, y, f.top + L.rise], L.collar * f.lens, (L.collar - 0.06) * f.lens, L.sides, true);
-    glass.frustum([0, y, f.top + L.rise], [0, y, f.top + 2 * L.rise], f.lens, 0.85 * f.lens, L.sides, true);
+    bezel.frustum(at([0, y, f.top]), at([0, y, f.top + L.rise]), L.collar * f.lens, (L.collar - 0.06) * f.lens, L.sides, true);
+    glass.frustum(at([0, y, f.top + L.rise]), at([0, y, f.top + 2 * L.rise]), f.lens, 0.85 * f.lens, L.sides, true);
   }
-  parts.rotateSince(tilted, f.pivot, [0, 1, 0], (aim.tilt * Math.PI) / 180);
+  parts.rotateSince(tilted, at(f.pivot), upright ? [0, 0, 1] : [0, 1, 0], (aim.tilt * Math.PI) / 180);
   for (const side of [-1, 1]) {
     const y0 = side * (w / 2 + 0.001);
     const y1 = side * (w / 2 + 0.007);
-    steel.box(-0.02, 0.02, Math.min(y0, y1), Math.max(y0, y1), 0, f.pivot[2] + 0.015);
-    steel.box(-Math.max(0.05, d / 2 + 0.02), Math.max(0.05, d / 2 + 0.02), Math.min(y0, y1), Math.max(y0, y1), 0, 0.006);
+    box(steel, -0.02, 0.02, Math.min(y0, y1), Math.max(y0, y1), 0, zp + 0.015);
+    box(steel, -Math.max(0.05, d / 2 + 0.02), Math.max(0.05, d / 2 + 0.02), Math.min(y0, y1), Math.max(y0, y1), 0, 0.006);
     // Pokrętło blokady pochylenia na osi.
-    steel.frustum([0, side * (w / 2 + 0.007), f.pivot[2]], [0, side * (w / 2 + 0.022), f.pivot[2]], 0.014, 0.012, 12, true);
+    steel.frustum(at([0, side * (w / 2 + 0.007), zp]), at([0, side * (w / 2 + BAR_KNOB), zp]), 0.014, 0.012, 12, true);
+  }
+  // Na statywie: uchwyt górnego wspornika obejmujący sztycę za belką (oś sztycy — `barStandOffset`).
+  if (upright === 'stand') {
+    const clamp = BAR_UPRIGHT.clamp;
+    steel.box(-zp - BAR_UPRIGHT.gap - 0.02, -zp, -0.015, 0.015, -BAR_KNOB + 0.004 - clamp / 2, -BAR_KNOB + 0.004 + clamp / 2);
   }
 }
 
@@ -3427,9 +3478,15 @@ export function fixtureBeam(
     const t = (a.tilt * Math.PI) / 180;
     const length = W / f.segments;
     const face = f.top + 2 * BAR_LENS.rise;
-    origins = Array.from({ length: f.segments }, (_, k) => rotatePoint([0, -W / 2 + (k + 0.5) * length, face], f.pivot, [0, 1, 0], t));
-    dir = [Math.sin(t), 0, Math.cos(t)];
-    cells = f.centers.map((y) => rotatePoint([0, y, face], f.pivot, [0, 1, 0], t));
+    // Belka pionowo (u533): układ jak w `barMesh` — z leżącej z → x, x → y, y → z.
+    const upright = barUprightOf(mount);
+    const lift = (upright === 'stand' ? -1 : 1) * (W / 2 + BAR_KNOB);
+    const at = (p: V3): V3 => (upright ? [p[2] - f.pivot[2], p[0], p[1] + lift] : p);
+    const pivot = at(f.pivot);
+    const axis: V3 = upright ? [0, 0, 1] : [0, 1, 0];
+    origins = Array.from({ length: f.segments }, (_, k) => rotatePoint(at([0, -W / 2 + (k + 0.5) * length, face]), pivot, axis, t));
+    dir = upright ? [Math.cos(t), Math.sin(t), 0] : [Math.sin(t), 0, Math.cos(t)];
+    cells = f.centers.map((y) => rotatePoint(at([0, y, face]), pivot, axis, t));
     radius = f.lens;
     aperture = Math.min(length / 2, 0.2);
   } else {

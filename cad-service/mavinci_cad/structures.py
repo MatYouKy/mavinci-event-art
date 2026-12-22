@@ -637,7 +637,8 @@ def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: floa
     głowa ruchoma Claypaky A.leda B-EYE K10 z rysunku producenta; ``bsw`` (u498, ``bsw_model``) — Stairville BSW-350 LED
     z rysunku producenta; ``head`` (u499, ``head_model``) — głowa ruchoma z opisu (SHEHDS 19x15, IMRELAX 300 W); ``revue`` (u531,
     ``revue_model``) — projektor Stairville RevueLED 150 Profile z instrukcji i zdjęć producenta; ``matrix`` (u532, ``matrix_model``)
-    — lampa retro Cameo Matrix Panel 3 WW z rysunku producenta."""
+    — lampa retro Cameo Matrix Panel 3 WW z rysunku producenta. Belka LED (u533): ``mount`` ``upright`` — stojąca pionowo na końcu,
+    ``stand`` — pionowo na statywie Gravity (wisi od wierzchu sztycy za belką)."""
     W, D, Hh = max(0.05, w), max(0.05, d), max(0.05, h)
     kind = fixture_kind(ftype)
     style = ("cells" if look == "cells" else "lens") if kind == "moving_head" else "cells"
@@ -662,7 +663,7 @@ def fixture_parts(ftype: str, look: str, mount: str, w: float, d: float, h: floa
     elif kind == "retro":
         _retro(parts, W, D, Hh, tilt, n, lay)
     elif kind == "bar":
-        _bar(parts, W, D, Hh, tilt, n)
+        _bar(parts, W, D, Hh, tilt, n, bar_upright_of(mount))
     elif kind == "gobo":
         _projector(parts, W, D, Hh, tilt)
     else:
@@ -747,30 +748,71 @@ def _bar_frame(w: float, d: float, h: float, cells):
             "centers": [-inner / 2 + (i + 0.5) * pitch for i in range(n)], "pivot": (0.0, 0.0, BAR_LIFT + h / 2)}
 
 
-def _bar(parts: _Pieces, w: float, d: float, h: float, tilt: float, cells) -> None:
+# Belka LED pionowo (u533, jak ``BAR_UPRIGHT`` w CRM): pokrętło blokady na końcu belki (od końca korpusu do końca pokrętła), na
+# statywie Gravity oś sztycy ``gap`` za wspornikami, uchwyt górnego wspornika ``clamp`` wysokości [m].
+BAR_KNOB = 0.022
+BAR_UPRIGHT = {"gap": 0.03, "clamp": 0.03}
+
+
+def bar_upright_of(mount: str):
+    """Belka LED pionowo (u533, jak ``barUprightOf`` w CRM): ``floor`` — stojąca na końcu, ``stand`` — na statywie; ``None`` —
+    leżąca albo wisząca."""
+    return "floor" if mount == "upright" else "stand" if mount == "stand" else None
+
+
+def bar_upright_height(w: float) -> float:
+    """Wysokość belki pionowej — od pokrętła do pokrętła [m] (jak ``barUprightHeight`` w CRM)."""
+    return max(0.05, w) + 2 * BAR_KNOB
+
+
+def bar_stand_offset(h: float) -> float:
+    """Oś sztycy statywu za belką pionową w układzie elementu: x od środka korpusu [m] (jak ``barStandOffset`` w CRM)."""
+    return -(BAR_LIFT + max(0.05, h) / 2) - BAR_UPRIGHT["gap"]
+
+
+def _bar(parts: _Pieces, w: float, d: float, h: float, tilt: float, cells, upright=None) -> None:
     """Belka LED — jak ``barMesh`` w CRM: korpus na nóżkach, okrągłe soczewki diod w kołnierzach na wierzchu (u469), wsporniki na
-    końcach z pokrętłem na osi."""
+    końcach z pokrętłem na osi. Pionowo (u533, ``upright``): ta sama belka obrócona — z leżącej z (od podłogi) → x (od środka
+    korpusu), x → y, y → z; pochylenie obraca belkę wokół jej osi (dodatnie — soczewki w lewo); na statywie uchwyt górnego wspornika
+    na sztycy za belką."""
     body = parts.of(FIXTURE["body"])
     bezel = parts.of(FIXTURE["bezel"])
     glass = parts.of(FIXTURE["cells"])
     steel = parts.of(FIXTURE["steel"])
     f = _bar_frame(w, d, h, cells)
     lens = BAR_LENS
+    zp = f["pivot"][2]
+    lift = (-1.0 if upright == "stand" else 1.0) * (w / 2 + BAR_KNOB)
+
+    def at(p):
+        return (p[2] - zp, p[0], p[1] + lift) if upright else p
+
+    def box(piece, x0, x1, y0, y1, z0, z1):
+        if upright:
+            piece.box(z0 - zp, z1 - zp, x0, x1, y0 + lift, y1 + lift)
+        else:
+            piece.box(x0, x1, y0, y1, z0, z1)
+
     tilted = parts.mark()
-    body.box(-d / 2, d / 2, -w / 2, w / 2, BAR_LIFT, f["top"] - 0.003)
-    bezel.box(-d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f["top"] - 0.003, f["top"])
+    box(body, -d / 2, d / 2, -w / 2, w / 2, BAR_LIFT, f["top"] - 0.003)
+    box(bezel, -d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f["top"] - 0.003, f["top"])
     for y in f["centers"]:
-        bezel.frustum((0.0, y, f["top"]), (0.0, y, f["top"] + lens["rise"]), lens["collar"] * f["lens"], (lens["collar"] - 0.06) * f["lens"],
+        bezel.frustum(at((0.0, y, f["top"])), at((0.0, y, f["top"] + lens["rise"])), lens["collar"] * f["lens"],
+                      (lens["collar"] - 0.06) * f["lens"], lens["sides"], True)
+        glass.frustum(at((0.0, y, f["top"] + lens["rise"])), at((0.0, y, f["top"] + 2 * lens["rise"])), f["lens"], 0.85 * f["lens"],
                       lens["sides"], True)
-        glass.frustum((0.0, y, f["top"] + lens["rise"]), (0.0, y, f["top"] + 2 * lens["rise"]), f["lens"], 0.85 * f["lens"], lens["sides"], True)
-    parts.rotate_since(tilted, f["pivot"], (0.0, 1.0, 0.0), math.radians(tilt))
+    parts.rotate_since(tilted, at(f["pivot"]), (0.0, 0.0, 1.0) if upright else (0.0, 1.0, 0.0), math.radians(tilt))
     for side in (-1, 1):
         y0, y1 = side * (w / 2 + 0.001), side * (w / 2 + 0.007)
-        steel.box(-0.02, 0.02, min(y0, y1), max(y0, y1), 0.0, f["pivot"][2] + 0.015)
+        box(steel, -0.02, 0.02, min(y0, y1), max(y0, y1), 0.0, zp + 0.015)
         foot = max(0.05, d / 2 + 0.02)
-        steel.box(-foot, foot, min(y0, y1), max(y0, y1), 0.0, 0.006)
+        box(steel, -foot, foot, min(y0, y1), max(y0, y1), 0.0, 0.006)
         # Pokrętło blokady pochylenia na osi.
-        steel.frustum((0.0, side * (w / 2 + 0.007), f["pivot"][2]), (0.0, side * (w / 2 + 0.022), f["pivot"][2]), 0.014, 0.012, 12, True)
+        steel.frustum(at((0.0, side * (w / 2 + 0.007), zp)), at((0.0, side * (w / 2 + BAR_KNOB), zp)), 0.014, 0.012, 12, True)
+    # Na statywie: uchwyt górnego wspornika obejmujący sztycę za belką (oś sztycy — ``bar_stand_offset``).
+    if upright == "stand":
+        clamp = BAR_UPRIGHT["clamp"]
+        steel.box(-zp - BAR_UPRIGHT["gap"] - 0.02, -zp, -0.015, 0.015, -BAR_KNOB + 0.004 - clamp / 2, -BAR_KNOB + 0.004 + clamp / 2)
 
 
 def _moving_head_frame(look: str, w: float, d: float, h: float):
@@ -2621,12 +2663,16 @@ def lift_mesh(height: float) -> trimesh.Trimesh:
 
 
 def fixture_mesh(ftype: str, look: str, w: float, d: float, h: float, aim=None, cells=None, layout=None, portman=None,
-                 leds=None, bee_eye=None, bsw=None, head=None, revue=None, matrix=None) -> trimesh.Trimesh:
+                 leds=None, bee_eye=None, bsw=None, head=None, revue=None, matrix=None, upright=None) -> trimesh.Trimesh:
     """Urządzenie w pozycji wiszącej (jak GDTF: korpus pod punktem montażu); ``aim`` — pochylenie i obrót głowicy, ``cells`` /
     ``layout`` — komórki i układ z karty (u414), ``portman`` — lampa Portman P1 / P2 EVO (u439; P2 bez podstawy), ``leds`` —
     diody głowy ruchomej wash (u455), ``bee_eye`` — A.leda B-EYE K10 (u470), ``bsw`` — Stairville BSW-350 LED (u498),
     ``head`` — głowa ruchoma z opisu (u499), ``revue`` — Stairville RevueLED 150 Profile (u531), ``matrix`` — Cameo Matrix Panel
-    3 WW (u532)."""
+    3 WW (u532). ``upright`` (u533) — belka LED pionowo (``upright`` — stojąca, ``stand`` — na statywie): bryła stojąca obrócona
+    o 180° wokół X jak wisząca, na miejscu po ustawieniu stojącym (``ROT_X_180`` w geometry.py)."""
+    if upright in ("upright", "stand"):
+        return to_mesh([(color, pos * (1.0, -1.0, -1.0), nrm * (1.0, -1.0, -1.0)) for color, pos, nrm in fixture_parts(
+            ftype, look, upright, w, d, h, aim, cells, layout, portman, leds, bee_eye, bsw, head, revue, matrix)])
     return to_mesh(fixture_parts(ftype, look, "hanging", w, d, h, aim, cells, layout, portman, leds, bee_eye, bsw, head, revue, matrix))
 
 

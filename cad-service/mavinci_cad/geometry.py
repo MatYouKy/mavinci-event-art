@@ -785,12 +785,13 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             raise ValueError(f"{item.name}: stand_base (podwyższenie pod statywem) od 0 do wysokości elementu.")
         return float(raw)
 
-    def stand_part():
+    def stand_part(behind: float = 0.0):
         # Statyw Gravity pod urządzeniem albo skrzynią (u416, structures.py): od podłogi (od u445 — od wierzchu podwyższenia) do spodu
-        # elementu, zawsze pionowo.
+        # elementu, zawsze pionowo; ``behind`` (u533, belka LED pionowo) — oś sztycy za elementem w jego układzie (x) [m].
         base = stand_base()
         top = structures.stand_top(item.z - base)
-        matrix = item_matrix(item.x, item.y, base, item.rz)
+        turn = math.radians(item.rz)
+        matrix = item_matrix(item.x + behind * math.cos(turn), item.y + behind * math.sin(turn), base, item.rz)
         # Urządzenie (u529, jak w CRM): sztyca z panelu (``stand_pole``), drugie urządzenie na płycie innego (``stand_plate: false``)
         # — sama sztyca od gniazda; karty płyty (``stand_catalog``) i sztycy (``stand_pole_catalog``) — płyta i sztyca osobno, z kartą.
         pole = p.get("stand_pole")
@@ -1021,16 +1022,23 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         revue = structures.revue_model(entry) if structures.fixture_kind(ftype) == "gobo" else None
         # Cameo Matrix Panel 3 WW (u532, structures.py): lampa retro z rysunku producenta, nie z wymiarów karty.
         matrix = structures.matrix_model(entry) if structures.fixture_kind(ftype) == "retro" and not portman else None
+        mount = p.get("mount", "hanging")
+        if mount not in ("hanging", "standing"):
+            raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")
+        # Belka LED pionowo (u533, jak w CRM): stojąca na końcu albo na statywie (wisi od wierzchu sztycy, sztyca za belką).
+        raw_upright = p.get("upright", False)
+        if not isinstance(raw_upright, bool):
+            raise ValueError(f"{item.name}: upright musi być true albo false.")
+        upright = None
+        if raw_upright and mount == "standing" and structures.fixture_kind(ftype) == "bar":
+            upright = "stand" if p.get("stand") else "upright"
         uploaded = _model_key(geo, entry, hanging=True)
         key = uploaded or geo.register(
             _key("fx", ftype, look, s["w"], s["d"], s["h"], aim[0], aim[1], cells or 0, layout or "", portman or "", leds or 0,
                  *((bee_eye,) if bee_eye else ()), *((bsw,) if bsw else ()), *((head,) if head else ()), *((revue,) if revue else ()),
-                 *((matrix,) if matrix else ())),
+                 *((matrix,) if matrix else ()), *((upright,) if upright else ())),
             lambda: structures.fixture_mesh(ftype, look, s["w"], s["d"], s["h"], aim, cells, layout, portman, leds, bee_eye, bsw, head,
-                                            revue, matrix))
-        mount = p.get("mount", "hanging")
-        if mount not in ("hanging", "standing"):
-            raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")
+                                            revue, matrix, upright))
         local = np.eye(4) if mount == "hanging" else ROT_X_180
         # Portman P2 EVO stojąca (nie na statywie): na podstawie z zestawu z gniazdem i przedłużką — lampa 207 mm wyżej.
         on_base = portman == "p2" and mount == "standing" and not p.get("stand") and not uploaded
@@ -1041,7 +1049,7 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
             bkey = geo.register(_key("portman-base"), structures.portman_base_mesh)
             part("Podstawa Portman P2 EVO z przedłużką", np.eye(4), bkey, color=COLORS["fixture"], catalog=None)
         if p.get("stand") and mount == "standing":
-            stand_part()
+            stand_part(structures.bar_stand_offset(s["h"]) if upright == "stand" else 0.0)
         return out
 
     if item.kind == "speaker":

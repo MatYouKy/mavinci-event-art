@@ -29,6 +29,13 @@ struct FixtureAim: Equatable {
 
     /// Domyślnie jak przed u413: głowica 45° w przód, PAR (i belka LED) przodem w górę, lampa retro przodem do przodu.
     static func defaults(_ type: String) -> FixtureAim { kind(type) == "moving_head" ? FixtureAim(tilt: 45, pan: 0) : FixtureAim(tilt: 0, pan: 0) }
+
+    /// Mocowanie urządzenia dla bryły i światła (jak `fixtureMount` w CRM): "hanging", "standing", "stand"; belka LED (u533) stojąca
+    /// pionowo (`upright`) — "upright", na statywie zawsze pionowo.
+    static func mount(_ params: [String: SceneParam]) -> String {
+        if let raw = params["mount"]?.string, raw == "hanging" || raw == "stand" { return raw }
+        return kind(params["type"]?.string) == "bar" && params["upright"]?.bool == true ? "upright" : "standing"
+    }
     static func tiltRange(_ type: String) -> ClosedRange<Double> { kind(type) == "moving_head" ? -45.0...90.0 : -90.0...90.0 }
     static func panRange(_ type: String) -> ClosedRange<Double> { kind(type) == "moving_head" ? -180.0...180.0 : 0.0...0.0 }
 
@@ -873,7 +880,8 @@ enum SceneStructures {
 
     /// Urządzenie z wymiarów karty: stojące — podstawa na z = 0; wiszące — punkt montażu w z = 0, korpus pod nim; `aim` (u413) —
     /// pochylenie i obrót głowicy (brak — domyślne). `mount`: "hanging", "standing" albo "stand" (na statywie — jak stojące; u439:
-    /// Portman P2 stojąca stoi na podstawie z przedłużką, na statywie — bez nich). Portman P1 / P2 EVO — z rysunków producenta.
+    /// Portman P2 stojąca stoi na podstawie z przedłużką, na statywie — bez nich), "upright" — belka LED stojąca pionowo (u533,
+    /// `FixtureAim.mount`; na statywie też pionowo). Portman P1 / P2 EVO — z rysunków producenta.
     static func fixture(type: String, look: String, mount: String, w: Double, d: Double, h: Double, aim: FixtureAim? = nil,
                         spec: FixtureSpec = FixtureSpec()) -> [StructureMesh] {
         let W = Swift.max(0.05, w), D = Swift.max(0.05, d), Hh = Swift.max(0.05, h)
@@ -890,14 +898,16 @@ enum SceneStructures {
         // Głowa ruchoma wash (u455): liczba diod z nazwy karty („19x15” — 19 diod).
         let cells = kind == "moving_head" ? headLeds(style, spec) : spec.cells
         let layout = kind == "retro" ? spec.layout : nil
+        // Belka LED pionowo (u533): stojąca na końcu albo na statywie Gravity (górnym wspornikiem przy sztycy za belką).
+        let upright = kind == "bar" ? Bar.upright(mount) : nil
         let id = "fx:\(kind):\(style):\(hanging ? "h" : "s"):\(mm(W)):\(mm(D)):\(mm(Hh)):\(Int((a.tilt * 10).rounded())):\(Int((a.pan * 10).rounded()))"
-            + ":\(cells.map(String.init) ?? ""):\(layout ?? "")"
+            + ":\(cells.map(String.init) ?? ""):\(layout ?? "")" + (upright.map { ":u\($0)" } ?? "")
         return cached(id) {
             let parts = Pieces("prop:\(id)")
             switch kind {
             case "par": par(parts, W, D, Hh, a, cells)
             case "retro": retro(parts, W, D, Hh, a, FixtureSpec(cells: cells, layout: layout))
-            case "bar": bar(parts, W, D, Hh, a, cells)
+            case "bar": bar(parts, W, D, Hh, a, cells, upright: upright)
             case "gobo": projector(parts, W, D, Hh, a)
             default: movingHead(parts, style, W, D, Hh, a, cells)
             }
@@ -1124,27 +1134,59 @@ enum SceneStructures {
                 SIMD3(0, 0, barLift + h / 2), Swift.min(4, Swift.max(1, roundHalfUp(w / 0.35))))
     }
 
+    /// Belka LED pionowo (u533, jak `BAR_UPRIGHT`, `barUprightHeight`, `barStandOffset`, `barUprightBounds` w CRM): stojąca na końcu
+    /// ("floor" — dolne pokrętło na podłodze) albo na statywie Gravity ("stand" — górny wspornik w uchwycie na sztycy za belką, oś
+    /// sztycy `gap` za wspornikami, uchwyt `clamp` wysokości; wierzch belki i sztycy na wysokości elementu).
+    enum Bar {
+        /// Pokrętło blokady na końcu belki: od końca korpusu do końca pokrętła [m].
+        static let knob = 0.022
+        static let gap = 0.03, clamp = 0.03
+        static func upright(_ mount: String) -> String? { mount == "upright" ? "floor" : mount == "stand" ? "stand" : nil }
+        /// Wysokość belki pionowej — od pokrętła do pokrętła [m].
+        static func uprightHeight(_ w: Double) -> Double { Swift.max(0.05, w) + 2 * knob }
+        /// Oś sztycy statywu za belką pionową w układzie elementu: x od środka korpusu [m].
+        static func standOffset(_ h: Double) -> Double { -(barLift + Swift.max(0.05, h) / 2) - gap }
+        /// Obrys belki pionowej w rzucie: od tyłu wsporników do soczewek (x), stopka wspornika (y) [m].
+        static func uprightBounds(_ d: Double, _ h: Double) -> (x0: Double, x1: Double, y0: Double, y1: Double) {
+            let D = Swift.max(0.05, d), H = Swift.max(0.05, h)
+            let half = Swift.max(0.05, D / 2 + 0.02)
+            return (-(barLift + H / 2), H / 2 + 2 * barLens.rise, -half, half)
+        }
+    }
+
     /// Belka LED: korpus na nóżkach, okrągłe soczewki diod w kołnierzach na wierzchu (u469), wsporniki na końcach z pokrętłem na osi;
-    /// pochylenie — wierzch w przód (+x).
-    private static func bar(_ parts: Pieces, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim, _ cells: Int?) {
+    /// pochylenie — wierzch w przód (+x). Pionowo (u533, `upright`): ta sama belka obrócona — z leżącej z (od podłogi) → x (od środka
+    /// korpusu), x → y, y → z; pochylenie obraca belkę wokół jej osi (dodatnie — soczewki w lewo); na statywie uchwyt górnego
+    /// wspornika na sztycy za belką.
+    private static func bar(_ parts: Pieces, _ w: Double, _ d: Double, _ h: Double, _ aim: FixtureAim, _ cells: Int?, upright: String? = nil) {
         let body = parts.of(fxBody), bezel = parts.of(fxBezel), glass = parts.of(fxCells), steel = parts.of(fxSteel)
         let f = barFrame(w, d, h, cells)
         let L = barLens
-        let tilted = parts.mark()
-        body.box(-d / 2, d / 2, -w / 2, w / 2, barLift, f.top - 0.003)
-        bezel.box(-d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f.top - 0.003, f.top)
-        for y in f.centers {
-            bezel.frustum(SIMD3(0, y, f.top), SIMD3(0, y, f.top + L.rise), L.collar * f.lens, (L.collar - 0.06) * f.lens, L.sides)
-            glass.frustum(SIMD3(0, y, f.top + L.rise), SIMD3(0, y, f.top + 2 * L.rise), f.lens, 0.85 * f.lens, L.sides)
+        let zp = f.pivot.z
+        let lift = (upright == "stand" ? -1.0 : 1.0) * (w / 2 + Bar.knob)
+        func at(_ p: SIMD3<Double>) -> SIMD3<Double> { upright != nil ? SIMD3(p.z - zp, p.x, p.y + lift) : p }
+        func box(_ piece: Piece, _ x0: Double, _ x1: Double, _ y0: Double, _ y1: Double, _ z0: Double, _ z1: Double) {
+            if upright != nil { piece.box(z0 - zp, z1 - zp, x0, x1, y0 + lift, y1 + lift) } else { piece.box(x0, x1, y0, y1, z0, z1) }
         }
-        parts.rotateSince(tilted, pivot: f.pivot, axis: SIMD3(0, 1, 0), angle: aim.tilt * .pi / 180)
+        let tilted = parts.mark()
+        box(body, -d / 2, d / 2, -w / 2, w / 2, barLift, f.top - 0.003)
+        box(bezel, -d / 2 + 0.004, d / 2 - 0.004, -w / 2 + 0.004, w / 2 - 0.004, f.top - 0.003, f.top)
+        for y in f.centers {
+            bezel.frustum(at(SIMD3(0, y, f.top)), at(SIMD3(0, y, f.top + L.rise)), L.collar * f.lens, (L.collar - 0.06) * f.lens, L.sides)
+            glass.frustum(at(SIMD3(0, y, f.top + L.rise)), at(SIMD3(0, y, f.top + 2 * L.rise)), f.lens, 0.85 * f.lens, L.sides)
+        }
+        parts.rotateSince(tilted, pivot: at(f.pivot), axis: upright != nil ? SIMD3(0, 0, 1) : SIMD3(0, 1, 0), angle: aim.tilt * .pi / 180)
         for side in [-1.0, 1.0] {
             let y0 = side * (w / 2 + 0.001), y1 = side * (w / 2 + 0.007)
-            steel.box(-0.02, 0.02, Swift.min(y0, y1), Swift.max(y0, y1), 0, f.pivot.z + 0.015)
+            box(steel, -0.02, 0.02, Swift.min(y0, y1), Swift.max(y0, y1), 0, zp + 0.015)
             let foot = Swift.max(0.05, d / 2 + 0.02)
-            steel.box(-foot, foot, Swift.min(y0, y1), Swift.max(y0, y1), 0, 0.006)
+            box(steel, -foot, foot, Swift.min(y0, y1), Swift.max(y0, y1), 0, 0.006)
             // Pokrętło blokady pochylenia na osi.
-            steel.frustum(SIMD3(0, side * (w / 2 + 0.007), f.pivot.z), SIMD3(0, side * (w / 2 + 0.022), f.pivot.z), 0.014, 0.012, 12)
+            steel.frustum(at(SIMD3(0, side * (w / 2 + 0.007), zp)), at(SIMD3(0, side * (w / 2 + Bar.knob), zp)), 0.014, 0.012, 12)
+        }
+        // Na statywie: uchwyt górnego wspornika obejmujący sztycę za belką (oś sztycy — `Bar.standOffset`).
+        if upright == "stand" {
+            steel.box(-zp - Bar.gap - 0.02, -zp, -0.015, 0.015, -Bar.knob + 0.004 - Bar.clamp / 2, -Bar.knob + 0.004 + Bar.clamp / 2)
         }
     }
 
@@ -2309,11 +2351,17 @@ enum SceneStructures {
             let t = a.tilt * .pi / 180
             let length = W / Double(f.segments)
             let face = f.top + 2 * barLens.rise
+            // Belka pionowo (u533): układ jak w `bar` — z leżącej z → x, x → y, y → z.
+            let upright = Bar.upright(mount)
+            let lift = (upright == "stand" ? -1.0 : 1.0) * (W / 2 + Bar.knob)
+            func at(_ p: SIMD3<Double>) -> SIMD3<Double> { upright != nil ? SIMD3(p.z - f.pivot.z, p.x, p.y + lift) : p }
+            let pivot = at(f.pivot)
+            let axis: SIMD3<Double> = upright != nil ? SIMD3(0, 0, 1) : y
             origins = (0..<f.segments).map { k in
-                rotated(SIMD3(0, -W / 2 + (Double(k) + 0.5) * length, face), pivot: f.pivot, axis: y, angle: t)
+                rotated(at(SIMD3(0, -W / 2 + (Double(k) + 0.5) * length, face)), pivot: pivot, axis: axis, angle: t)
             }
-            dir = SIMD3(sin(t), 0, cos(t))
-            cells = f.centers.map { rotated(SIMD3(0, $0, face), pivot: f.pivot, axis: y, angle: t) }
+            dir = upright != nil ? SIMD3(cos(t), sin(t), 0) : SIMD3(sin(t), 0, cos(t))
+            cells = f.centers.map { rotated(at(SIMD3(0, $0, face)), pivot: pivot, axis: axis, angle: t) }
             radius = f.lens
             aperture = Swift.min(length / 2, 0.2)
         case "moving_head" where spec.bsw != nil:

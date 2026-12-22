@@ -24,6 +24,8 @@ struct FixtureLightFields: View {
         let pars = !kinds.contains("moving_head")
         let retro = kinds == ["retro"]
         let projector = kinds == ["gobo"]
+        // Belka LED pionowo (u533): pochylenie obraca belkę wokół jej osi (w pionie).
+        let upright = fixtures.allSatisfy { FixtureAim.kind($0.params["type"]?.string) == "bar" && ["upright", "stand"].contains(FixtureAim.mount($0.params)) }
         // Portman P2 EVO (u439) się nie pochyla (kręgosłup na podstawie albo w uchwycie) — bez suwaka, gdy jest wśród zaznaczonych.
         let fixedTilt = fixtures.contains {
             FixtureAim.kind($0.params["type"]?.string) == "retro" && SceneStructures.portman(entry($0)) == "p2"
@@ -85,9 +87,10 @@ struct FixtureLightFields: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                slider(pars ? "Pochylenie" : "Pochylenie głowicy", light.aim.tilt, FixtureAim.tiltRange(pars ? "par" : "moving_head"),
-                       unit: "°", path: \.aim.tilt,
-                       help: retro ? "0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół)."
+                slider(upright ? "Obrót belki" : pars ? "Pochylenie" : "Pochylenie głowicy", light.aim.tilt,
+                       FixtureAim.tiltRange(pars ? "par" : "moving_head"), unit: "°", path: \.aim.tilt,
+                       help: upright ? "0° — soczewkami przed siebie, dodatnie — w lewo (wokół osi belki)."
+                           : retro ? "0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół)."
                            : projector ? "0° — obiektywem poziomo przed siebie, dodatnie — w górę (wiszący — w dół)."
                            : pars ? "0° — przodem w górę (wiszący — w dół), 90° — przodem do przodu urządzenia."
                            : "0° — poziomo przed siebie, 90° — pionowo w górę (wisząca — w dół).")

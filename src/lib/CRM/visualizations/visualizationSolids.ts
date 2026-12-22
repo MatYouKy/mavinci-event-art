@@ -23,6 +23,7 @@ import { LIBRARY_MODELS, libraryMeshes, libraryModel } from './visualizationLibr
 import { QSC_KS_SIDE } from './visualizationQsc';
 import {
   DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, horizonMeshes, liftMeshes, mirrorBallMeshes, poleMeshes, stairsMeshes, stanchionMeshes,
+  barStandOffset, fixtureKind, fixtureMount,
   stanchionOf, standMeshes, trussMeshes, type StairsCover,
   trussCornerMeshes, trussTowerMeshes, tvMeshes, tvScreenRect,
 } from './visualizationStructures';
@@ -257,14 +258,17 @@ export function sceneItemSolids(
       break;
     case 'fixture':
       // Głowa ruchoma albo PAR z wymiarów karty; wiszące — pod punktem montażu (`item.z`), stojące — na nim; głowica ustawiona
-      // pochyleniem i obrotem (u413). Portman P1 / P2 EVO (u439) — z rysunków producenta, P2 stojąca na podstawie z zestawu.
+      // pochyleniem i obrotem (u413). Portman P1 / P2 EVO (u439) — z rysunków producenta, P2 stojąca na podstawie z zestawu. Belka
+      // LED (u533): leżąca, pionowo na końcu albo pionowo na statywie — wisi od wierzchu sztycy (`item.z`) przed nią.
       parts(fixtureMeshes(
-        String(p.type || 'moving_head'), fixtureLook(entry), p.mount === 'hanging' ? 'hanging' : p.mount === 'stand' ? 'stand' : 'standing',
-        size.w, size.d, size.h, fixtureAim(item), fixtureSpec(entry),
+        String(p.type || 'moving_head'), fixtureLook(entry), fixtureMount(p), size.w, size.d, size.h, fixtureAim(item), fixtureSpec(entry),
       ), 0, 0, item.z);
       // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia; na podwyższeniu (u445) — od jego wierzchu. Od u529
-      // sztyca z panelu, a na płycie innego urządzenia — sama sztyca od gniazda.
-      if (p.mount === 'stand') parts(standMeshes(item.z - support, standPoleOf(item), plate), 0, 0, support, true);
+      // sztyca z panelu, a na płycie innego urządzenia — sama sztyca od gniazda. Belka LED (u533) — sztyca za belką.
+      if (p.mount === 'stand') {
+        const behind = fixtureKind(p.type) === 'bar' ? barStandOffset(size.h) : 0;
+        parts(standMeshes(item.z - support, standPoleOf(item), plate), behind, 0, support, true);
+      }
       break;
     case 'speaker': {
       const count = Math.max(1, Math.round(num(p.count, 1)));

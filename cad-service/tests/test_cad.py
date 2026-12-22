@@ -2019,6 +2019,62 @@ def test_matrix_3ww():
     assert out[0].geom_key.endswith("matrix3ww") and not out[1].geom_key.endswith("matrix3ww")
 
 
+def test_bar_upright():
+    """Belka LED pionowo (u533, jak `barMesh` w `visualizationStructures.ts`): stojąca na końcu — od pokrętła na podłodze do
+    pokrętła na górze, soczewkami w przód; na statywie Gravity — wisi od wierzchu sztycy, z uchwytem górnego wspornika, sztyca
+    za belką; obrót wokół osi belki; w scenie — klucz bryły pionowej i statyw przesunięty za belkę."""
+    from mavinci_cad import structures
+
+    w, d, h = 0.98, 0.082, 0.088
+
+    def bounds(mount, tilt=0.0, color=None):
+        parts = structures.fixture_parts("bar", "cells", mount, w, d, h, (tilt, 0.0), 18)
+        for _, _, nrm in parts:
+            assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+        pts = np.concatenate([p for c, p, _ in parts if color in (None, c)])
+        return pts.min(axis=0), pts.max(axis=0)
+
+    zp = structures.BAR_LIFT + h / 2
+    face = h / 2 + 2 * structures.BAR_LENS["rise"]
+    foot = max(0.05, d / 2 + 0.02)
+    lo, hi = bounds("upright")
+    assert tuple(lo) == pytest.approx((-zp, -foot, 0.0), abs=1e-9)
+    assert tuple(hi) == pytest.approx((face, foot, structures.bar_upright_height(w)), abs=1e-9)
+    assert structures.bar_upright_height(w) == pytest.approx(1.024)
+    lo, hi = bounds("stand")
+    assert tuple(lo) == pytest.approx((structures.bar_stand_offset(h) - 0.02, -foot, -structures.bar_upright_height(w)), abs=1e-9)
+    assert tuple(hi) == pytest.approx((face, foot, 0.0), abs=1e-9)
+    assert structures.bar_stand_offset(h) == pytest.approx(-0.104)
+    # Obrót o 90° wokół osi belki: soczewki w lewo (+y), wysokość bez zmian.
+    lo, hi = bounds("upright", 90, structures.FIXTURE["cells"])
+    assert hi[1] == pytest.approx(face, abs=1e-9) and lo[0] == pytest.approx(-hi[0], abs=1e-9)
+    assert bounds("upright", 90)[1][2] == pytest.approx(structures.bar_upright_height(w), abs=1e-9)
+    # Leżąca — jak przed u533.
+    lo, hi = bounds("standing")
+    assert lo[2] == pytest.approx(0.0, abs=1e-9) and hi[1] == pytest.approx(w / 2 + 0.022, abs=1e-9)
+
+    scene = Scene(name="belki", catalog={"bar": CatalogEntry(key="bar", name="Pixel Bar RGBWA+UV 18", size_m={"w": w, "d": d, "h": h})})
+    scene.add(Item("fixture", "A", catalog="bar", x=1, y=2, z=0.0, rz=90, params={"type": "bar", "mount": "standing", "upright": True}))
+    scene.add(Item("fixture", "B", catalog="bar", x=3, y=2, z=1.06, rz=90,
+                   params={"type": "bar", "mount": "standing", "upright": True, "stand": True}))
+    scene.add(Item("fixture", "C", catalog="bar", x=5, y=2, z=0.0, params={"type": "bar", "mount": "standing"}))
+    parts, geo = expand_scene(scene)
+    a, b, stand, c = parts
+    assert a.geom_key.endswith("upright") and b.geom_key.endswith("stand") and not c.geom_key.endswith(("upright", "stand"))
+    placed = geo.mesh(a.geom_key).copy()
+    placed.apply_transform(a.matrix)
+    assert tuple(placed.bounds[0]) == pytest.approx((1 - foot, 2 - zp, 0.0), abs=1e-6)
+    assert tuple(placed.bounds[1]) == pytest.approx((1 + foot, 2 + face, structures.bar_upright_height(w)), abs=1e-6)
+    placed = geo.mesh(b.geom_key).copy()
+    placed.apply_transform(b.matrix)
+    assert placed.bounds[1][2] == pytest.approx(1.06, abs=1e-6) and placed.bounds[0][2] == pytest.approx(1.06 - 1.024, abs=1e-6)
+    assert stand.name.startswith("Statyw Gravity") and np.allclose(stand.matrix[:3, 3], (3, 2 + structures.bar_stand_offset(h), 0))
+    for bad in ("tak", 1):
+        scene.items[0].params = {"type": "bar", "mount": "standing", "upright": bad}
+        with pytest.raises(ValueError, match="upright"):
+            expand_scene(scene)
+
+
 def test_head_models():
     """Głowy ruchome z opisu (u499, jak sekcja „Głowy ruchome z opisu” w `visualizationStructures.ts`): SHEHDS 19x15 beam/wash
     (400 × 310 × 220 mm z instrukcji SHEHDS, 19 soczewek) i IMRELAX 300 W (590 mm z karty, jedna soczewka) — model z marki, modelu

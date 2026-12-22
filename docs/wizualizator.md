@@ -1053,6 +1053,23 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
   - cad-service: `MATRIX_3WW`, `matrix_model`, `matrix_height`, `matrix_parts` w `structures.py`, wykrywanie w `geometry.py` (test `test_matrix_3ww`).
 - **Zgodność** — siatki w CRM i cad-service zgodne co do wierzchołka (5 ustawień, stojący i wiszący). Starsza aplikacja na Macu i cad-service przed wdrożeniem pokażą zwykłą lampę retro z wymiarów karty (25 komórek).
 
+### Belka LED: leżąca, stojąca pionowo i na statywie (u533)
+
+- **Mocowanie** belki LED (np. Pixel Bar RGBWA+UV 18) ma 4 opcje (CRM i Mac): „Wisząca”, „Leżąca” (dawna „Stojąca” — belka leży na podłodze na wspornikach), „Stojąca” (pionowo) i „Na statywie Gravity” (pionowo, statyw tuż za belką). Inne urządzenia — bez zmian (wisząca, stojąca, na statywie).
+- **W scenie**: leżąca — `mount: standing` jak dotąd; stojąca — `mount: standing` + `upright: true`; na statywie — `mount: stand` (zawsze pionowo). Starsze sceny bez zmian (belki „stojące” to teraz „Leżąca”).
+- **Bryła pionowa** — ta sama belka co leżąca (korpus, soczewki, wsporniki, pokrętła z wymiarów karty), obrócona: oś belki w pionie, soczewki w przód elementu.
+  - Stojąca stoi na końcu (dolne pokrętło na podłodze); wysokość = długość belki + 2 × 22 mm (pokrętła), np. SHEHDS 98 cm → 1,024 m.
+  - Na statywie: belka wisi przed sztycą — wierzch belki i sztycy na wysokości elementu („Wysokość wierzchu belki”), oś sztycy 30 mm za wspornikami, górny wspornik w uchwycie 30 mm na sztycy. Płyta WB 431 B pod sztycą.
+  - Przy zmianie na „Na statywie Gravity” belka staje spodem 1 cm nad płytą statywu (z leżącej albo stojącej — od jej wysokości podstawy). Przy zmianie ze statywu na leżącą albo stojącą spód belki zostaje, gdzie był. Sztyca dobrana do wysokości jak dotąd.
+- **Obrót**: suwak „Pochylenie” przy belce pionowej to „Obrót belki” — obrót wokół osi belki (0° — soczewkami w przód, dodatnie — w lewo, −90…90°). Światło z tych samych odcinków i diod (od dołu do góry).
+- **Obrys** na rzucie: od tyłu wsporników do soczewek, w poprzek — stopka wspornika; na statywie — ze sztycą.
+- **Płyta statywu**: belka na statywie ma zawsze własną płytę — nie łączy się z drugą lampą na jednej płycie (ikona powiązania tylko grupuje).
+- **Kod**:
+  - CRM: `fixtureMount`, `BAR_UPRIGHT`, `barUprightOf`, `barUprightHeight`, `barStandOffset`, `barUprightBounds`, `barMesh(…, upright)` i światło belki w `fixtureBeam` (`visualizationStructures.ts`); `BAR_MOUNTS`, `fixtureMounts`, `withFixtureMount`, `standShares`, obrys, wierzch, zapis (`upright`) i pliki (`upright` do cad-service) w `visualizationScene.ts`; sztyca za belką w `visualizationSolids.ts`; `mountPatch` w `VisualizationEditor.tsx`; „Obrót belki” w `VisualizationLightFields.tsx`;
+  - Mac: `FixtureAim.mount`, `SceneStructures.Bar`, `bar(…, upright:)` i światło belki w `VisualizationStructures.swift`; obrys, wierzch i sztyca za belką w `VisualizationModels.swift`; `SceneStand.mounts`, `setMount`, `shares` w `VisualizationStandPlate.swift`; „Statyw Gravity” z palety w `VisualizationsStore.swift`;
+  - cad-service: `BAR_KNOB`, `BAR_UPRIGHT`, `bar_upright_of`, `bar_upright_height`, `bar_stand_offset`, `_bar(…, upright)`, `fixture_mesh(…, upright)` w `structures.py`; `upright` i statyw za belką w `geometry.py` (test `test_bar_upright`).
+- **Zgodność** — siatki belki w CRM i cad-service zgodne co do wierzchołka (16 ustawień: leżąca, wisząca, stojąca, na statywie × 4 kąty). Leżąca i wisząca — bez zmian względem poprzedniej wersji. Starsza aplikacja na Macu i cad-service przed wdrożeniem pokażą belkę pionową jako leżącą.
+
 ## Światła na żywo z Mavinci LIVE (Light Desk)
 
 Mavinci LIVE (aplikacja Electron, Light DMX → „Wizualizacja i sieć”) importuje z wizualizacji urządzenia oświetleniowe z adresami

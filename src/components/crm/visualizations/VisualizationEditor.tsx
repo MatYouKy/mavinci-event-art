@@ -15,7 +15,7 @@ import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useGlobalLoader } from '@/contexts/GlobalLoaderContext';
 import { useDialog } from '@/contexts/DialogContext';
 import {
-  AUDIENCE_KINDS, CHAIR_ZONE_M, CLEARANCE_DEFAULT_M, CLEARANCE_LIMITS, DECOR_SHAPES, DEFAULT_ROOM, DISH_SHAPES, FIXTURE_MOUNTS, sceneCeiling,
+  AUDIENCE_KINDS, CHAIR_ZONE_M, CLEARANCE_DEFAULT_M, CLEARANCE_LIMITS, DECOR_SHAPES, DEFAULT_ROOM, DISH_SHAPES, fixtureMounts, withFixtureMount, sceneCeiling,
   LOCKED_HEIGHT_KINDS, PASSAGE_KINDS, ROOM_LIMITS, SCENE_NUMBER_PARAMS, STACKABLE_KINDS, VISUALIZATION_SCENE_FORMAT,
   ROOM_KINDS, VISUALIZATION_SCENE_VERSION, WALL_KINDS, checkSceneRoom, checkSceneShapes, itemPassage, newCompositionItem, newSceneItem, normalizeDegrees,
   roomBaseBounds, roomPolygon, roomWallSegments, sceneEquipmentCounts, sceneItemTop, sceneKindInfo, sceneSeats,
@@ -54,7 +54,8 @@ import {
 } from '@/lib/CRM/visualizations/visualizationGroups';
 import { screenSpans, snapToWall, standSupport, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
 import {
-  standCardsOf, standCover, standHostOf, standGuests, standLink, standPoleLength, standPoleNote, standPoleOf, standSocketPoint, type StandCards,
+  standCardsOf, standCover, standHostOf, standGuests, standLink, standPoleLength, standPoleNote, standPoleOf, standShares, standSocketPoint,
+  type StandCards,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import { QSC_KS_SIDE } from '@/lib/CRM/visualizations/visualizationQsc';
 import { decorBom, decorDimensionsText, decorTemplateInfo, type DecorConfig } from '@/lib/CRM/visualizations/visualizationDecor';
@@ -104,7 +105,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationRollScreen';
 import {
   GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, MIRROR_BALL, STANCHION_POSTS, STANCHION_ROPES, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole,
-  STAND_POLES, STAND_POLE_KINDS, STAND_SOCKETS, type StandPole,
+  STAND_POLES, STAND_POLE_KINDS, STAND_SOCKETS, type StandPole, barUprightHeight, fixtureKind, fixtureMount,
   isMirrorBallCard, isStanchionCard, stanchionOf, towerSegmentKey,
   type TrussBase, TV, TV_MOUNTS, TV_STANDS, TV_STAND_KEYS, isTvCard, isTvStandCard, tvCardInches, tvStandModel, tvStandRange, type TvMount,
   type TvStandKey,
@@ -1051,9 +1052,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const shared = standHostOf(item, items);
     const hostId = typeof item.params.stand_host === 'string' ? item.params.stand_host : null;
     const hostItem = shared?.host
-      ?? (hostId ? items.find((i) => i.id === hostId && i.id !== item.id && i.kind === 'fixture' && i.params.mount === 'stand') ?? null : null);
+      ?? (hostId ? items.find((i) => i.id === hostId && i.id !== item.id && standShares(i)) ?? null : null);
     let host: FixtureStand['host'] = null;
-    if (hostItem && !standHostOf(hostItem, items)) {
+    // Belka LED (u533) — zawsze z własną płytą.
+    if (hostItem && standShares(item) && !standHostOf(hostItem, items)) {
       const taken = new Set(standGuests(hostItem, items).filter((g) => g.id !== item.id).map((g) => (Number(g.params.stand_socket) === 2 ? 2 : 1)));
       host = {
         name: hostItem.name, socket: shared?.socket ?? null, free: ([1, 2] as const).filter((s) => !taken.has(s)),
@@ -1069,7 +1071,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const covers = shared
       ? [{ name: shared.host.name, front: false, cover: standCover(shared.host, entryOf(shared.host), item) }]
       : standGuests(item, items).map((g) => ({ name: g.name, front: true, cover: standCover(item, entryOf(item), g) }));
-    return { length: standPoleLength(item, items), host, covers };
+    return { length: standPoleLength(item, items), host, covers, shares: standShares(item) };
   };
   const riderFor = (item: SceneItem) => {
     if (item.kind !== 'speaker') return null;
@@ -1101,8 +1103,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
     apply(latest.current.map((item) => {
       if (!targets.has(item.id)) return item;
-      const params = item.kind === 'fixture' ? { ...item.params, mount: 'stand' } : { ...item.params, stack: 'stand' };
-      return { ...item, ...standPatch(item, params, true, standCardsRef.current) };
+      // Urządzenie — jak wybór „Na statywie Gravity” w panelu (belka LED, u533: pionowo przed sztycą).
+      if (item.kind === 'fixture') return { ...item, ...mountPatch(item, 'stand', entryOfItem(item)?.size_m, standCardsRef.current) };
+      return { ...item, ...standPatch(item, { ...item.params, stack: 'stand' }, true, standCardsRef.current) };
     }));
     showSnackbar(`Na statywie Gravity: ${targets.size} ${targets.size === 1 ? 'element' : 'elementy'} — wysokość statywu w polu „Wysokość”.${
       subs.length ? ' Subwoofery zostają na podłodze.' : ''}`, 'success');
@@ -2755,10 +2758,13 @@ const withoutParam = (params: Record<string, SceneParamValue>, key: string): Rec
 
 /**
  * Zmiana ustawienia na statyw Gravity (u416): wysokość spoza zakresu statywu — 1,8 m (TLS P 431). Urządzenie oświetleniowe (u529):
- * sztyca dobrana do wysokości zapisana w scenie (dalej do zmiany w panelu) i karty płyty i sztycy z magazynu (`cards`).
+ * sztyca dobrana do wysokości zapisana w scenie (dalej do zmiany w panelu) i karty płyty i sztycy z magazynu (`cards`). `height` —
+ * wysokość już policzona (belka LED na statywie, u533).
  */
-function standPatch(item: SceneItem, params: SceneItem['params'], stand: boolean, cards: StandCards | null = null): Partial<SceneItem> {
-  const z = !stand || (item.z >= GRAVITY_RANGE.min && item.z <= GRAVITY_RANGE.max) ? item.z : 1.8;
+function standPatch(
+  item: SceneItem, params: SceneItem['params'], stand: boolean, cards: StandCards | null = null, height: number | null = null,
+): Partial<SceneItem> {
+  const z = height ?? (!stand || (item.z >= GRAVITY_RANGE.min && item.z <= GRAVITY_RANGE.max) ? item.z : 1.8);
   let next = params;
   if (stand && item.kind === 'fixture' && !standPoleOf({ params })) {
     const pole = gravityPole(z);
@@ -2771,6 +2777,29 @@ function standPatch(item: SceneItem, params: SceneItem['params'], stand: boolean
   return z === item.z ? { params: next } : { params: next, z };
 }
 
+/**
+ * Zmiana mocowania urządzenia (lista `fixtureMounts`). Belka LED (u533) na statywie wisi od wierzchu sztycy — przy przejściu na statyw
+ * stoi spodem tuż nad płytą (albo zostaje w miejscu, jeśli stała), przy zejściu ze statywu na podłogę — spód zostaje, gdzie był.
+ */
+function mountPatch(item: SceneItem, value: string, size: SceneCatalogEntry['size_m'] | null | undefined, cards: StandCards | null): Partial<SceneItem> {
+  const params = withFixtureMount(item.params, value);
+  const stand = value === 'stand';
+  if (fixtureKind(item.params.type) !== 'bar' || stand === (item.params.mount === 'stand')) return standPatch(item, params, stand, cards);
+  const length = barUprightHeight(size?.w ?? DEFAULT_SIZE_M);
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  if (!stand) {
+    const bottom = Math.max(0, r3(item.z - length - GRAVITY_PLATE_TOP - BAR_STAND_CLEARANCE));
+    return standPatch(item, params, false, cards, value === 'hanging' ? item.z : bottom);
+  }
+  const top = (item.params.mount === 'hanging' ? 0 : item.z) + GRAVITY_PLATE_TOP + length + BAR_STAND_CLEARANCE;
+  return standPatch(item, params, true, cards, r3(Math.min(GRAVITY_RANGE.max, Math.max(GRAVITY_RANGE.min, top))));
+}
+
+/** Prześwit nad płytą statywu pod belką LED na statywie (u533) [m]. */
+const BAR_STAND_CLEARANCE = 0.01;
+/** Bok prostopadłościanu bez wymiarów karty [m] (jak `DEFAULT_SIZE` sceny). */
+const DEFAULT_SIZE_M = 0.5;
+
 /** Statyw pod urządzeniem w panelu (u529, `standFor`). */
 interface FixtureStand {
   /** Długość sztycy nad gniazdem [m]. */
@@ -2782,6 +2811,8 @@ interface FixtureStand {
   host: { name: string; socket: 1 | 2 | null; free: (1 | 2)[]; onSocket: (socket: 1 | 2) => void; onDetach: () => void } | null;
   /** Lampy na tej samej płycie: nazwa drugiej, `front` — ta stoi z przodu (w środku płyty), o ile przednia zasłania tylną [m]. */
   covers: { name: string; front: boolean; cover: number }[];
+  /** Płyta do podzielenia z drugą lampą (`standShares`; belka LED — nie). */
+  shares: boolean;
 }
 
 /**
@@ -2856,7 +2887,7 @@ function FixtureStandPanel({ item, stand, cards, support, canEdit, onChange }: {
             : c.cover > 0.005 ? `Przednia lampa „${c.name}” zasłania tę na ${cm(c.cover)} cm — podnieś tę albo obniż przednią.` : `Nad przednią lampą „${c.name}” — prześwit ${cm(c.cover)} cm.`}
         </p>
       ))}
-      {!stand.host && !stand.covers.length && (
+      {stand.shares && !stand.host && !stand.covers.length && (
         <p className="text-xs text-[#e5e4e2]/50">Druga lampa na tej płycie: przysuń ją, zaznacz obie i kliknij ikonę powiązania.</p>
       )}
     </div>
@@ -3026,7 +3057,9 @@ function ItemPanel({
         {!LOCKED_HEIGHT_KINDS.includes(item.kind) &&
           numberField(trussCornerOf(item) ? 'Wysokość (środek węzła)' : item.kind === 'truss' && !isTrussTower(item) ? 'Wysokość (środek)'
             : item.kind === 'mirror_ball' ? 'Wysokość zawieszenia'
-            : item.kind === 'projection_screen' ? 'Montaż (sufit)' : 'Wysokość podstawy',
+            : item.kind === 'projection_screen' ? 'Montaż (sufit)'
+            : item.kind === 'fixture' && item.params.mount === 'stand' && fixtureKind(item.params.type) === 'bar' ? 'Wysokość wierzchu belki'
+            : 'Wysokość podstawy',
             item.z, (v) => onChange({ z: v }), 0.05, 'm', true)}
         {item.kind === 'speaker' && numberField('Pochylenie', item.tilt, (v) => onChange({ tilt: v }), 1, '°')}
       </div>
@@ -3186,9 +3219,9 @@ function ItemPanel({
       {item.kind === 'fixture' && (
         <label className="block">
           <span className={label}>Mocowanie</span>
-          <select className={inputClass} disabled={!canEdit} value={String(item.params.mount || 'standing')}
-            onChange={(e) => onChange(standPatch(item, { ...item.params, mount: e.target.value }, e.target.value === 'stand', standCards))}>
-            {FIXTURE_MOUNTS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+          <select className={inputClass} disabled={!canEdit} value={fixtureMount(item.params) === 'upright' ? 'upright' : String(item.params.mount || 'standing')}
+            onChange={(e) => onChange(mountPatch(item, e.target.value, entry?.catalog.size_m, standCards))}>
+            {fixtureMounts(item.params.type).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
         </label>
       )}

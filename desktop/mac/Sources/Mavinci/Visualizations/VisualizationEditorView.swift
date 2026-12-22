@@ -878,7 +878,8 @@ struct VisualizationItemPanel: View {
     private func standHostItem(_ items: [SceneItem]) -> SceneItem? {
         if let shared = SceneStand.host(item, items) { return shared.host }
         guard let id = item.params["stand_host"]?.string,
-              let host = items.first(where: { $0.id == id && $0.id != item.id && SceneStand.onStand($0) }),
+              SceneStand.shares(item),
+              let host = items.first(where: { $0.id == id && $0.id != item.id && SceneStand.shares($0) }),
               SceneStand.host(host, items) == nil else { return nil }
         return host
     }
@@ -945,7 +946,7 @@ struct VisualizationItemPanel: View {
         ForEach(covers) { c in
             Text(standCoverText(c)).font(.caption).foregroundStyle(c.cover > 0.005 ? Color.orange : Color.secondary)
         }
-        if host == nil && covers.isEmpty {
+        if SceneStand.shares(item) && host == nil && covers.isEmpty {
             Text("Druga lampa na tej płycie: przysuń ją, zaznacz obie i kliknij ikonę powiązania.").font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -1059,7 +1060,9 @@ struct VisualizationItemPanel: View {
                             field(SceneTower.corner(item) != nil ? "Wysokość (środek węzła) [m]"
                                     : item.kind == .truss && !SceneTower.isTower(item) ? "Wysokość (środek) [m]"
                                     : item.kind == .mirror_ball ? "Wysokość zawieszenia [m]"
-                                    : item.kind == .projection_screen ? "Montaż (sufit) [m]" : "Wysokość podstawy [m]",
+                                    : item.kind == .projection_screen ? "Montaż (sufit) [m]"
+                                    : item.kind == .fixture && SceneStand.onStand(item) && FixtureAim.kind(item.params["type"]?.string) == "bar"
+                                    ? "Wysokość wierzchu belki [m]" : "Wysokość podstawy [m]",
                                   value({ $0.z }, { $0.z = min(50, max(-5, $1)) }), fixed: fixed)
                         }
                     }
@@ -1118,10 +1121,12 @@ struct VisualizationItemPanel: View {
                     danceFloorTools
                 }
                 if item.kind == .fixture {
-                    Picker("Mocowanie", selection: Binding(get: { item.params["mount"]?.string ?? "standing" }, set: { v in
-                        store.update(item.id) { Self.setStand(&$0, key: "mount", value: v, stand: v == "stand", cards: store.standCards) }
+                    Picker("Mocowanie", selection: Binding(get: {
+                        FixtureAim.mount(item.params) == "upright" ? "upright" : item.params["mount"]?.string ?? "standing"
+                    }, set: { v in
+                        store.update(item.id) { SceneStand.setMount(&$0, v, size: entry?.catalog.size, cards: store.standCards) }
                     })) {
-                        Text("Wisząca").tag("hanging"); Text("Stojąca").tag("standing"); Text("Na statywie Gravity").tag("stand")
+                        ForEach(SceneStand.mounts(item.params["type"]?.string), id: \.value) { m in Text(m.label).tag(m.value) }
                     }
                     .disabled(!store.canEdit)
                     .task(id: item.id) { await store.loadStandCards() }

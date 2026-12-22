@@ -2072,10 +2072,14 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
         var next = items
         for index in next.indices where targets.contains(next[index].id) {
-            next[index].params[next[index].kind == .fixture ? "mount" : "stack"] = .text("stand")
+            // Urządzenie — jak wybór „Na statywie Gravity” w panelu (u529: sztyca dobrana do wysokości i karty płyty i sztycy z magazynu;
+            // belka LED, u533: pionowo przed sztycą).
+            if next[index].kind == .fixture {
+                SceneStand.setMount(&next[index], "stand", size: entry(next[index])?.size, cards: standCards)
+                continue
+            }
+            next[index].params["stack"] = .text("stand")
             if !SceneStructures.Gravity.range.contains(next[index].z) { next[index].z = 1.8 }
-            // Urządzenie (u529): sztyca dobrana do wysokości i karty płyty i sztycy z magazynu.
-            SceneStand.choose(&next[index], z: next[index].z, cards: standCards)
         }
         apply(next)
         let skipped = subs.isEmpty ? "" : " Subwoofery zostają na podłodze."

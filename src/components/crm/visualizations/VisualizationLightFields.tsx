@@ -4,7 +4,7 @@ import { useRef } from 'react';
 import Image from 'next/image';
 import { Aperture, Lightbulb } from 'lucide-react';
 import type { SceneCatalogEntry, SceneItem, SceneParamValue } from '@/lib/CRM/visualizations/visualizationScene';
-import { AIM_LIMITS, fixtureKind, fixtureLook, portmanModel } from '@/lib/CRM/visualizations/visualizationStructures';
+import { AIM_LIMITS, fixtureKind, fixtureLook, fixtureMount, portmanModel } from '@/lib/CRM/visualizations/visualizationStructures';
 import {
   BEAM_LIMITS, GOBO_PATTERNS, LIGHT_COLORS, fixtureGobo, fixtureLight, goboCapable, goboFile, withFixtureGobo, withFixtureLight,
   type FixtureGobo, type FixtureLightPatch,
@@ -43,6 +43,8 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
   const pars = !kinds.has('moving_head');
   const retro = kinds.size === 1 && kinds.has('retro');
   const projector = kinds.size === 1 && kinds.has('gobo');
+  // Belka LED pionowo (u533): pochylenie obraca belkę wokół jej osi (w pionie).
+  const upright = fixtures.every((f) => fixtureKind(f.params.type) === 'bar' && ['upright', 'stand'].includes(fixtureMount(f.params)));
   // Portman P2 EVO (u439) się nie pochyla (kręgosłup na podstawie albo w uchwycie) — bez suwaka, gdy jest wśród zaznaczonych.
   const fixedTilt = fixtures.some((f) => fixtureKind(f.params.type) === 'retro' && portmanModel(entryOf(f)) === 'p2');
   // Pochylenie: zakres wspólny dla zaznaczonych brył (głowa ruchoma −45…90°, PAR, lampa retro i belka LED −90…90°).
@@ -139,8 +141,9 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
       {slider('Jasność', light.level, [0, 100], '%', (v) => ({ level: v }))}
       {slider('Kąt świecenia', light.beam, [BEAM_LIMITS.min, BEAM_LIMITS.max], '°', (v) => ({ beam: v }),
         'Pełny kąt stożka światła — wąski snop (spot) albo szeroka plama (wash).')}
-      {!fixedTilt && slider(pars ? 'Pochylenie' : 'Pochylenie głowicy', light.aim.tilt, tiltRange, '°', (v) => ({ aim: { tilt: v } }),
-        retro ? '0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół).'
+      {!fixedTilt && slider(upright ? 'Obrót belki' : pars ? 'Pochylenie' : 'Pochylenie głowicy', light.aim.tilt, tiltRange, '°', (v) => ({ aim: { tilt: v } }),
+        upright ? '0° — soczewkami przed siebie, dodatnie — w lewo (wokół osi belki).'
+          : retro ? '0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół).'
           : projector ? '0° — obiektywem poziomo przed siebie, dodatnie — w górę (wiszący — w dół).'
           : pars ? '0° — przodem w górę (wiszący — w dół), 90° — przodem do przodu urządzenia.'
             : '0° — poziomo przed siebie, 90° — pionowo w górę (wisząca — w dół).')}

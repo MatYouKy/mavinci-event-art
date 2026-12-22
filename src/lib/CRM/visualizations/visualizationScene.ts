@@ -31,7 +31,7 @@ import {
 } from './visualizationScenery';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
-  REVUE_150, revueHeight, revueModel, MATRIX_3WW, matrixHeight, matrixModel,
+  REVUE_150, revueHeight, revueModel, MATRIX_3WW, matrixHeight, matrixModel, barStandOffset, barUprightBounds, barUprightHeight, fixtureMount,
   BEE_EYE_K10, BSW_350, bswHeight, bswModel, headModel, headModelHeight, headModelSize, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
   fixtureSpec, gravityPoleFor, GRAVITY, GRAVITY_PLATE_TOP, STAND_POLES, STAND_POLE_KINDS, gravityPole, type StandPole,
   MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel,
@@ -357,6 +357,23 @@ export const sceneKindLabel = (kind: SceneKind) => sceneKindInfo(kind).label;
 export const FIXTURE_MOUNTS = [
   { value: 'hanging', label: 'Wisząca' }, { value: 'standing', label: 'Stojąca' }, { value: 'stand', label: 'Na statywie Gravity' },
 ];
+/**
+ * Mocowanie belki LED (u533): leżąca na podłodze (`mount: standing`), stojąca pionowo na końcu (`standing` + `upright`) albo pionowo
+ * na statywie Gravity (statyw tuż za belką).
+ */
+export const BAR_MOUNTS = [
+  { value: 'hanging', label: 'Wisząca' }, { value: 'standing', label: 'Leżąca' }, { value: 'upright', label: 'Stojąca' },
+  { value: 'stand', label: 'Na statywie Gravity' },
+];
+/** Lista mocowań dla rodzaju urządzenia: belka LED — `BAR_MOUNTS`, inne — `FIXTURE_MOUNTS`. */
+export const fixtureMounts = (type: unknown) => (fixtureKind(type) === 'bar' ? BAR_MOUNTS : FIXTURE_MOUNTS);
+/** Parametry po wyborze mocowania z listy (`fixtureMounts`): `upright` — belka stojąca pionowo (`mount: standing`, `upright: true`). */
+export function withFixtureMount<T extends Record<string, unknown>>(params: T, value: string): T {
+  const next: Record<string, unknown> = { ...params, mount: value === 'upright' ? 'standing' : value };
+  if (value === 'upright') next.upright = true;
+  else delete next.upright;
+  return next as T;
+}
 export const SPEAKER_STACKS = [
   { value: 'ground', label: 'Na podłodze (stos)' }, { value: 'stand', label: 'Na statywie' }, { value: 'flown', label: 'Podwieszony' },
 ];
@@ -2628,6 +2645,11 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
         x0 = -MATRIX_3WW.rear;
         x1 = MATRIX_3WW.front;
       }
+      // Belka LED pionowo (u533): od tyłu wsporników do soczewek, w poprzek — stopka wspornika; na statywie — ze sztycą za belką.
+      if (fixtureKind(p.type) === 'bar' && (fixtureMount(p) === 'upright' || fixtureMount(p) === 'stand')) {
+        ({ x0, x1, y0, y1 } = barUprightBounds(size.d, size.h));
+        if (p.mount === 'stand') x0 = Math.min(x0, barStandOffset(size.h) - GRAVITY_POLE_HALF);
+      }
       break;
     case 'speaker': {
       // Meyer Sound: obrys skrzyń, ramy i uchwytów z olinowania (`visualizationMeyer.ts`).
@@ -2681,6 +2703,15 @@ export function standSupport(item: SceneItem, items: SceneItem[]): number {
 /** Urządzenie oświetleniowe na statywie Gravity (u416). */
 const onFixtureStand = (item: Pick<SceneItem, 'kind' | 'params'>) => item.kind === 'fixture' && item.params.mount === 'stand';
 
+/** Promień sztycy statywu w obrysie belki na statywie (u533) [m]. */
+const GRAVITY_POLE_HALF = 0.02;
+
+/**
+ * Urządzenie na statywie, które może dzielić płytę z drugim (u529); belka LED (u533) wisi pionowo przed własną sztycą — zawsze
+ * z własną płytą.
+ */
+export const standShares = (item: Pick<SceneItem, 'kind' | 'params'>) => onFixtureStand(item) && fixtureKind(item.params.type) !== 'bar';
+
 /** Sztyca statywu urządzenia (u529): wybrana w panelu (`stand_pole`); `null` — starsze sceny, Gravity dobierana po wysokości. */
 export function standPoleOf(item: Pick<SceneItem, 'params'>): StandPole | null {
   const raw = item.params.stand_pole;
@@ -2703,9 +2734,9 @@ const STAND_SOCKET_TOLERANCE = 0.02;
 /** Gospodarz z `stand_host`, jeśli urządzenie stoi w jego gnieździe (bez sprawdzania, czy gospodarz sam stoi na cudzej płycie). */
 function standSocketOf(item: SceneItem, items: SceneItem[]): { host: SceneItem; socket: 1 | 2 } | null {
   const id = item.params.stand_host;
-  if (!onFixtureStand(item) || typeof id !== 'string' || id === item.id) return null;
+  if (!standShares(item) || typeof id !== 'string' || id === item.id) return null;
   const host = items.find((other) => other.id === id);
-  if (!host || !onFixtureStand(host)) return null;
+  if (!host || !standShares(host)) return null;
   const socket = Number(item.params.stand_socket) === 2 ? 2 : 1;
   const at = standSocketPoint(host, socket);
   return Math.hypot(item.x - at.x, item.y - at.y) <= STAND_SOCKET_TOLERANCE ? { host, socket } : null;
@@ -2746,7 +2777,7 @@ export function standPoleNote(kind: StandPole, length: number): string | null {
  */
 export function standLink(a: SceneItem, b: SceneItem, items: SceneItem[]):
   { hostId: string; guestId: string; socket: 1 | 2; dx: number; dy: number } | null {
-  if (!onFixtureStand(a) || !onFixtureStand(b) || a.id === b.id) return null;
+  if (!standShares(a) || !standShares(b) || a.id === b.id) return null;
   const [host, guest] = b.z < a.z - 1e-6 ? [b, a] : [a, b];
   // Gospodarz bez własnej płyty (sam stoi na cudzej) — nie przyjmie drugiego urządzenia.
   if (standHostOf(host, items)) return null;
@@ -2885,6 +2916,10 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
       const tilt = fixtureAim(item).tilt;
       const beeEye = head ? headModelHeight(head, tilt) : isBeeEye(item, entry) ? beeEyeHeight(tilt) : isBsw(item, entry) ? bswHeight(tilt)
         : isRevue(item, entry) ? revueHeight(tilt) : isMatrix(item, entry) ? matrixHeight(tilt) : null;
+      // Belka LED pionowo (u533): stojąca — od pokrętła do pokrętła; na statywie wisi od wierzchu sztycy (`item.z`).
+      const mount = fixtureMount(p);
+      if (fixtureKind(p.type) === 'bar' && mount === 'upright') return item.z + barUprightHeight(size.w);
+      if (fixtureKind(p.type) === 'bar' && mount === 'stand') return item.z;
       return p.mount === 'hanging' ? item.z : item.z + (portman ?? beeEye ?? size.h);
     }
     case 'table_round': case 'table_rect': return 0.76;
@@ -3331,6 +3366,11 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     if (kind === 'fixture') {
       params.mount = source.mount === 'hanging' || source.mount === 'stand' ? source.mount : 'standing';
       params.type = typeof source.type === 'string' && /^[a-z_]{1,30}$/.test(source.type) ? source.type : 'moving_head';
+      // Belka LED stojąca pionowo (u533); inne mocowania i urządzenia — bez parametru.
+      if (source.upright !== undefined && source.upright !== null && source.upright !== false) {
+        if (source.upright !== true) return { scene: null, error: `${info.label}: belka stojąca pionowo — tak albo nie.` };
+        if (params.mount === 'standing' && fixtureKind(params.type) === 'bar') params.upright = true;
+      }
       // Statyw (u529): sztyca, karty płyty i sztycy z magazynu, płyta innego urządzenia (gospodarz i gniazdo).
       if (params.mount === 'stand') {
         const has = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
@@ -3860,6 +3900,9 @@ export function cadScene(
         break;
       case 'fixture': {
         Object.assign(params, { type: p.type || 'moving_head', mount: p.mount === 'hanging' ? 'hanging' : 'standing' });
+        // Belka LED pionowo (u533): stojąca na końcu albo na statywie (sztyca za belką) — starszy wizualizator rysuje ją leżącą.
+        const mount = fixtureMount(p);
+        if (fixtureKind(p.type) === 'bar' && (mount === 'upright' || mount === 'stand')) params.upright = true;
         // Na statywie Gravity (u416): urządzenie stojące, statyw pod nim — osobna bryła w plikach (starszy wizualizator go pomija).
         if (p.mount === 'stand') {
           params.stand = true;

@@ -4091,3 +4091,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Mac: `SceneStructures.Matrix3ww`, `matrixModel`, `matrixMeshes`, `matrixBeam`, `FixtureSpec.matrix` (`VisualizationStructures.swift`); `isMatrix`, obrys i wysokość (`VisualizationModels.swift`); `SceneLights.matrixColor`, `defaultColor(type, entry)` (`VisualizationLights.swift`).
 - cad-service: `MATRIX_3WW`, `matrix_model`, `matrix_height`, `matrix_parts` (`structures.py`), wykrywanie przy lampie (`geometry.py`), test `test_matrix_3ww`, README.
 - iPhone: bez zmian.
+
+## u533 — belka LED: leżąca, stojąca pionowo i na statywie Gravity
+
+- Mocowanie belki LED: „Wisząca”, „Leżąca” (dawna „Stojąca”), „Stojąca” (pionowo, `mount: standing` + `upright: true`), „Na statywie Gravity” (pionowo, sztyca za belką, wierzch belki i sztycy na wysokości elementu); inne urządzenia bez zmian. Belka na statywie — zawsze z własną płytą.
+- CRM: `fixtureMount`, `BAR_UPRIGHT`, `barUprightOf`, `barUprightHeight`, `barStandOffset`, `barUprightBounds`, `barMesh(…, upright)`, światło belki w `fixtureBeam` (`visualizationStructures.ts`); `BAR_MOUNTS`, `fixtureMounts`, `withFixtureMount`, `standShares`, obrys, wierzch, zapis i pliki (`visualizationScene.ts`); sztyca za belką (`visualizationSolids.ts`); `mountPatch` (`VisualizationEditor.tsx`); „Obrót belki” (`VisualizationLightFields.tsx`).
+- Mac: `FixtureAim.mount`, `SceneStructures.Bar`, `bar(…, upright:)`, światło belki (`VisualizationStructures.swift`); obrys, wierzch, sztyca za belką (`VisualizationModels.swift`); `SceneStand.mounts`, `setMount`, `shares` (`VisualizationStandPlate.swift`); mocowanie w panelu (`VisualizationEditorView.swift`); „Obrót belki” (`VisualizationLightFields.swift`); statyw z palety (`VisualizationsStore.swift`); światło (`VisualizationLights.swift`).
+- cad-service: `BAR_KNOB`, `BAR_UPRIGHT`, `bar_upright_of`, `bar_upright_height`, `bar_stand_offset`, `_bar(…, upright)`, `fixture_mesh(…, upright)` (`structures.py`); `upright` i statyw za belką (`geometry.py`), test `test_bar_upright`, README.
+- iPhone: bez zmian.

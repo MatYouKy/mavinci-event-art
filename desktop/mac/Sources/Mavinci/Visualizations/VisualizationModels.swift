@@ -2661,6 +2661,13 @@ enum SceneGeometry {
             if isMatrix(item, entry) {
                 x0 = -SceneStructures.Matrix3ww.rear; x1 = SceneStructures.Matrix3ww.front
             }
+            // Belka LED pionowo (u533): od tyłu wsporników do soczewek, w poprzek — stopka wspornika; na statywie — ze sztycą za belką.
+            let mount = FixtureAim.mount(item.params)
+            if FixtureAim.kind(item.params["type"]?.string) == "bar", mount == "upright" || mount == "stand" {
+                let b = SceneStructures.Bar.uprightBounds(size.d, size.h)
+                x0 = b.x0; x1 = b.x1; y0 = b.y0; y1 = b.y1
+                if mount == "stand" { x0 = Swift.min(x0, SceneStructures.Bar.standOffset(size.h) - SceneStand.poleHalf) }
+            }
         case .speaker:
             // Meyer Sound: obrys skrzyń, ramy i uchwytów z olinowania (`VisualizationMeyer.swift`).
             if let rig = SceneMeyer.rig(item, entry) {
@@ -2720,6 +2727,12 @@ enum SceneGeometry {
                 beeEye = SceneStructures.Revue150.top(tilt: tilt)
             } else if isMatrix(item, entry) {
                 beeEye = SceneStructures.Matrix3ww.top(tilt: tilt)
+            }
+            // Belka LED pionowo (u533): stojąca — od pokrętła do pokrętła; na statywie wisi od wierzchu sztycy (`item.z`).
+            if FixtureAim.kind(item.params["type"]?.string) == "bar" {
+                let bar = FixtureAim.mount(item.params)
+                if bar == "upright" { return item.z + SceneStructures.Bar.uprightHeight(size.w) }
+                if bar == "stand" { return item.z }
             }
             return mount == "hanging" ? item.z : item.z + (portman ?? beeEye ?? size.h)
         case .table_round, .table_rect: return 0.76
@@ -3291,15 +3304,16 @@ extension SceneGeometry {
             parts(SceneStructures.lift(height: item.number("height", 3.35)), 0, 0, 0)
         case .fixture:
             // Głowa ruchoma albo PAR z wymiarów karty; wiszące — pod punktem montażu (`item.z`), stojące — na nim; głowica ustawiona
-            // pochyleniem i obrotem (u413). Portman P1 / P2 EVO (u439) — z rysunków producenta, P2 stojąca na podstawie z zestawu.
-            let raw = item.params["mount"]?.string
-            let mount = raw == "hanging" ? "hanging" : raw == "stand" ? "stand" : "standing"
+            // pochyleniem i obrotem (u413). Portman P1 / P2 EVO (u439) — z rysunków producenta, P2 stojąca na podstawie z zestawu. Belka
+            // LED (u533): leżąca, pionowo na końcu albo pionowo na statywie — wisi od wierzchu sztycy (`item.z`) przed nią.
+            let mount = FixtureAim.mount(item.params)
             parts(SceneStructures.fixture(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(entry), mount: mount,
                                           w: size.w, d: size.d, h: size.h, aim: SceneLights.aim(item), spec: FixtureSpec.of(entry)), 0, 0, item.z)
             // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia; na podwyższeniu (u445) — od jego wierzchu. Od u529
-            // sztyca z panelu, a na płycie innego urządzenia — sama sztyca od gniazda.
+            // sztyca z panelu, a na płycie innego urządzenia — sama sztyca od gniazda. Belka LED (u533) — sztyca za belką.
             if item.params["mount"]?.string == "stand" {
-                parts(SceneStructures.stand(top: item.z - support, pole: SceneStand.pole(item), withPlate: plate), 0, 0, support, attached: true)
+                let behind = FixtureAim.kind(item.params["type"]?.string) == "bar" ? SceneStructures.Bar.standOffset(size.h) : 0
+                parts(SceneStructures.stand(top: item.z - support, pole: SceneStand.pole(item), withPlate: plate), behind, 0, support, attached: true)
             }
         case .speaker:
             let count = max(1, Int(item.number("count", 1).rounded()))
