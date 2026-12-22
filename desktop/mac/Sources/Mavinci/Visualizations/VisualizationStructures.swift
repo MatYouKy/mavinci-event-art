@@ -472,8 +472,9 @@ enum SceneStructures {
 
     // MARK: Wieża z kratownicy (u430)
 
-    /// Odcinki Alustage System Quadro 290 z magazynu [m] (karty „TRAWERS 0,75m / 1m / 1,5m / 2m …”) — od dołu najdłuższe.
-    static let towerSegments: [Double] = [2, 1.5, 1, 0.75]
+    /// Odcinki Alustage System Quadro 290 [m] (karty „TRAWERS 0,75m / 1m / 1,5m / 2m …”; od u535 także 0,5 m — bez karty
+    /// w magazynie) — wieża od dołu najdłuższe, od u535 kratownica pozioma od jednego końca najdłuższe (jak `TRUSS_SEGMENTS` w CRM).
+    static let towerSegments: [Double] = [2, 1.5, 1, 0.75, 0.5]
     /// Parametr liczby odcinków danej długości w wieży (`seg_2000` …) i karty magazynu (`seg_2000_id` …).
     static func towerSegmentKey(_ length: Double) -> String { "seg_\(Int((length * 1000).rounded()))" }
 

@@ -368,10 +368,10 @@ def truss_foot_parts(length: float, section: float, black: bool = True):
 
 # --- wieża z kratownicy (u430) ------------------------------------------------------------------------------------------------
 
-# Odcinki Quadro 290 z magazynu [m] (od dołu najdłuższe) i płyty: podstawy przy podłodze (grubość blachy z karty; aluminiowa —
-# karta bez wymiarów, 5 mm jak Alustage W.PDS98.00) i płyta 31 × 31 cm na górze pod lampę (grubość przyjęta 8 mm) — jak
-# ``TRUSS_SEGMENTS`` / ``TRUSS_PLATES`` w CRM.
-TRUSS_SEGMENTS = (2.0, 1.5, 1.0, 0.75)
+# Odcinki Quadro 290 [m] (wieża od dołu najdłuższe; od u535 także 0,5 m — bez karty w magazynie, i kratownica pozioma z odcinków
+# różnej długości) i płyty: podstawy przy podłodze (grubość blachy z karty; aluminiowa — karta bez wymiarów, 5 mm jak Alustage
+# W.PDS98.00) i płyta 31 × 31 cm na górze pod lampę (grubość przyjęta 8 mm) — jak ``TRUSS_SEGMENTS`` / ``TRUSS_PLATES`` w CRM.
+TRUSS_SEGMENTS = (2.0, 1.5, 1.0, 0.75, 0.5)
 TRUSS_PLATES = {
     "alu60": {"label": "Podstawa aluminiowa Quadro 60 × 60 cm", "side": 0.6, "thickness": 0.005, "color": TRUSS["silver"]},
     "steel60": {"label": "Podstawa stalowa Quadro 60 × 60 cm", "side": 0.6, "thickness": 0.005, "color": TRUSS["steel"]},

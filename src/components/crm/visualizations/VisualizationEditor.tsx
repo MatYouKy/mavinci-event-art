@@ -30,7 +30,8 @@ import {
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_DECK_LAYOUTS, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides,
   stageDeckLayout, stageDeckTurn, stageDecks, withItemFloor, type StageDeckLayout,
   stageTopColor, stageTopCover, withItemDmx,
-  TOWER_CORNER_BASE, TOWER_LIMITS, isTrussTower, linkAnchor, trussSegmentFromCard, trussTower, trussTowerBounds, trussTowerHeight, trussTowerParts, trussTowerSide,
+  TOWER_CORNER_BASE, TOWER_LIMITS, TRUSS_LINE_LIMITS, isTrussTower, linkAnchor, trussLine, trussSegmentFromCard, trussTower, trussTowerBounds,
+  trussTowerHeight, trussTowerParts, trussTowerSide,
   TRUSS_HORIZON, TRUSS_HORIZON_SIDES,
   TRUSS_CORNER_KINDS, TRUSS_CORNER_PLANES, moveTrussUnit, trussCornerBounds, trussCornerFromCard, trussCornerFromPreset, trussCornerOf, trussCornerPlane,
   trussCornerPreset, trussLink,
@@ -3079,7 +3080,8 @@ function ItemPanel({
         )}
       </div>
       <div className="grid grid-cols-2 gap-2">
-        {(isTrussTower(item) || trussCornerOf(item) ? [] : SCENE_NUMBER_PARAMS[item.kind] || []).map((spec) => (
+        {/* Kratownica (u535): odcinki w panelu kratownicy (`TrussPanel`), nie jako liczba. */}
+        {(item.kind === 'truss' ? [] : SCENE_NUMBER_PARAMS[item.kind] || []).map((spec) => (
           <label key={spec.key} className="block">
             <span className={label}>{spec.label}{spec.unit ? ` [${spec.unit}]` : ''}</span>
             <input type="number" min={spec.min} max={spec.max} step={item.kind === 'stage' && entry?.catalog.size_m && (spec.key === 'width' || spec.key === 'depth')
@@ -4265,8 +4267,16 @@ function TrussPanel({ item, entry, canEdit, onChange, onLive, parts }: {
     if (on === upright) return;
     if (on) {
       const segment = entry ? trussSegmentFromCard(entry.catalog) : null;
-      set({ upright: true, count: null, ...(segment ? { [towerSegmentKey(segment)]: 1 } : {}), base: 'alu60', base_id: parts?.bases.alu60?.equipmentId ?? null },
-        { z: 0, ...(item.name === 'Kratownica' ? { name: 'Wieża z kratownicy' } : {}) });
+      // Odcinki kratownicy poziomej (u535) nie przechodzą do wieży — wieża zaczyna od jednego odcinka z karty.
+      const clearedLine: Record<string, SceneParamValue | null> = {};
+      for (const length of TRUSS_SEGMENTS) {
+        clearedLine[towerSegmentKey(length)] = null;
+        clearedLine[`${towerSegmentKey(length)}_id`] = null;
+      }
+      set({
+        ...clearedLine, upright: true, count: null, ...(segment ? { [towerSegmentKey(segment)]: 1 } : {}), base: 'alu60',
+        base_id: parts?.bases.alu60?.equipmentId ?? null,
+      }, { z: 0, ...(item.name === 'Kratownica' ? { name: 'Wieża z kratownicy' } : {}) });
       return;
     }
     const cleared: Record<string, SceneParamValue | null> = {
@@ -4288,9 +4298,44 @@ function TrussPanel({ item, entry, canEdit, onChange, onLive, parts }: {
     </label>
   );
   if (!upright) {
+    // Odcinki różnej długości (u535): bez nich — `count` odcinków z karty; pierwsza zmiana zapisuje wszystkie długości.
+    const line = trussLine(item.params, cardLength);
+    const lineCount = (length: number) => line.filter((l) => Math.abs(l - length) < 0.005).length;
+    const setLineCount = (length: number, value: number) => {
+      if (!Number.isFinite(value)) return;
+      const n = Math.max(0, Math.min(TRUSS_LINE_LIMITS.each, Math.round(value)));
+      const patch: Record<string, SceneParamValue | null> = { count: null };
+      let total = 0;
+      for (const l of TRUSS_SEGMENTS) {
+        const count = l === length ? n : lineCount(l);
+        const key = towerSegmentKey(l);
+        const own = item.params[`${key}_id`];
+        patch[key] = count > 0 ? count : null;
+        patch[`${key}_id`] = count > 0 ? parts?.segments[key]?.equipmentId ?? (typeof own === 'string' ? own : null) : null;
+        total += count * l;
+      }
+      if (total <= 0 || total > TRUSS_LINE_LIMITS.length + 1e-9) return;
+      set(patch);
+    };
     return (
       <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
         {orientation}
+        <p className={label}>Odcinki Quadro 290 (dłuższe od jednego końca) · {metres(line.reduce((a, b) => a + b, 0))}</p>
+        {TRUSS_SEGMENTS.map((length) => {
+          const card = parts?.segments[towerSegmentKey(length)] ?? null;
+          const owned = card?.catalog.quantity_owned ?? null;
+          const n = lineCount(length);
+          return (
+            <label key={length} className="flex items-center gap-2 text-xs">
+              <span className="w-12 text-[#e5e4e2]/80">{metresShort(length)} m</span>
+              <input type="number" min={0} max={TRUSS_LINE_LIMITS.each} step={1} disabled={!canEdit} className={`${inputClass} w-16`} value={n}
+                onChange={(e) => setLineCount(length, Number(e.target.value))} />
+              <span className={owned !== null && n > owned ? 'text-amber-300' : 'text-[#e5e4e2]/50'}>
+                {card ? `w magazynie ${owned ?? '?'} szt.` : parts ? 'brak karty w magazynie' : ''}
+              </span>
+            </label>
+          );
+        })}
         {/* Horyzont (u448): tkanina od wierzchu kratownicy do podłogi — za kratownicą (od przodu elementu) albo przed nią. */}
         <label className="block" title="Tkanina od wierzchu kratownicy do podłogi, na całej długości">
           <span className={label}>Horyzont</span>

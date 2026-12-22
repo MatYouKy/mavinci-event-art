@@ -2885,6 +2885,38 @@ def test_picture_span(tmp_path):
             expand_scene(scene)
 
 
+def test_truss_line_segments():
+    """Kratownica pozioma z odcinków różnej długości (u535, jak `trussLine` w CRM): odcinki w kolejności listy od końca −Y
+    elementu, bez szczelin, środek kratownicy w punkcie elementu; odcinek 0,5 m (bez karty — wpis `quadro290-500` z CRM); trawersy
+    Corner Boksa także 0,5 m."""
+    from mavinci_cad import structures
+
+    assert structures.TRUSS_SEGMENTS == (2.0, 1.5, 1.0, 0.75, 0.5)
+    seg2 = CatalogEntry(key="s2", name="TRAWERS 2m System Quadro 290 Black", size_m={"w": 0.29, "d": 2.0, "h": 0.29})
+    half = CatalogEntry(key="quadro290-500", name="Kratownica Quadro 290", size_m={"w": 0.29, "d": 0.5, "h": 0.29})
+    scene = Scene(name="t", catalog={"s2": seg2, "quadro290-500": half})
+    scene.add(Item("truss", "Kratownica", x=1.0, y=2.0, z=3.5, catalog="s2", params={
+        "segments": ["s2", "s2", "quadro290-500"], "section": 0.29, "black": True}))
+    parts, geo = expand_scene(scene)
+    assert [p.catalog for p in parts] == ["s2", "s2", "quadro290-500"]
+    assert [p.name for p in parts][-1] == "Kratownica Quadro 290 0.5 m"
+    boxes = []
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        boxes.append(mesh.bounds)
+    boxes = np.array(boxes)
+    assert [(b[0, 1], b[1, 1]) for b in boxes] == [pytest.approx((-0.25, 1.75), abs=2e-3), pytest.approx((1.75, 3.75), abs=2e-3),
+                                                   pytest.approx((3.75, 4.25), abs=2e-3)]
+    assert np.allclose(boxes[:, 0, 2], boxes[0, 0, 2]) and np.allclose(boxes[:, 1, 2], boxes[0, 1, 2])
+    assert (boxes[0, 0, 2] + boxes[0, 1, 2]) / 2 == pytest.approx(3.5, abs=1e-6)
+    tower = Scene(name="w", catalog={"s2": seg2})
+    tower.add(Item("truss", "Wieża", catalog="s2", params={"upright": True, "segments": ["s2"], "section": 0.29, "black": True,
+                                                         "base": "corner", "foot": 0.5}))
+    parts, _ = expand_scene(tower)
+    assert sum(1 for p in parts if p.name.endswith("0.5 m")) == 2
+
+
 def test_truss_tower():
     """Wieża z kratownicy (u430): odcinki z magazynu pionowo od dołu na podstawie, płyta 31 × 31 cm na górze — jak w CRM
     (podstawa aluminiowa 5 mm + 2 m + 1 m + płyta 8 mm = 3,013 m); obrót elementu nie przesuwa wieży; karty w częściach."""

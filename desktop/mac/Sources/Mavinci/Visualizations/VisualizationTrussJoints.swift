@@ -100,7 +100,7 @@ extension SceneTower {
             if !tower.top { out.append(at(0, 0, tower.height, 0, 0, 1)) }
             return out
         }
-        let half = Double(Swift.max(1, Int(item.number("count", 4).rounded()))) * size.d / 2
+        let half = SceneTower.lineLength(item.params, cardLength: size.d) / 2
         return [at(0, half, 0, 0, 1, 0), at(0, -half, 0, 0, -1, 0)]
     }
 

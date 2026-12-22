@@ -2224,6 +2224,36 @@ struct SceneTower: Equatable {
     /// Odcinków jednej długości najwyżej i łączna długość odcinków [m].
     static let each = 6
     static let maxHeight = 10.0
+    /// Kratownica pozioma (u535, jak `TRUSS_LINE_LIMITS` w CRM): odcinków jednej długości najwyżej i łączna długość [m].
+    static let lineEach = 30
+    static let lineMaxLength = 60.0
+
+    /// Kratownica pozioma złożona z odcinków różnej długości (u535, jak `hasLineSegments` w CRM): co najmniej jeden `seg_2000` …
+    /// większy od zera.
+    static func hasLineSegments(_ params: [String: SceneParam]) -> Bool {
+        SceneStructures.towerSegments.contains { (params[SceneStructures.towerSegmentKey($0)]?.number ?? 0) >= 1 }
+    }
+
+    /// Odcinki kratownicy poziomej wzdłuż osi elementu [m] (u535, jak `trussLine` w CRM): z `seg_2000` … (od końca po prawej stronie
+    /// elementu — −y — najdłuższe); bez nich — `count` odcinków z karty.
+    static func line(_ params: [String: SceneParam], cardLength: Double = 2) -> [Double] {
+        guard hasLineSegments(params) else {
+            let raw = params["count"]?.number ?? 4
+            return Array(repeating: cardLength, count: Swift.max(1, Int((raw.isFinite ? raw : 4).rounded())))
+        }
+        var list: [Double] = []
+        for length in SceneStructures.towerSegments {
+            let raw = params[SceneStructures.towerSegmentKey(length)]?.number ?? 0
+            let n = raw.isFinite ? Int(Swift.max(0, Swift.min(Double(lineEach), raw.rounded()))) : 0
+            list += Array(repeating: length, count: n)
+        }
+        return list
+    }
+
+    /// Długość kratownicy poziomej [m] (u535): suma odcinków.
+    static func lineLength(_ params: [String: SceneParam], cardLength: Double = 2) -> Double {
+        line(params, cardLength: cardLength).reduce(0, +)
+    }
 
     /// Długości odcinków od dołu [m].
     var segments: [Double]
@@ -2279,7 +2309,7 @@ struct SceneTower: Equatable {
         let raw = item.params["horizon"]?.string
         let side: Double = raw == "back" ? -1 : raw == "front" ? 1 : 0
         guard item.kind == .truss, !isTower(item), side != 0 else { return nil }
-        let length = Double(max(1, Int(item.number("count", 4).rounded()))) * size.d
+        let length = lineLength(item.params, cardLength: size.d)
         let folds = horizonFolds(item.params)
         let waves = folds > 0 ? max(1, Int((folds * length).rounded())) : 0
         let D = horizonDepth
@@ -2345,18 +2375,9 @@ struct SceneTower: Equatable {
     /// długości albo elementu).
     static func warehouse(_ item: SceneItem, cardLength: Double?) -> [(equipmentId: String, count: Int)] {
         let tower = SceneTower(item.params, cardLength: cardLength ?? 2)
-        var out: [(equipmentId: String, count: Int)] = []
+        var out = segmentsWarehouse(item, tower.segments, cardLength: cardLength)
         func add(_ id: String, _ n: Int) {
             if let i = out.firstIndex(where: { $0.equipmentId == id }) { out[i].count += n } else { out.append((id, n)) }
-        }
-        var seen: [Double] = []
-        for length in tower.segments where !seen.contains(length) {
-            seen.append(length)
-            let n = tower.segments.filter { $0 == length }.count
-            let own = isID(item.params["\(SceneStructures.towerSegmentKey(length))_id"])
-            let sameCard: Bool = cardLength.map { abs($0 - length) < 0.005 } ?? false
-            let card: String? = own ?? (sameCard ? item.equipmentId : nil)
-            if let card { add(card, n) }
         }
         if tower.base != nil, let base = isID(item.params["base_id"]) { add(base, 1) }
         if tower.cornerBase {
@@ -2365,6 +2386,28 @@ struct SceneTower: Equatable {
             if let card = own ?? (sameCard ? item.equipmentId : nil) { add(card, 2) }
         }
         return out
+    }
+
+    /// Odcinki z magazynu (u430, u535): karta długości (`seg_2000_id` …) albo karta elementu tej długości; bez karty — bez pozycji.
+    private static func segmentsWarehouse(_ item: SceneItem, _ segments: [Double], cardLength: Double?) -> [(equipmentId: String, count: Int)] {
+        var out: [(equipmentId: String, count: Int)] = []
+        var seen: [Double] = []
+        for length in segments where !seen.contains(length) {
+            seen.append(length)
+            let n = segments.filter { $0 == length }.count
+            let own = isID(item.params["\(SceneStructures.towerSegmentKey(length))_id"])
+            let sameCard: Bool = cardLength.map { abs($0 - length) < 0.005 } ?? false
+            guard let card = own ?? (sameCard ? item.equipmentId : nil) else { continue }
+            if let i = out.firstIndex(where: { $0.equipmentId == card }) { out[i].count += n } else { out.append((card, n)) }
+        }
+        return out
+    }
+
+    /// Karty magazynu kratownicy poziomej (u535, jak `trussLineWarehouse` w CRM): odcinki różnej długości jak w wieży; bez nich —
+    /// `count` sztuk karty elementu.
+    static func lineWarehouse(_ item: SceneItem, cardLength: Double?) -> [(equipmentId: String, count: Int)] {
+        guard hasLineSegments(item.params) else { return item.equipmentId.map { [($0, Int(item.number("count", 4)))] } ?? [] }
+        return segmentsWarehouse(item, line(item.params, cardLength: cardLength ?? 2), cardLength: cardLength)
     }
 
     /// Rodzaj podstawy z nazwy karty magazynu; `nil` — to nie podstawa Quadro.
@@ -2485,7 +2528,7 @@ struct SceneTower: Equatable {
             let r = truss.rotation * .pi / 180
             let c = cos(r), s = sin(r)
             let dx = other.x - truss.x, dy = other.y - truss.y
-            let half = Double(Swift.max(1, Int(truss.number("count", 4).rounded()))) * size.d / 2
+            let half = SceneTower.lineLength(truss.params, cardLength: size.d) / 2
             let along = Swift.max(-half, Swift.min(half, -dx * s + dy * c))
             let chord = size.w / 2 - SceneStructures.chord
             let across = mount == "hanging" ? (dx * c + dy * s >= 0 ? chord : -chord) : 0
@@ -2591,7 +2634,8 @@ enum SceneGeometry {
                 let b = SceneTower(item.params, cardLength: size.d).bounds(size.w)
                 x0 = b.x0; x1 = b.x1; y0 = b.y0; y1 = b.y1
             } else {
-                let length = item.number("count", 4) * size.d
+                // Odcinki różnej długości (u535) albo `count` odcinków z karty.
+                let length = SceneTower.lineLength(item.params, cardLength: size.d)
                 x0 = -size.w / 2; x1 = size.w / 2; y0 = -length / 2; y1 = length / 2
                 // Horyzont (u448) — w obrysie.
                 if let h = SceneTower.horizon(item, size: size) {
@@ -3099,16 +3143,19 @@ enum SceneGeometry {
             for card in SceneStand.warehouse(item, items) { counts[card, default: 0] += 1 }
             guard let id = item.equipmentId else { continue }
             // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
-            if SceneTower.isTower(item) {
-                for line in SceneTower.warehouse(item, cardLength: catalog[id]?.catalog.size?.d) { counts[line.equipmentId, default: 0] += line.count }
+            // Kratownica pozioma (u535): odcinki różnej długości (bez nich — `count` sztuk karty).
+            if item.kind == .truss, SceneTower.corner(item) == nil {
+                let cardLength = catalog[id]?.catalog.size?.d
+                let lines = SceneTower.isTower(item) ? SceneTower.warehouse(item, cardLength: cardLength) : SceneTower.lineWarehouse(item, cardLength: cardLength)
+                for line in lines { counts[line.equipmentId, default: 0] += line.count }
                 continue
             }
             var n = 1.0
             switch item.kind {
             case .speaker: n = item.number("count", 1)
             case .led_wall: n = item.number("cols", 8) * item.number("rows", 5)
-            // Narożnik (u526) — sztuka karty; odcinki w linii — liczba odcinków.
-            case .truss: n = SceneTower.corner(item) != nil ? 1 : item.number("count", 4)
+            // Narożnik (u526) — sztuka karty (odcinki w linii i wieża — wyżej).
+            case .truss: n = 1
             // Słupki z kordonem (u454): każdy słupek z kordonem — sztuka karty.
             case .stanchion: n = Double(SceneStructures.Stanchion.of(item).count)
             // Ściana z paneli Matrix (u534) — każdy panel.
@@ -3292,11 +3339,13 @@ extension SceneGeometry {
             parts(SceneStructures.trussTower(segments: tower.segments, section: size.w, base: tower.base, top: tower.top, foot: tower.foot),
                   0, 0, item.z)
         case .truss:
-            // Segmenty z karty (Alustage System Quadro 290: rury, diagonale, złącza stożkowe) wzdłuż osi elementu w poprzek.
-            let count = max(1, Int(item.number("count", 4).rounded()))
-            let length = Double(count) * size.d
-            for k in 0..<count {
-                parts(SceneStructures.truss(length: size.d, section: size.w), 0, -length / 2 + (Double(k) + 0.5) * size.d, item.z)
+            // Segmenty (Alustage System Quadro 290: rury, diagonale, złącza stożkowe) wzdłuż osi elementu w poprzek — od u535 różnej
+            // długości (od końca po prawej stronie elementu najdłuższe), bez nich — `count` odcinków z karty.
+            let segments = SceneTower.line(item.params, cardLength: size.d)
+            var along = -segments.reduce(0, +) / 2
+            for length in segments {
+                parts(SceneStructures.truss(length: length, section: size.w), 0, along + length / 2, item.z)
+                along += length
             }
             // Horyzont (u448): tkanina od wierzchu kratownicy do podłogi, za albo przed nią; kolor i fałdy z parametrów (u468).
             if let h = SceneTower.horizon(item, size: size) {

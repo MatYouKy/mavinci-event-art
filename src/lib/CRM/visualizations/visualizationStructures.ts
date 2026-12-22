@@ -560,10 +560,11 @@ export function trussMeshes(length: number, section: number, black = true): Meye
 // MARK: Wieża z kratownicy (u430)
 
 /**
- * Odcinki kratownicy Alustage System Quadro 290 z magazynu [m] (karty „TRAWERS 0,75m / 1m / 1,5m / 2m System Quadro 290 Black”)
- * — z nich składa się wieża (kratownica stojąca), od dołu najdłuższe.
+ * Odcinki kratownicy Alustage System Quadro 290 [m] (karty „TRAWERS 0,75m / 1m / 1,5m / 2m System Quadro 290 Black”; od u535
+ * także 0,5 m — bez karty w magazynie) — z nich składa się wieża (kratownica stojąca), od dołu najdłuższe, i od u535 kratownica
+ * pozioma, od jednego końca najdłuższe.
  */
-export const TRUSS_SEGMENTS = [2, 1.5, 1, 0.75] as const;
+export const TRUSS_SEGMENTS = [2, 1.5, 1, 0.75, 0.5] as const;
 /** Parametr liczby odcinków danej długości w wieży (`seg_2000` …) i karty magazynu (`seg_2000_id` …). */
 export const towerSegmentKey = (length: number) => `seg_${Math.round(length * 1000)}`;
 

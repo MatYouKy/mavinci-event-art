@@ -4107,3 +4107,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Mac: `SceneStructures.Matrix3ww.Wall`, `wall`, `units`, `wallPanels`, `matrixPanel`, `matrixPanelMeshes`, `matrixWallBeam` (`VisualizationStructures.swift`); obrys, wierzch, panele, lista sprzętu (`VisualizationModels.swift`); `matrixWallTools` (`VisualizationEditorView.swift`); światło (`VisualizationLights.swift`); kanały (`VisualizationDmx.swift`); moc (`VisualizationPower.swift`); bez pochylenia (`VisualizationLightFields.swift`).
 - cad-service: `MATRIX_WALL`, `_matrix_panel`, `matrix_panel_parts`, `matrix_panel_mesh`, `matrix_wall_panels` (`structures.py`); panele (`geometry.py`); adresy (`export_mvr.py`); test `test_matrix_wall`, README.
 - iPhone: bez zmian.
+
+## u535 — kratownica pozioma z odcinków 2 / 1,5 / 1 / 0,75 / 0,5 m
+
+- Odcinki Quadro 290 także 0,5 m (bez karty w magazynie) — w kratownicy poziomej i w wieży. Kratownica pozioma: sztuki każdej długości (`seg_2000` … `seg_500`, karty `seg_…_id`, 0–30 szt., razem do 60 m) zamiast liczby odcinków z karty; starsze (`count`) bez zmian do pierwszej zmiany. Od jednego końca najdłuższe.
+- CRM: `TRUSS_SEGMENTS` (`visualizationStructures.ts`); `TRUSS_LINE_LIMITS`, `hasLineSegments`, `trussLine`, `trussLineLength`, `trussLineWarehouse`, obrys, złącza, horyzont, przyciąganie, zapis, lista sprzętu, pliki (`visualizationScene.ts`); odcinki (`visualizationSolids.ts`); `TrussPanel` (`VisualizationEditor.tsx`).
+- Mac: `SceneStructures.towerSegments`; `SceneTower.line`, `lineLength`, `lineWarehouse`, `hasLineSegments`, obrys, horyzont, przyciąganie, lista sprzętu, bryły (`VisualizationModels.swift`); złącza (`VisualizationTrussJoints.swift`); `lineSegmentRow`, `setLineCount` (`VisualizationEditorView.swift`).
+- cad-service: `TRUSS_SEGMENTS` (`structures.py`), komunikat trawersów (`geometry.py`), test `test_truss_line_segments`, README.
+- iPhone: bez zmian.

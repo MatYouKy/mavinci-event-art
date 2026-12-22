@@ -9,7 +9,7 @@ import {
   CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, mirrorBallDiameter, mirrorBallMotorOf, roomBounds, sceneKindInfo,
   seatingChairs, speakerCabinets, speakerLaid, speakerPole,
   speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussCornerOf,
-  trussCornerPlane, trussTower,
+  trussCornerPlane, trussLine, trussTower,
   trussHorizon, tvOf, itemGraphic, itemSpan, itemSpanGaps, type SceneCatalogEntry, type SceneFloor, type ScreenSpan,
   type SceneItem, type SceneRoom, type SpeakerCabinet, TABLE_HEIGHT_M, standPlate, standPoleOf, standSupport, surfaceTop,
 } from './visualizationScene';
@@ -239,10 +239,14 @@ export function sceneItemSolids(
         parts(trussTowerMeshes(tower.segments, size.w, tower.base, tower.top, true, tower.foot), 0, 0, item.z);
         break;
       }
-      // Segmenty z karty (Alustage System Quadro 290: rury, diagonale, złącza stożkowe) wzdłuż osi elementu w poprzek.
-      const count = Math.max(1, Math.round(num(p.count, 4)));
-      const length = count * size.d;
-      for (let k = 0; k < count; k++) parts(trussMeshes(size.d, size.w), 0, -length / 2 + (k + 0.5) * size.d, item.z);
+      // Segmenty (Alustage System Quadro 290: rury, diagonale, złącza stożkowe) wzdłuż osi elementu w poprzek — od u535 różnej
+      // długości (od końca po prawej stronie elementu najdłuższe), bez nich — `count` odcinków z karty.
+      const segments = trussLine(p, size.d);
+      let along = -segments.reduce((a, b) => a + b, 0) / 2;
+      for (const length of segments) {
+        parts(trussMeshes(length, size.w), 0, along + length / 2, item.z);
+        along += length;
+      }
       // Horyzont (u448): tkanina od wierzchu kratownicy do podłogi, za albo przed nią; kolor i fałdy z parametrów (u468).
       const horizon = trussHorizon(item, size);
       if (horizon) {

@@ -364,7 +364,7 @@ Barwy, logo, font nagłówków i kontakt pochodzą z księgi znaku firmy z ofert
 
 Zamiast prostopadłościanów — bryły z kart producentów, te same w edytorze CRM (`visualizationStructures.ts`), na Macu (`VisualizationStructures.swift`) i w plikach wizualizatora (`mavinci_cad/structures.py`; test `test_structures_match_editor` — liczby jak w CRM, zgodność siatek sprawdzona do 1e-7 m).
 
-- **Kratownica** — Alustage System Quadro 290 (karta producenta: bok 290 mm, rury główne 50 × 2 mm, diagonale 20 × 2 mm, złącze stożkowe SZ02.10): każdy segment z karty (np. 0,75 / 1 / 1,5 / 2 m) to 4 rury główne, gniazda złączy na końcach ze sworzniami, poprzeczki 75 mm od końców i diagonale w zygzak ok. 45° (przęsło ≈ rozstaw rur: 2 m — 8 przęseł, 1 m — 4, 0,75 m — 3), sąsiednie ściany spotykają się w tych samych węzłach. Kolor czarny (wersja Black), sworznie stalowe. Element „Kratownica” rysuje tyle segmentów, ile „Odcinków”.
+- **Kratownica** — Alustage System Quadro 290 (karta producenta: bok 290 mm, rury główne 50 × 2 mm, diagonale 20 × 2 mm, złącze stożkowe SZ02.10): każdy segment z karty (np. 0,75 / 1 / 1,5 / 2 m) to 4 rury główne, gniazda złączy na końcach ze sworzniami, poprzeczki 75 mm od końców i diagonale w zygzak ok. 45° (przęsło ≈ rozstaw rur: 2 m — 8 przęseł, 1 m — 4, 0,75 m — 3), sąsiednie ściany spotykają się w tych samych węzłach. Kolor czarny (wersja Black), sworznie stalowe. Element „Kratownica” rysuje tyle segmentów, ile „Odcinków” (od u535 — odcinki różnej długości, sekcja u535).
 - **Winda** — Work Pro LW 265 D (karta: 1,8–6,5 m, 220 kg, 5 sekcji, podpory 1,8 × 1,8 m, gniazdo 35 mm): 4 podpory po przekątnych ze stopami śrubowymi i zastrzałami, obudowa podstawy, 5 sekcji masztu wysuwanych po równo, kołnierze sekcji, korba z bębnem z tyłu, płyta i widły na kratownicę 290 na wysokości „Wysokość” (widły 14 cm wyżej). Ramka elementu na rzucie — 1,8 × 1,8 m (było 1,6 m).
 - **Oświetlenie** — z wymiarów karty urządzenia: głowa ruchoma (podstawa ze ściętymi narożnikami i wyświetlaczem z przodu, obrotnica, jarzmo, głowica pochylona 45° w przód — u stojącej w górę, u wiszącej w dół) z 7 soczewkami LED, gdy nazwa karty to wash / B-EYE / Bee Eye / K10–K20 (A.LEDA Bee Eyes K10), albo z jedną soczewką (Light4Me Focus 60 Spot); PAR płaski (korpus ze ściętymi narożnikami, 7 diod, pałąk ze stopką i pokrętłami — SHEHDS 7 × 18 W). Wiszące — pod punktem montażu, stojące — na nim. Model 3D wgrany na kartę sprzętu nadal ma pierwszeństwo w plikach wizualizatora.
 - **Światło w edytorze CRM** — światło główne i wypełniające, niebo z góry i połysk zależny od kierunku patrzenia (ciemne kratownice, głośniki i urządzenia pokazują kształt); na Macu — dodatkowe światło wypełniające.
@@ -974,7 +974,7 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
 - **Po co**: wieża bez płyty — na dole Corner Box, z niego trawersy leżące na podłodze w przód i w tył, żeby wieża się nie kołysała.
 - **Panel wieży** (CRM, Mac) → „Podstawa przy podłodze” → **„Corner Box + trawersy w przód i w tył”**:
   - Corner Box z magazynu (Stageworx ST34B-Box, 29 × 29 × 29 cm) stoi na podłodze, odcinki wieży zaczynają się na jego wierzchu — wieża jest o 29 cm wyższa niż sama suma odcinków;
-  - **„Trawersy w przód i w tył (po 1 szt.)”** — odcinek Quadro 290 z magazynu: 0,75 / 1 / 1,5 / 2 m, domyślnie 1 m;
+  - **„Trawersy w przód i w tył (po 1 szt.)”** — odcinek Quadro 290 z magazynu: 0,75 / 1 / 1,5 / 2 m (od u535 także 0,5 m), domyślnie 1 m;
   - trawersy idą wzdłuż przodu elementu (oś „przód–tył” wieży); kierunek zmienia obrót wieży.
 - **Lista sprzętu**: Corner Box — 1 szt., trawersy — 2 szt. karty odcinka tej długości. Przy wierszu odcinka stan magazynu liczy też trawersy (np. wieża 2 × 1 m i trawersy 1 m — 4 szt.). Bez karty w magazynie panel to mówi i ma „Policz z magazynu”.
 - **Obrys** na rzucie: trawersy z boksem (np. przy 1 m — 229 × 29 cm). Złącze wieży u dołu jest zajęte przez boks — przyciąganie i szybkie łączenie działają tylko u góry.
@@ -1088,6 +1088,22 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
   - Mac: `SceneStructures.Matrix3ww.Wall`, `wall`, `units`, `wallPanels`, `matrixPanel`, `matrixPanelMeshes`, `matrixWallBeam` w `VisualizationStructures.swift`; obrys, wierzch, panele i lista sprzętu w `VisualizationModels.swift`; `matrixWallTools` w `VisualizationEditorView.swift`; `VisualizationLights.swift`, `VisualizationDmx.swift`, `VisualizationPower.swift`, `VisualizationLightFields.swift`;
   - cad-service: `MATRIX_WALL`, `_matrix_panel`, `matrix_panel_parts`, `matrix_panel_mesh`, `matrix_wall_panels` w `structures.py`; panele w `geometry.py`; adresy w `export_mvr.py` (test `test_matrix_wall`).
 - **Zgodność** — siatka panelu i położenia paneli w CRM i cad-service zgodne co do wierzchołka; panel na pałąku bez zmian. Starsza aplikacja na Macu i cad-service przed wdrożeniem pokażą jeden panel na pałąku.
+
+### Kratownica pozioma z odcinków 2 / 1,5 / 1 / 0,75 / 0,5 m (u535)
+
+- **Odcinki** Quadro 290: 2, 1,5, 1, 0,75 i (nowy) 0,5 m — w kratownicy poziomej i w wieży (także trawersy przy Corner Boksie).
+- **Kratownica pozioma** (CRM i Mac): zamiast pola „Odcinki” (liczba odcinków z karty) — w panelu kratownicy sztuki każdej długości (0–30 szt., razem do 60 m) i stan magazynu przy każdej długości, nad nimi długość całej kratownicy.
+  - W scenie `seg_2000`, `seg_1500`, `seg_1000`, `seg_750`, `seg_500` i karty `seg_…_id` — jak w wieży. Pierwsza zmiana zapisuje wszystkie długości i usuwa `count`.
+  - Starsze kratownice (`count`) bez zmian: `count` odcinków z karty elementu, aż do pierwszej zmiany odcinków.
+  - Kolejność: od jednego końca (−y elementu) najdłuższe; drugi koniec — obrót elementu o 180°.
+- **Wszystko z długości odcinków**: bryły (każdy odcinek swojej długości, bez szczelin), obrys, złącza do łączenia kratownic (u526), horyzont na całej długości, przyciąganie lamp do kratownicy.
+- **Lista sprzętu**: każda długość ze swojej karty (`seg_…_id`, bez wpisu — karta elementu tej długości). Odcinka 0,5 m nie ma w magazynie — rysuje się, ale nie liczy (przy długości: „brak karty w magazynie”).
+- **Pliki (cad-service)**: `segments` z kartami odcinków; odcinek bez karty — wpis katalogu `quadro290-500` (jak w wieży).
+- **Przełączenie na wieżę** zaczyna wieżę od jednego odcinka z karty (odcinki poziomej nie przechodzą); wieża → pozioma — 4 odcinki z karty, jak dotąd.
+- **Kod**:
+  - CRM: `TRUSS_SEGMENTS` (+ 0,5 m) w `visualizationStructures.ts`; `TRUSS_LINE_LIMITS`, `hasLineSegments`, `trussLine`, `trussLineLength`, `trussLineWarehouse`, obrys, złącza, horyzont, przyciąganie, zapis, lista sprzętu i pliki w `visualizationScene.ts`; odcinki w `visualizationSolids.ts`; odcinki w `TrussPanel` (`VisualizationEditor.tsx`);
+  - Mac: `SceneStructures.towerSegments` (+ 0,5 m); `SceneTower.lineEach`, `lineMaxLength`, `hasLineSegments`, `line`, `lineLength`, `lineWarehouse` w `VisualizationModels.swift` (obrys, horyzont, przyciąganie, lista sprzętu, bryły); złącza w `VisualizationTrussJoints.swift`; `lineSegmentRow`, `setLineCount` w `VisualizationEditorView.swift`;
+  - cad-service: `TRUSS_SEGMENTS` (+ 0,5 m) w `structures.py`, komunikat o trawersach w `geometry.py` (test `test_truss_line_segments`).
 
 ## Światła na żywo z Mavinci LIVE (Light Desk)
 

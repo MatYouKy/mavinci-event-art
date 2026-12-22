@@ -1095,7 +1095,8 @@ struct VisualizationItemPanel: View {
                     if item.kind == .speaker {
                         GridRow { field("Pochylenie [°]", value({ $0.tilt }, { $0.tilt = min(90, max(-90, $1)) })) }
                     }
-                    ForEach(SceneTower.isTower(item) || SceneTower.corner(item) != nil ? [] : item.kind.numberParams, id: \.key) { spec in
+                    // Kratownica (u535): odcinki w panelu kratownicy (`straightTrussTools`), nie jako liczba.
+                    ForEach(item.kind == .truss ? [] : item.kind.numberParams, id: \.key) { spec in
                         GridRow {
                             field(spec.label + (spec.unit.map { " [\($0)]" } ?? ""), value({ $0.number(spec.key, spec.min) }, { target, v in
                                 target.params[spec.key] = .number(min(spec.max, max(spec.min, v)))
@@ -2213,6 +2214,12 @@ struct VisualizationItemPanel: View {
                 Text("Lampę na wieży: przysuń ją, zaznacz oba elementy i kliknij ikonę powiązania — stanie na środku wierzchu i będzie się przesuwać razem z wieżą.")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
+                // Odcinki różnej długości (u535, jak w CRM): bez nich — `count` odcinków z karty; zmiana zapisuje wszystkie długości.
+                let line = SceneTower.line(item.params, cardLength: size?.d ?? 2)
+                Text("Odcinki Quadro 290 (dłuższe od jednego końca) · \(SceneTower.metres(line.reduce(0, +)))").font(.caption).foregroundStyle(.secondary)
+                ForEach(SceneStructures.towerSegments, id: \.self) { length in
+                    lineSegmentRow(length, line: line, parts: parts)
+                }
                 // Horyzont (u448, jak w CRM): tkanina od wierzchu kratownicy do podłogi — za kratownicą (od przodu elementu) albo przed nią.
                 Picker("Horyzont", selection: Binding(get: { item.params["horizon"]?.string ?? "" }, set: { v in
                     setDressing(["horizon": v.isEmpty ? nil : SceneParam.text(v)])
@@ -2249,6 +2256,46 @@ struct VisualizationItemPanel: View {
             Spacer()
             Text(note).font(.caption).foregroundStyle(over ? Color.orange : Color.secondary)
         }
+    }
+
+    /// Wiersz odcinka kratownicy poziomej (u535): sztuki tej długości i stan magazynu.
+    private func lineSegmentRow(_ length: Double, line: [Double], parts: SceneTower.Parts?) -> some View {
+        let card = parts?.segments[SceneStructures.towerSegmentKey(length)]
+        let owned: Int? = card?.catalog.quantityOwned
+        let n = line.filter { abs($0 - length) < 0.005 }.count
+        let note: String
+        if let card {
+            note = "w magazynie \(card.catalog.quantityOwned.map(String.init) ?? "?") szt."
+        } else {
+            note = parts == nil ? "" : "brak karty w magazynie"
+        }
+        let over: Bool = owned.map { n > $0 } ?? false
+        return HStack {
+            Stepper("\(SceneTower.metres(length)) × \(n)", value: Binding(get: { n }, set: { setLineCount(length, $0, line: line) }),
+                    in: 0...SceneTower.lineEach)
+                .disabled(!store.canEdit)
+            Spacer()
+            Text(note).font(.caption).foregroundStyle(over ? Color.orange : Color.secondary)
+        }
+    }
+
+    /// Sztuki odcinka danej długości w kratownicy poziomej (u535, razem 0 < długość ≤ 60 m) i karty odcinków z magazynu; `count`
+    /// znika (odcinki zamiast liczby odcinków z karty).
+    private func setLineCount(_ length: Double, _ value: Int, line: [Double]) {
+        let n = max(0, min(SceneTower.lineEach, value))
+        var patch: [String: SceneParam?] = [:]
+        patch.updateValue(nil, forKey: "count")
+        var total = 0.0
+        for l in SceneStructures.towerSegments {
+            let count = l == length ? n : line.filter { abs($0 - l) < 0.005 }.count
+            let key = SceneStructures.towerSegmentKey(l)
+            patch.updateValue(count > 0 ? SceneParam.number(Double(count)) : nil, forKey: key)
+            let card: String? = store.towerParts?.segments[key]?.equipmentId ?? item.params["\(key)_id"]?.string
+            patch.updateValue(count > 0 ? card.map { SceneParam.text($0) } : nil, forKey: "\(key)_id")
+            total += Double(count) * l
+        }
+        guard total > 0, total <= SceneTower.lineMaxLength + 1e-9 else { return }
+        setDressing(patch)
     }
 
     private func baseWarning(_ card: SceneCatalogItem?, loaded: Bool) -> some View {

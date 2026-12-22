@@ -912,7 +912,8 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
                 # z boków trawersy ``foot`` w przód i w tył (wzdłuż osi X elementu, ``structures.truss_foot_parts``).
                 foot = _num(p.get("foot", 1.0), "foot")
                 if not any(abs(foot - length) < 0.005 for length in structures.TRUSS_SEGMENTS):
-                    raise ValueError(f"{item.name}: foot musi być długością odcinka Quadro 290 (0,75 / 1 / 1,5 / 2 m).")
+                    lengths = " / ".join(f"{length:g}".replace(".", ",") for length in sorted(structures.TRUSS_SEGMENTS))
+                    raise ValueError(f"{item.name}: foot musi być długością odcinka Quadro 290 ({lengths} m).")
                 h = structures.TRUSS_CORNER["box"] / 2
                 key = geo.register(_key("tower_box", bool(p.get("black"))), lambda: structures.tower_box_mesh(bool(p.get("black"))))
                 base_key = p.get("base_catalog")
