@@ -461,7 +461,8 @@ enum SceneLights {
             let mount = FixtureAim.mount(item.params)
             let type = item.params["type"]?.string ?? "moving_head"
             let beam = SceneStructures.fixtureBeam(type: type, look: SceneStructures.look(e),
-                                                   mount: mount, w: size.w, d: size.d, h: size.h, aim: fixture.aim, spec: FixtureSpec.of(e))
+                                                   mount: mount, w: size.w, d: size.d, h: size.h, aim: fixture.aim, spec: FixtureSpec.of(e),
+                                                   wall: SceneStructures.Matrix3ww.wall(item, e))
             let spot = FixtureAim.kind(type) == "moving_head" && SceneStructures.look(e) == "lens"
             let t = item.rotation * .pi / 180
             let c = cos(t), s = sin(t)

@@ -4,7 +4,7 @@ import { useRef } from 'react';
 import Image from 'next/image';
 import { Aperture, Lightbulb } from 'lucide-react';
 import type { SceneCatalogEntry, SceneItem, SceneParamValue } from '@/lib/CRM/visualizations/visualizationScene';
-import { AIM_LIMITS, fixtureKind, fixtureLook, fixtureMount, portmanModel } from '@/lib/CRM/visualizations/visualizationStructures';
+import { AIM_LIMITS, fixtureKind, fixtureLook, fixtureMount, matrixWallOf, portmanModel } from '@/lib/CRM/visualizations/visualizationStructures';
 import {
   BEAM_LIMITS, GOBO_PATTERNS, LIGHT_COLORS, fixtureGobo, fixtureLight, goboCapable, goboFile, withFixtureGobo, withFixtureLight,
   type FixtureGobo, type FixtureLightPatch,
@@ -47,6 +47,8 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
   const upright = fixtures.every((f) => fixtureKind(f.params.type) === 'bar' && ['upright', 'stand'].includes(fixtureMount(f.params)));
   // Portman P2 EVO (u439) się nie pochyla (kręgosłup na podstawie albo w uchwycie) — bez suwaka, gdy jest wśród zaznaczonych.
   const fixedTilt = fixtures.some((f) => fixtureKind(f.params.type) === 'retro' && portmanModel(entryOf(f)) === 'p2');
+  // Panele Matrix bez pałąka (u534) — bez pochylenia.
+  const wallTilt = fixtures.some((f) => matrixWallOf(f, entryOf(f)) !== null);
   // Pochylenie: zakres wspólny dla zaznaczonych brył (głowa ruchoma −45…90°, PAR, lampa retro i belka LED −90…90°).
   const tiltRange: readonly [number, number] = pars ? AIM_LIMITS.par.tilt : AIM_LIMITS.moving_head.tilt;
 
@@ -141,7 +143,7 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
       {slider('Jasność', light.level, [0, 100], '%', (v) => ({ level: v }))}
       {slider('Kąt świecenia', light.beam, [BEAM_LIMITS.min, BEAM_LIMITS.max], '°', (v) => ({ beam: v }),
         'Pełny kąt stożka światła — wąski snop (spot) albo szeroka plama (wash).')}
-      {!fixedTilt && slider(upright ? 'Obrót belki' : pars ? 'Pochylenie' : 'Pochylenie głowicy', light.aim.tilt, tiltRange, '°', (v) => ({ aim: { tilt: v } }),
+      {!fixedTilt && !wallTilt && slider(upright ? 'Obrót belki' : pars ? 'Pochylenie' : 'Pochylenie głowicy', light.aim.tilt, tiltRange, '°', (v) => ({ aim: { tilt: v } }),
         upright ? '0° — soczewkami przed siebie, dodatnie — w lewo (wokół osi belki).'
           : retro ? '0° — przodem przed siebie, dodatnie — front w górę (wisząca — w dół).'
           : projector ? '0° — obiektywem poziomo przed siebie, dodatnie — w górę (wiszący — w dół).'
@@ -151,6 +153,9 @@ export default function FixtureLightFields({ fixtures, entryOf, canEdit, onChang
         <p className="text-[11px] text-[#e5e4e2]/50">
           Portman P2 EVO się nie pochyla — świeci przodem do przodu; kierunek ustawisz obrotem elementu.
         </p>
+      )}
+      {wallTilt && !fixedTilt && (
+        <p className="text-[11px] text-[#e5e4e2]/50">Panele bez pałąka się nie pochylają — kierunek ustawisz obrotem elementu.</p>
       )}
       {heads && slider('Obrót głowicy', light.aim.pan, AIM_LIMITS.moving_head.pan, '°', (v) => ({ aim: { pan: v } }),
         'Obrót jarzma wokół pionu: 0° — przód urządzenia, dodatnie — w lewo.')}

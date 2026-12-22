@@ -92,12 +92,12 @@ enum ScenePick: Equatable {
 enum ScenePower {
     static let ratings400 = [16, 32, 63]
 
-    /// Sztuki sprzętu w elemencie (skrzynie, kabinety LED…).
-    static func units(_ item: SceneItem) -> Double {
+    /// Sztuki sprzętu w elemencie (skrzynie, kabinety LED, panele ściany Matrix — u534…).
+    static func units(_ item: SceneItem, _ entry: SceneCatalogEntry? = nil) -> Double {
         switch item.kind {
         case .speaker: return max(1, item.number("count", 1).rounded())
         case .led_wall: return max(1, item.number("cols", 8).rounded() * item.number("rows", 5).rounded())
-        default: return 1
+        default: return Double(SceneStructures.Matrix3ww.units(item, entry))
         }
     }
 
@@ -112,8 +112,9 @@ enum ScenePower {
         var out = Load()
         for p in placed { out.perPoint[p.key] = Slot() }
         for item in items where item.equipmentId != nil {
-            guard let watts = entry(item)?.powerW else { out.unknown += 1; continue }
-            let load = watts * units(item)
+            let card = entry(item)
+            guard let watts = card?.powerW else { out.unknown += 1; continue }
+            let load = watts * units(item, card)
             out.total += load
             var best: (VisualizationPowerPoint, Double)?
             for point in placed {

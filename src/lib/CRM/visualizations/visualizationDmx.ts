@@ -8,15 +8,19 @@
 import {
   DMX_LIMITS, itemDmx, withItemDmx, type DmxPatch, type SceneCatalogEntry, type SceneItem,
 } from './visualizationScene';
+import { fixtureUnits } from './visualizationStructures';
 
-/** Tryb i liczba kanałów DMX z karty sprzętu; bez liczby kanałów — liczone jako 1 kanał (`known: false`, do uzupełnienia). */
-export interface DmxFootprint { channels: number; mode: string; known: boolean }
+/**
+ * Tryb i liczba kanałów DMX z karty sprzętu; bez liczby kanałów — liczone jako 1 kanał (`known: false`, do uzupełnienia). `units`
+ * (u534) — urządzenia pod jednym adresem startowym (ściana z paneli Matrix: panele kolejno, każdy z kanałami z karty).
+ */
+export interface DmxFootprint { channels: number; mode: string; known: boolean; units: number }
 
-export function dmxFootprint(entry: SceneCatalogEntry | null): DmxFootprint {
+export function dmxFootprint(entry: SceneCatalogEntry | null, units = 1): DmxFootprint {
   const raw = Number(entry?.capture?.dmx_channels);
   const known = Number.isInteger(raw) && raw >= 1 && raw <= DMX_LIMITS.channels;
   const mode = typeof entry?.capture?.dmx_mode === 'string' && entry.capture.dmx_mode.trim() ? entry.capture.dmx_mode.trim() : 'Standard';
-  return { channels: known ? raw : 1, mode, known };
+  return { channels: (known ? raw : 1) * units, mode, known, units };
 }
 
 /** Adres jak w Capture i na konsolach: „uniwersum.adres” („1.001”). */
@@ -46,7 +50,7 @@ type EntryOf = (item: SceneItem) => SceneCatalogEntry | null;
 export function dmxRows(items: SceneItem[], entryOf: EntryOf): DmxRow[] {
   const rows: DmxRow[] = items.filter((item) => item.kind === 'fixture').map((item) => {
     const entry = entryOf(item);
-    const footprint = dmxFootprint(entry);
+    const footprint = dmxFootprint(entry, fixtureUnits(item, entry));
     const patch = itemDmx(item);
     const last = patch ? patch.address + footprint.channels - 1 : null;
     return {

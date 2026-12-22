@@ -4099,3 +4099,11 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Mac: `FixtureAim.mount`, `SceneStructures.Bar`, `bar(…, upright:)`, światło belki (`VisualizationStructures.swift`); obrys, wierzch, sztyca za belką (`VisualizationModels.swift`); `SceneStand.mounts`, `setMount`, `shares` (`VisualizationStandPlate.swift`); mocowanie w panelu (`VisualizationEditorView.swift`); „Obrót belki” (`VisualizationLightFields.swift`); statyw z palety (`VisualizationsStore.swift`); światło (`VisualizationLights.swift`).
 - cad-service: `BAR_KNOB`, `BAR_UPRIGHT`, `bar_upright_of`, `bar_upright_height`, `bar_stand_offset`, `_bar(…, upright)`, `fixture_mesh(…, upright)` (`structures.py`); `upright` i statyw za belką (`geometry.py`), test `test_bar_upright`, README.
 - iPhone: bez zmian.
+
+## u534 — Cameo Matrix: panele łączone w ścianę bez pałąka
+
+- Przy karcie Cameo Matrix Panel 3 WW: „Panel” — „Na pałąku” albo „Bez pałąka — panele łączone” (`matrix_wall`), panele w poziomie 1–20 (`matrix_cols`) i w pionie 1–5 (`matrix_rows`); panele co 580 mm bez szczelin, bez pochylenia; lista sprzętu, moc i kanały DMX × panele; w MVR każdy panel z kolejnym adresem.
+- CRM: `MatrixWall`, `MATRIX_WALL`, `matrixWallOf`, `fixtureUnits`, `matrixPanel`, `matrixPanelMeshes`, `matrixWallPanels`, `matrixWallBeam`, `fixtureBeam(…, wall)` (`visualizationStructures.ts`); obrys, wierzch, zapis, lista sprzętu, pliki (`visualizationScene.ts`); panele (`visualizationSolids.ts`); światło (`visualizationLights.ts`); kanały (`visualizationDmx.ts`, `VisualizationDmx.tsx`); moc (`visualizationPower.ts`); „Panel” (`VisualizationEditor.tsx`); bez pochylenia (`VisualizationLightFields.tsx`).
+- Mac: `SceneStructures.Matrix3ww.Wall`, `wall`, `units`, `wallPanels`, `matrixPanel`, `matrixPanelMeshes`, `matrixWallBeam` (`VisualizationStructures.swift`); obrys, wierzch, panele, lista sprzętu (`VisualizationModels.swift`); `matrixWallTools` (`VisualizationEditorView.swift`); światło (`VisualizationLights.swift`); kanały (`VisualizationDmx.swift`); moc (`VisualizationPower.swift`); bez pochylenia (`VisualizationLightFields.swift`).
+- cad-service: `MATRIX_WALL`, `_matrix_panel`, `matrix_panel_parts`, `matrix_panel_mesh`, `matrix_wall_panels` (`structures.py`); panele (`geometry.py`); adresy (`export_mvr.py`); test `test_matrix_wall`, README.
+- iPhone: bez zmian.

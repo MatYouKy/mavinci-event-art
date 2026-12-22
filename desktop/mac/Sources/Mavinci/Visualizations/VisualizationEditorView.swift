@@ -901,6 +901,32 @@ struct VisualizationItemPanel: View {
         }
     }
 
+    /// Cameo Matrix (u534, jak w CRM): na pałąku albo panele bez pałąka łączone w ścianę bez szczelin (jak moduły LED) — panele
+    /// w poziomie i w pionie.
+    @ViewBuilder private var matrixWallTools: some View {
+        let M = SceneStructures.Matrix3ww.self
+        let wall = M.wall(item, entry?.catalog)
+        Picker("Panel", selection: Binding(get: { wall != nil }, set: { on in
+            store.update(item.id) { target in
+                if on { target.params["matrix_wall"] = .flag(true) } else { target.params["matrix_wall"] = nil }
+            }
+        })) {
+            Text("Na pałąku").tag(false)
+            Text("Bez pałąka — panele łączone").tag(true)
+        }
+        .disabled(!store.canEdit)
+        if let wall {
+            Stepper("Panele w poziomie: \(wall.cols)", value: Binding(get: { wall.cols }, set: { v in
+                store.update(item.id) { $0.params["matrix_cols"] = .number(Double(v)) }
+            }), in: 1...M.wallMax.cols)
+            .disabled(!store.canEdit)
+            Stepper("Panele w pionie: \(wall.rows)", value: Binding(get: { wall.rows }, set: { v in
+                store.update(item.id) { $0.params["matrix_rows"] = .number(Double(v)) }
+            }), in: 1...M.wallMax.rows)
+            .disabled(!store.canEdit)
+        }
+    }
+
     /// Statyw pod urządzeniem (u529, jak `FixtureStandPanel` w CRM): sztyca do wyboru (Athletic SAT-3, Gravity SP 2332 B, TLS P 431)
     /// ze sztukami w magazynie, płyta i sztyca na liście sprzętu, gniazdo na płycie innej lampy i zasłanianie lamp na jednej płycie.
     @ViewBuilder private var fixtureStandTools: some View {
@@ -1130,6 +1156,9 @@ struct VisualizationItemPanel: View {
                     }
                     .disabled(!store.canEdit)
                     .task(id: item.id) { await store.loadStandCards() }
+                    if SceneGeometry.isMatrix(item, entry?.catalog) {
+                        matrixWallTools
+                    }
                     if item.params["mount"]?.string == "stand" {
                         fixtureStandTools
                     }

@@ -22,8 +22,10 @@ const plural = (n: number, one: string, few: string, many: string) =>
 const rangeText = (row: DmxRow) =>
   (row.patch ? `${dmxText(row.patch)}–${row.patch.universe}.${String(row.last).padStart(3, '0')}` : 'bez adresu');
 
+// Ściana z paneli Matrix (u534): kanały wszystkich paneli, po kolei.
 const footprintText = (row: DmxRow) =>
-  (row.footprint.known ? `${row.footprint.mode}, ${row.footprint.channels} kan.` : `${row.footprint.mode}, liczba kanałów nieznana`);
+  (row.footprint.known ? `${row.footprint.mode}, ${row.footprint.channels} kan.` : `${row.footprint.mode}, liczba kanałów nieznana`)
+  + (row.footprint.units > 1 ? ` (${plural(row.footprint.units, 'panel', 'panele', 'paneli')} po ${row.footprint.channels / row.footprint.units})` : '');
 
 /** Opis problemu z adresem urządzenia (`null` — adres w porządku). */
 function rowProblem(row: DmxRow, nameOf: (id: string) => string): string | null {

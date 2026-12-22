@@ -2075,6 +2075,57 @@ def test_bar_upright():
             expand_scene(scene)
 
 
+def test_matrix_wall(tmp_path):
+    """Ściana z paneli Matrix bez pałąków (u534, jak `matrixPanelMeshes` i `matrixWallPanels` w `visualizationStructures.ts`):
+    panel bez pałąka ułożony jak wiszący, panele bez szczelin rzędami od góry, od lewej patrząc na front; w scenie — każdy panel
+    osobno, z kartą; w MVR kolejne adresy DMX (panel × kanały trybu); złe liczby paneli — błąd."""
+    from mavinci_cad import structures
+    from mavinci_cad.export_mvr import export_mvr
+
+    k = structures.MATRIX_3WW
+    parts = structures.matrix_panel_parts()
+    for _, _, nrm in parts:
+        assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6)
+    pts = np.concatenate([p for _, p, _ in parts])
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    assert (lo[0], hi[0]) == pytest.approx((-k["rear"] - 0.018, k["front"]), abs=1e-9)
+    assert (lo[1], hi[1], lo[2], hi[2]) == pytest.approx((-0.2905, 0.2905, -0.2905, 0.2905), abs=1e-9)
+    # Ucho do linki (jedyna część koloru pałąka) — jak w wiszącym panelu na pałąku (u532), względem środka panelu.
+    eyelet = np.concatenate([p for c, p, _ in parts if c == structures.FIXTURE["yoke"]])
+    hung = np.concatenate([p for c, p, _ in structures.matrix_parts("hanging") if c == structures.FIXTURE["yoke"]])
+    hung = hung[hung[:, 0] < -k["rear"] + 1e-9] + (0.0, 0.0, k["pivot"])
+    assert (eyelet[:, 1].min(), eyelet[:, 1].max()) == pytest.approx((-0.271, -0.249)) and eyelet[:, 2].min() == pytest.approx(0.257)
+    assert np.allclose(np.sort(eyelet, axis=0), np.sort(hung, axis=0), atol=1e-9)
+    assert np.allclose(structures.matrix_wall_panels(3, 2, "standing"),
+                       [(-0.58, 0.87), (0, 0.87), (0.58, 0.87), (-0.58, 0.29), (0, 0.29), (0.58, 0.29)])
+    assert np.allclose(structures.matrix_wall_panels(1, 2, "hanging"), [(0, -0.29), (0, -0.87)])
+
+    entry = CatalogEntry(key="m", name="Cameo MATRIX PANEL 3 WW", brand="Cameo", model="MATRIX PANEL 3 WW",
+                         size_m={"w": 0.58, "d": 0.067, "h": 0.58}, capture={"dmx_mode": "28 Channel", "dmx_channels": 28})
+    scene = Scene(name="matrix-wall", catalog={"m": entry})
+    scene.add(Item("fixture", "Ściana", catalog="m", x=1, y=2, z=4.0, params={
+        "type": "retro", "mount": "hanging", "matrix_wall": True, "matrix_cols": 3, "matrix_rows": 2, "dmx": [1, 10]}))
+    scene.add(Item("fixture", "Panel", catalog="m", x=5, y=2, z=0.0, params={"type": "retro", "mount": "standing"}))
+    out, geo = expand_scene(scene)
+    wall = [p for p in out if p.item.name == "Ściana"]
+    assert len(wall) == 6 and len({p.geom_key for p in wall}) == 1 and all(p.catalog == "m" and p.mvr_class == "Fixture" for p in wall)
+    assert [p.fixture["panel"] for p in wall] == list(range(6))
+    assert np.allclose(wall[0].matrix[:3, 3], (1, 2 - 0.58, 4 - 0.29)) and np.allclose(wall[5].matrix[:3, 3], (1, 2 + 0.58, 4 - 0.87))
+    mesh = geo.mesh(wall[0].geom_key)
+    assert mesh.bounds[0][1] == pytest.approx(-0.2905) and mesh.bounds[1][2] == pytest.approx(0.2905)
+    single = [p for p in out if p.item.name == "Panel"]
+    assert len(single) == 1 and single[0].geom_key.endswith("matrix3ww")
+    export_mvr(scene, out, geo, tmp_path / "wall.mvr")
+    with zipfile.ZipFile(tmp_path / "wall.mvr") as z:
+        root = ET.fromstring(z.read("GeneralSceneDescription.xml"))
+    found = sorted(int(a.text) for f in root.iter("Fixture") for a in f.findall("Addresses/Address"))
+    assert found == [10 + 28 * n for n in range(6)]
+    for bad in ({"matrix_cols": 0}, {"matrix_rows": 6}, {"matrix_cols": 2.5}, {"matrix_wall": "tak"}):
+        scene.items[0].params = {"type": "retro", "mount": "hanging", "matrix_wall": True, **bad}
+        with pytest.raises(ValueError, match="matrix_"):
+            expand_scene(scene)
+
+
 def test_head_models():
     """Głowy ruchome z opisu (u499, jak sekcja „Głowy ruchome z opisu” w `visualizationStructures.ts`): SHEHDS 19x15 beam/wash
     (400 × 310 × 220 mm z instrukcji SHEHDS, 19 soczewek) i IMRELAX 300 W (590 mm z karty, jedna soczewka) — model z marki, modelu

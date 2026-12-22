@@ -2564,6 +2564,38 @@ export const MATRIX_3WW = {
 export type MatrixModel = 'matrix3ww';
 
 /**
+ * Ściana z paneli Matrix bez pałąków (u534): panele łączone zatrzaskami bokami, bez szczelin, jak moduły LED — `cols` w poziomie,
+ * `rows` w pionie (instrukcja Cameo: najwyżej 5 paneli jeden nad drugim; w poziomie bez ograniczeń — w edytorze do 20).
+ */
+export interface MatrixWall { cols: number; rows: number }
+export const MATRIX_WALL = { cols: 20, rows: 5 } as const;
+
+/** Liczba paneli ściany Matrix w zakresie (u534): całkowita od 1 do `max`, inna — 1. */
+const wallCount = (raw: unknown, max: number) => {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= max ? n : 1;
+};
+
+/**
+ * Ściana z paneli Matrix bez pałąków (u534, `matrix_wall`): lampa retro z kartą Matrix Panel 3 WW, panele w poziomie
+ * (`matrix_cols`) i w pionie (`matrix_rows`); `null` — panel na pałąku albo inne urządzenie.
+ */
+export function matrixWallOf(
+  item: { kind: string; params: Record<string, unknown> }, entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null | undefined,
+): MatrixWall | null {
+  if (item.kind !== 'fixture' || fixtureKind(item.params.type) !== 'retro' || !matrixModel(entry) || item.params.matrix_wall !== true) return null;
+  return { cols: wallCount(item.params.matrix_cols, MATRIX_WALL.cols), rows: wallCount(item.params.matrix_rows, MATRIX_WALL.rows) };
+}
+
+/** Sztuki sprzętu w urządzeniu (u534): ściana Matrix — panele, inne — 1 (lista sprzętu, kanały DMX). */
+export function fixtureUnits(
+  item: { kind: string; params: Record<string, unknown> }, entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null | undefined,
+): number {
+  const wall = matrixWallOf(item, entry);
+  return wall ? wall.cols * wall.rows : 1;
+}
+
+/**
  * Model z karty (u532): „Matrix Panel 3 WW” albo numer CLMP3WW w marce, modelu albo nazwie — np. „Cameo MATRIX PANEL 3 WW”.
  * Jak `matrix_model` w `structures.py` i `SceneStructures.matrixModel` na Macu.
  */
@@ -2613,14 +2645,17 @@ export function matrixHeight(tilt: number): number {
   return M.pivot + Math.max(M.knob.up, head);
 }
 
+/** Części panelu Matrix w stałej kolejności kolorów (obudowa, pałąk, ramki, odbłyśniki, diody, wyświetlacz). */
+function matrixPieces(parts: Pieces) {
+  return {
+    body: parts.of(FIXTURE.body), yoke: parts.of(FIXTURE.yoke), bezel: parts.of(FIXTURE.bezel), reflector: parts.of(RETRO.reflector),
+    glass: parts.of(FIXTURE.cells), display: parts.of(FIXTURE.display),
+  };
+}
+
 function matrixMesh(parts: Pieces, aim: FixtureAim) {
   const M = MATRIX_3WW;
-  const body = parts.of(FIXTURE.body);
-  const yoke = parts.of(FIXTURE.yoke);
-  const bezel = parts.of(FIXTURE.bezel);
-  const reflector = parts.of(RETRO.reflector);
-  const glass = parts.of(FIXTURE.cells);
-  const display = parts.of(FIXTURE.display);
+  const { yoke, bezel } = matrixPieces(parts);
   const z = M.pivot;
   const B = M.bracket;
   // Pałąk (ceownik półkami do panelu): poprzeczka na z = 0, ramiona, odgięcie do płytki z hakiem, podkładka, śruba i pokrętło.
@@ -2643,8 +2678,19 @@ function matrixMesh(parts: Pieces, aim: FixtureAim) {
     const [k0, k1] = [side * K.y0, side * K.y1];
     bezel.box(-K.hw, K.hw, Math.min(k0, k1), Math.max(k0, k1), z - K.down, z + K.up);
   }
-  // Panel wzdłuż +x (przed pochyleniem): obudowa za odbłyśnikami, ścianki boczne do frontu, front z otworami, odbłyśniki i diody.
+  // Panel wzdłuż +x (przed pochyleniem).
   const tilted = parts.mark();
+  matrixPanel(parts, z);
+  parts.rotateSince(tilted, [0, 0, z], [0, 1, 0], (-aim.tilt * Math.PI) / 180);
+}
+
+/**
+ * Panel Matrix (stojący, środek na wysokości `z`): obudowa za odbłyśnikami, ścianki boczne do frontu, front z otworami, odbłyśniki
+ * i diody, zatrzaski do łączenia paneli i tył (złącza, wyświetlacz, ucho do linki).
+ */
+function matrixPanel(parts: Pieces, z: number) {
+  const M = MATRIX_3WW;
+  const { body, yoke, bezel, reflector, glass, display } = matrixPieces(parts);
   const g = M.grid;
   const h = M.panel / 2;
   const [x0, x1] = [-M.rear, M.front];
@@ -2689,7 +2735,50 @@ function matrixMesh(parts: Pieces, aim: FixtureAim) {
     const [y0, y1, z0, z1, out] = matrixBack(b);
     piece.box(x0 - out, x0, y0, y1, z + z0, z + z1);
   }
-  parts.rotateSince(tilted, [0, 0, z], [0, 1, 0], (-aim.tilt * Math.PI) / 180);
+}
+
+/**
+ * Panel Matrix bez pałąka (u534) do ściany z paneli: środek panelu w (0, 0, 0), front w +x, ułożony jak wiszący (diody rzędami od
+ * lewej górnej, patrząc na front); ta sama siatka w każdym miejscu ściany (`matrixWallPanels`).
+ */
+export function matrixPanelMeshes(): MeyerMesh[] {
+  const id = 'fx:matrix:3ww:panel';
+  return cached(id, () => {
+    const parts = new Pieces(`prop:${id}`);
+    matrixPanel(parts, 0);
+    return parts.done(true);
+  });
+}
+
+/**
+ * Środki paneli ściany (u534) w układzie elementu [y, z od wysokości elementu]: rzędami od góry, w rzędzie od lewej patrząc na front
+ * (kolejność diod i adresów DMX); stojąca — spód ściany na wysokości elementu, wisząca — wierzch.
+ */
+export function matrixWallPanels(wall: MatrixWall, mount: string): [number, number][] {
+  const P = MATRIX_3WW.panel;
+  const top = mount === 'hanging' ? 0 : wall.rows * P;
+  return Array.from({ length: wall.cols * wall.rows }, (_, k) => {
+    const [r, c] = [Math.floor(k / wall.cols), k % wall.cols];
+    return [(-wall.cols * P) / 2 + (c + 0.5) * P, top - (r + 0.5) * P];
+  });
+}
+
+/**
+ * Światło ściany z paneli (u534): snopy z siatki najwyżej 4 × 3 na froncie (rzędami od góry, od lewej), diody paneli w kolejności
+ * `matrixWallPanels` (w panelu — jak wiszący), bez pochylenia.
+ */
+export function matrixWallBeam(wall: MatrixWall, mount: string): { origins: V3[]; dir: V3; cells: V3[]; radius: number; aperture: number } {
+  const M = MATRIX_3WW;
+  const [W, H] = [wall.cols * M.panel, wall.rows * M.panel];
+  const top = mount === 'hanging' ? 0 : H;
+  const [nx, ny] = [Math.min(wall.cols, 4), Math.min(wall.rows, 3)];
+  const origins: V3[] = [];
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) origins.push([M.front + 0.002, -W / 2 + ((i + 0.5) * W) / nx, top - ((j + 0.5) * H) / ny]);
+  }
+  const led = M.front - M.grid.cup + 0.004;
+  const cells = matrixWallPanels(wall, mount).flatMap(([py, pz]) => matrixCells().map(([cy, cz]): V3 => [led, py - cy, pz - cz]));
+  return { origins, dir: [1, 0, 0], cells, radius: M.grid.mouth, aperture: Math.min(W / nx, H / ny) / 2 };
 }
 
 /** Bryła Matrix Panel 3 WW (u532, z rysunku producenta); `mount` — 'hanging' (pod punktem montażu), 'standing' albo 'stand'. */
@@ -3390,11 +3479,17 @@ function rotatePoint(p: V3, pivot: V3, axis: V3, angle: number): V3 {
  * Światło urządzenia (u413) w układzie elementu (jak siatka: x — w przód, y — w lewo, z — w górę; wiszące — po obrocie o 180°
  * wokół osi x): punkty świecenia (`origins` — środek przodu; belka LED dłuższa niż ok. 0,5 m — kilka odcinków wzdłuż belki, u414;
  * Portman P2 — środki 3 ramion, u439), kierunek świecenia, promień przodu (początek snopa), środki soczewek / komórek (poświata)
- * i ich promień. `mount` jak w `fixtureMeshes`.
+ * i ich promień. `mount` jak w `fixtureMeshes`; `wall` (u534) — ściana z paneli Matrix bez pałąków (`matrixWallBeam`).
  */
 export function fixtureBeam(
   type: string, look: FixtureLook, mount: string, w: number, d: number, h: number, aim?: FixtureAim, spec?: FixtureSpec,
+  wall: MatrixWall | null = null,
 ) {
+  // Ściana z paneli Matrix bez pałąków (u534): od razu w układzie elementu (wisząca — wierzch na wysokości elementu).
+  if (fixtureKind(type) === 'retro' && spec?.matrix && wall) {
+    const b = matrixWallBeam(wall, mount);
+    return { ...b, origin: b.origins[0] };
+  }
   const W = Math.max(0.05, w);
   const D = Math.max(0.05, d);
   const Hh = Math.max(0.05, h);

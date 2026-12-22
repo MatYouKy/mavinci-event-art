@@ -195,8 +195,11 @@ def export_mvr(
                 ET.SubElement(el, "UnitNumber").text = str(fixture_no - 100)
                 dmx = fixture_dmx(p.item.params) if p.item else None
                 if dmx:
-                    # MVR: Address — adres bezwzględny (liczba) albo „uniwersum.adres”; break 0 — jedyny break trybu.
-                    ET.SubElement(ET.SubElement(el, "Addresses"), "Address", attrib={"break": "0"}).text = str((dmx[0] - 1) * 512 + dmx[1])
+                    # MVR: Address — adres bezwzględny (liczba) albo „uniwersum.adres”; break 0 — jedyny break trybu. Ściana z paneli
+                    # Matrix (u534): panel ``k`` — k × kanały trybu za adresem startowym elementu.
+                    panel = int((p.fixture or {}).get("panel", 0))
+                    address = (dmx[0] - 1) * 512 + dmx[1] + panel * channels
+                    ET.SubElement(ET.SubElement(el, "Addresses"), "Address", attrib={"break": "0"}).text = str(address)
             else:
                 geoms = ET.SubElement(el, "Geometries")
                 gkey = (id(g), p.geom_key)

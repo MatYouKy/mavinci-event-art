@@ -27,6 +27,8 @@ struct FixtureLightFields: View {
         // Belka LED pionowo (u533): pochylenie obraca belkę wokół jej osi (w pionie).
         let upright = fixtures.allSatisfy { FixtureAim.kind($0.params["type"]?.string) == "bar" && ["upright", "stand"].contains(FixtureAim.mount($0.params)) }
         // Portman P2 EVO (u439) się nie pochyla (kręgosłup na podstawie albo w uchwycie) — bez suwaka, gdy jest wśród zaznaczonych.
+        // Panele Matrix bez pałąka (u534) — bez pochylenia.
+        let wallTilt = fixtures.contains { SceneStructures.Matrix3ww.wall($0, entry($0)) != nil }
         let fixedTilt = fixtures.contains {
             FixtureAim.kind($0.params["type"]?.string) == "retro" && SceneStructures.portman(entry($0)) == "p2"
         }
@@ -83,6 +85,11 @@ struct FixtureLightFields: View {
                    help: "Pełny kąt stożka światła — wąski snop (spot) albo szeroka plama (wash).")
             if fixedTilt {
                 Text("Portman P2 EVO się nie pochyla — świeci przodem do przodu; kierunek ustawisz obrotem elementu.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if wallTilt {
+                Text("Panele bez pałąka się nie pochylają — kierunek ustawisz obrotem elementu.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -7,6 +7,7 @@
  */
 
 import type { LocationRoomSize, SceneCatalogEntry, SceneItem } from './visualizationScene';
+import { fixtureUnits } from './visualizationStructures';
 
 export type PowerVoltage = 230 | 400;
 export interface PowerSpot { x: number; y: number; rotation: number }
@@ -53,15 +54,15 @@ export function powerPointLabel(point: VisualizationPowerPoint): string {
   return `${kind}${point.quantity && point.quantity > 1 ? ` × ${point.quantity}` : ''}${point.detail ? ` · ${point.detail}` : ''}`;
 }
 
-/** Sztuki sprzętu w elemencie (skrzynie, kabinety LED…) — jak `sceneEquipmentCounts`. */
-export function itemUnits(item: SceneItem): number {
+/** Sztuki sprzętu w elemencie (skrzynie, kabinety LED, panele ściany Matrix — u534…) — jak `sceneEquipmentCounts`. */
+export function itemUnits(item: SceneItem, entry: SceneCatalogEntry | null = null): number {
   const n = (key: string, fallback: number) => {
     const v = Number(item.params[key]);
     return Number.isFinite(v) ? v : fallback;
   };
   if (item.kind === 'speaker') return Math.max(1, Math.round(n('count', 1)));
   if (item.kind === 'led_wall') return Math.max(1, Math.round(n('cols', 8)) * Math.round(n('rows', 5)));
-  return 1;
+  return fixtureUnits(item, entry);
 }
 
 export interface PowerLoad {
@@ -84,9 +85,10 @@ export function powerLoad(items: SceneItem[], entryOf: (item: SceneItem) => Scen
   let unknown = 0;
   for (const item of items) {
     if (!item.equipmentId) continue;
-    const watts = entryOf(item)?.power_w;
+    const entry = entryOf(item);
+    const watts = entry?.power_w;
     if (watts == null) { unknown++; continue; }
-    const load = watts * itemUnits(item);
+    const load = watts * itemUnits(item, entry);
     total += load;
     let best: { point: VisualizationPowerPoint; d: number } | null = null;
     for (const point of placed) {

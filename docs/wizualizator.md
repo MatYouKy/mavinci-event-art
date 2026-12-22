@@ -1046,7 +1046,7 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
 - **Pochylenie** z panelu „Światło” (−90…90°, 0° — frontem poziomo w przód). Stojący — na poprzeczce pałąka: 63 cm wysokości frontem w przód, 38 cm frontem w górę. Wiszący — poprzeczka w punkcie montażu (jak na zdjęciach producenta).
 - **Obrys** na rzucie: 637,7 × 65 mm (z pokrętłami), od tyłu do frontu względem osi pałąka.
 - **Światło**: 25 diod w odbłyśnikach (świecą dioda i — połową jasności — odbłyśnik, jak w lampie retro), snop ze środka frontu, kąt z wpisu (40°). Domyślna barwa „Biel ciepła” (zamiast „Żarówka” innych lamp retro). Kolejność diod dla Mavinci LIVE: rzędami od lewej górnej, patrząc na front wiszącego panelu. Tabela DMX producenta nie podaje rozmieszczenia diod — do sprawdzenia na panelu.
-- **Uproszczenia**: odbłyśniki gładkie (na zdjęciach fasetowane). Omegi do kratownicy (2 w zestawie) nie są rysowane — panel zawsze z pałąkiem.
+- **Uproszczenia**: odbłyśniki gładkie (na zdjęciach fasetowane). Omegi do kratownicy (2 w zestawie) nie są rysowane. Od u534 panele mogą być bez pałąka, łączone w ścianę (niżej).
 - **Kod**:
   - CRM: `MATRIX_3WW`, `matrixModel`, `matrixHeight`, `matrixMeshes`, `matrixBeam` w `visualizationStructures.ts`; `isMatrix`, obrys i wysokość w `visualizationScene.ts`; `MATRIX_DEFAULT_COLOR`, `defaultLightColor(type, entry)` w `visualizationLights.ts`; „Bryła z rysunku i zdjęć producenta” w bibliotece lamp (`FixtureLibraryTab.tsx`);
   - Mac: `SceneStructures.Matrix3ww`, `matrixModel`, `matrixMeshes`, `matrixBeam` w `VisualizationStructures.swift`; `isMatrix`, obrys i wysokość w `VisualizationModels.swift`; `SceneLights.matrixColor`, `defaultColor(type, entry)` w `VisualizationLights.swift`;
@@ -1069,6 +1069,25 @@ zmieścił się w 180 MB (magazyn przyjmuje do 200 MB, `VIDEO_MAX_BYTES`); film 
   - Mac: `FixtureAim.mount`, `SceneStructures.Bar`, `bar(…, upright:)` i światło belki w `VisualizationStructures.swift`; obrys, wierzch i sztyca za belką w `VisualizationModels.swift`; `SceneStand.mounts`, `setMount`, `shares` w `VisualizationStandPlate.swift`; „Statyw Gravity” z palety w `VisualizationsStore.swift`;
   - cad-service: `BAR_KNOB`, `BAR_UPRIGHT`, `bar_upright_of`, `bar_upright_height`, `bar_stand_offset`, `_bar(…, upright)`, `fixture_mesh(…, upright)` w `structures.py`; `upright` i statyw za belką w `geometry.py` (test `test_bar_upright`).
 - **Zgodność** — siatki belki w CRM i cad-service zgodne co do wierzchołka (16 ustawień: leżąca, wisząca, stojąca, na statywie × 4 kąty). Leżąca i wisząca — bez zmian względem poprzedniej wersji. Starsza aplikacja na Macu i cad-service przed wdrożeniem pokażą belkę pionową jako leżącą.
+
+### Cameo Matrix: panele łączone w ścianę bez pałąka (u534)
+
+- **Panel** (CRM i Mac, tylko przy karcie Cameo Matrix Panel 3 WW): „Na pałąku” (jak w u532) albo „Bez pałąka — panele łączone”. Bez pałąka: „Panele w poziomie” (1–20) i „Panele w pionie” (1–5 — według instrukcji Cameo najwyżej 5 paneli jeden nad drugim).
+- **W scenie**: `matrix_wall: true`, `matrix_cols`, `matrix_rows` (brak — 1). Jeden element to cała ściana.
+- **Bryła**: ten sam panel co na pałąku (obudowa, front z otworami, odbłyśniki, zatrzaski, tył), bez pałąka, ułożony jak wiszący. Panele co 580 mm, bez szczelin.
+  - Stojąca — spód ściany na wysokości elementu; wisząca — wierzch ściany w punkcie montażu.
+  - W edytorze ta sama siatka panelu w każdym miejscu ściany (instancje).
+- **Bez pochylenia** — panele bez pałąka się nie pochylają; kierunek ustawia obrót elementu (suwak pochylenia znika, zostaje krótka uwaga).
+- **Obrys** na rzucie: szerokość ściany × głębokość panelu.
+- **Kolejność** paneli (diody dla Mavinci LIVE, adresy DMX): rzędami od góry, w rzędzie od lewej patrząc na front; w panelu — diody jak w wiszącym panelu.
+- **Światło**: wszystkie diody paneli (25 na panel); snopy z siatki najwyżej 4 × 3 na froncie ściany (przy małej ścianie — po jednym na panel).
+- **Lista sprzętu, moc, DMX**: każdy panel to sztuka karty (lista sprzętu i pobór mocy × panele). Adres DMX elementu to adres pierwszego panelu, kolejne idą po kolei — kanały elementu = kanały trybu z karty × panele (w patchu „(6 paneli po 28)”).
+- **Pliki (cad-service)**: każdy panel osobno, z kartą; w MVR każdy panel to urządzenie z kolejnym adresem (adres elementu + numer panelu × kanały trybu).
+- **Kod**:
+  - CRM: `MatrixWall`, `MATRIX_WALL`, `matrixWallOf`, `fixtureUnits`, `matrixPieces`, `matrixPanel`, `matrixPanelMeshes`, `matrixWallPanels`, `matrixWallBeam`, `fixtureBeam(…, wall)` w `visualizationStructures.ts`; obrys, wierzch, zapis, lista sprzętu i pliki w `visualizationScene.ts`; panele w `visualizationSolids.ts`; światło w `visualizationLights.ts`; kanały w `visualizationDmx.ts` i `VisualizationDmx.tsx`; moc w `visualizationPower.ts`; „Panel” w `VisualizationEditor.tsx`; bez pochylenia w `VisualizationLightFields.tsx`;
+  - Mac: `SceneStructures.Matrix3ww.Wall`, `wall`, `units`, `wallPanels`, `matrixPanel`, `matrixPanelMeshes`, `matrixWallBeam` w `VisualizationStructures.swift`; obrys, wierzch, panele i lista sprzętu w `VisualizationModels.swift`; `matrixWallTools` w `VisualizationEditorView.swift`; `VisualizationLights.swift`, `VisualizationDmx.swift`, `VisualizationPower.swift`, `VisualizationLightFields.swift`;
+  - cad-service: `MATRIX_WALL`, `_matrix_panel`, `matrix_panel_parts`, `matrix_panel_mesh`, `matrix_wall_panels` w `structures.py`; panele w `geometry.py`; adresy w `export_mvr.py` (test `test_matrix_wall`).
+- **Zgodność** — siatka panelu i położenia paneli w CRM i cad-service zgodne co do wierzchołka; panel na pałąku bez zmian. Starsza aplikacja na Macu i cad-service przed wdrożeniem pokażą jeden panel na pałąku.
 
 ## Światła na żywo z Mavinci LIVE (Light Desk)
 

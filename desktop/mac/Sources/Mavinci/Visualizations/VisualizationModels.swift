@@ -2657,9 +2657,12 @@ enum SceneGeometry {
             if isRevue(item, entry) {
                 x0 = -SceneStructures.Revue150.rear; x1 = SceneStructures.Revue150.front
             }
-            // Cameo Matrix Panel 3 WW (u532): od tyłu do frontu panelu względem osi pałąka.
+            // Cameo Matrix Panel 3 WW (u532): od tyłu do frontu panelu względem osi pałąka; ściana z paneli (u534) — panele bez szczelin.
             if isMatrix(item, entry) {
                 x0 = -SceneStructures.Matrix3ww.rear; x1 = SceneStructures.Matrix3ww.front
+                if let wall = SceneStructures.Matrix3ww.wall(item, entry) {
+                    y1 = Double(wall.cols) * SceneStructures.Matrix3ww.panel / 2; y0 = -y1
+                }
             }
             // Belka LED pionowo (u533): od tyłu wsporników do soczewek, w poprzek — stopka wspornika; na statywie — ze sztycą za belką.
             let mount = FixtureAim.mount(item.params)
@@ -2727,6 +2730,10 @@ enum SceneGeometry {
                 beeEye = SceneStructures.Revue150.top(tilt: tilt)
             } else if isMatrix(item, entry) {
                 beeEye = SceneStructures.Matrix3ww.top(tilt: tilt)
+            }
+            // Ściana z paneli Matrix (u534): stojąca — spód na wysokości elementu, wisząca — wierzch.
+            if let wall = SceneStructures.Matrix3ww.wall(item, entry) {
+                return mount == "hanging" ? item.z : item.z + Double(wall.rows) * SceneStructures.Matrix3ww.panel
             }
             // Belka LED pionowo (u533): stojąca — od pokrętła do pokrętła; na statywie wisi od wierzchu sztycy (`item.z`).
             if FixtureAim.kind(item.params["type"]?.string) == "bar" {
@@ -3104,6 +3111,8 @@ enum SceneGeometry {
             case .truss: n = SceneTower.corner(item) != nil ? 1 : item.number("count", 4)
             // Słupki z kordonem (u454): każdy słupek z kordonem — sztuka karty.
             case .stanchion: n = Double(SceneStructures.Stanchion.of(item).count)
+            // Ściana z paneli Matrix (u534) — każdy panel.
+            case .fixture: n = Double(SceneStructures.Matrix3ww.units(item, catalog[id]?.catalog))
             case .stage:
                 let deck = catalog[id]?.catalog.size ?? SceneSize(w: 1, d: 2, h: 0.09)
                 n = (item.number("width", 6) / deck.w).rounded() * (item.number("depth", 4) / deck.d).rounded()
@@ -3307,8 +3316,15 @@ extension SceneGeometry {
             // pochyleniem i obrotem (u413). Portman P1 / P2 EVO (u439) — z rysunków producenta, P2 stojąca na podstawie z zestawu. Belka
             // LED (u533): leżąca, pionowo na końcu albo pionowo na statywie — wisi od wierzchu sztycy (`item.z`) przed nią.
             let mount = FixtureAim.mount(item.params)
-            parts(SceneStructures.fixture(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(entry), mount: mount,
-                                          w: size.w, d: size.d, h: size.h, aim: SceneLights.aim(item), spec: FixtureSpec.of(entry)), 0, 0, item.z)
+            // Ściana z paneli Matrix bez pałąków (u534): ten sam panel w każdym miejscu ściany, bez szczelin.
+            if let wall = SceneStructures.Matrix3ww.wall(item, entry) {
+                for p in SceneStructures.Matrix3ww.wallPanels(wall, mount: item.params["mount"]?.string ?? "standing") {
+                    parts(SceneStructures.matrixPanelMeshes(), 0, p.x, item.z + p.y)
+                }
+            } else {
+                parts(SceneStructures.fixture(type: item.params["type"]?.string ?? "moving_head", look: SceneStructures.look(entry), mount: mount,
+                                              w: size.w, d: size.d, h: size.h, aim: SceneLights.aim(item), spec: FixtureSpec.of(entry)), 0, 0, item.z)
+            }
             // Na statywie Gravity (u416): podstawa WB 431 B i sztyca do spodu urządzenia; na podwyższeniu (u445) — od jego wierzchu. Od u529
             // sztyca z panelu, a na płycie innego urządzenia — sama sztyca od gniazda. Belka LED (u533) — sztyca za belką.
             if item.params["mount"]?.string == "stand" {

@@ -28,8 +28,18 @@ enum SceneDmx {
         let channels: Int
         let mode: String
         let known: Bool
+        /// Urządzenia pod jednym adresem startowym (u534 — ściana z paneli Matrix: panele kolejno, każdy z kanałami z karty).
+        var units = 1
 
-        var text: String { known ? "\(mode), \(channels) kan." : "\(mode), liczba kanałów nieznana" }
+        var text: String {
+            (known ? "\(mode), \(channels) kan." : "\(mode), liczba kanałów nieznana")
+                + (units > 1 ? " (\(units) \(SceneDmx.panels(units)) po \(channels / units))" : "")
+        }
+    }
+
+    /// „panel / panele / paneli” po liczbie.
+    static func panels(_ n: Int) -> String {
+        n == 1 ? "panel" : (2...4).contains(n % 10) && !(12...14).contains(n % 100) ? "panele" : "paneli"
     }
 
     /// Wiersz patchu: urządzenie, typ, tryb i kanały, adres i ostatni kanał, nakładanie się z innymi, wyjście poza 512.
@@ -73,11 +83,11 @@ enum SceneDmx {
         return Int(value)
     }
 
-    static func footprint(_ entry: SceneCatalogEntry?) -> Footprint {
+    static func footprint(_ entry: SceneCatalogEntry?, units: Int = 1) -> Footprint {
         let raw = whole(entry?.capture?["dmx_channels"])
         let known = raw.map { (1...channels).contains($0) } ?? false
         let mode = entry?.capture?["dmx_mode"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? "Standard"
-        return Footprint(channels: known ? raw ?? 1 : 1, mode: mode, known: known)
+        return Footprint(channels: (known ? raw ?? 1 : 1) * units, mode: mode, known: known, units: units)
     }
 
     // MARK: Patch
@@ -86,7 +96,7 @@ enum SceneDmx {
     static func rows(_ items: [SceneItem], entry: (SceneItem) -> SceneCatalogEntry?) -> [Row] {
         var rows: [Row] = items.filter { $0.kind == .fixture }.map { item in
             let catalog = entry(item)
-            let size = SceneDmx.footprint(catalog)
+            let size = SceneDmx.footprint(catalog, units: SceneStructures.Matrix3ww.units(item, catalog))
             let patch = SceneDmx.of(item)
             let last = patch.map { $0.address + size.channels - 1 }
             let name = catalog?.name.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? "Urządzenie"

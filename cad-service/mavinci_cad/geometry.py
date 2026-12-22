@@ -1022,6 +1022,29 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         revue = structures.revue_model(entry) if structures.fixture_kind(ftype) == "gobo" else None
         # Cameo Matrix Panel 3 WW (u532, structures.py): lampa retro z rysunku producenta, nie z wymiarów karty.
         matrix = structures.matrix_model(entry) if structures.fixture_kind(ftype) == "retro" and not portman else None
+        # Ściana z paneli Matrix bez pałąków (u534, jak w CRM): panele bez szczelin, rzędami od góry, od lewej patrząc na front — każdy
+        # osobno (w MVR urządzenie z kolejnym adresem DMX: ``fixture["panel"]``); stojąca — spód na ``z``, wisząca — wierzch.
+        raw_wall = p.get("matrix_wall", False)
+        if not isinstance(raw_wall, bool):
+            raise ValueError(f"{item.name}: matrix_wall musi być true albo false.")
+        if matrix and raw_wall:
+            size = {}
+            for name, top in (("matrix_cols", structures.MATRIX_WALL["cols"]), ("matrix_rows", structures.MATRIX_WALL["rows"])):
+                raw = p.get(name, 1)
+                if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw != int(raw) or not 1 <= raw <= top:
+                    raise ValueError(f"{item.name}: {name} od 1 do {top}.")
+                size[name] = int(raw)
+            mount = p.get("mount", "hanging")
+            if mount not in ("hanging", "standing"):
+                raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")
+            key = geo.register(_key("fx", "matrix3ww", "panel"), structures.matrix_panel_mesh)
+            panels = structures.matrix_wall_panels(size["matrix_cols"], size["matrix_rows"], mount)
+            for k, (py, pz) in enumerate(panels):
+                part(entry.label(), item_matrix(0, py, pz), key, mvr="Fixture", color=COLORS["fixture"],
+                     fixture={"mount": mount, "type": ftype, "panel": k})
+            if p.get("stand") and mount == "standing":
+                stand_part()
+            return out
         mount = p.get("mount", "hanging")
         if mount not in ("hanging", "standing"):
             raise ValueError(f"{item.name}: mount musi być 'hanging' albo 'standing'.")

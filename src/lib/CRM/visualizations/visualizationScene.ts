@@ -31,7 +31,8 @@ import {
 } from './visualizationScenery';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
-  REVUE_150, revueHeight, revueModel, MATRIX_3WW, matrixHeight, matrixModel, barStandOffset, barUprightBounds, barUprightHeight, fixtureMount,
+  REVUE_150, revueHeight, revueModel, MATRIX_3WW, MATRIX_WALL, fixtureUnits, matrixHeight, matrixModel, matrixWallOf,
+  barStandOffset, barUprightBounds, barUprightHeight, fixtureMount,
   BEE_EYE_K10, BSW_350, bswHeight, bswModel, headModel, headModelHeight, headModelSize, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
   fixtureSpec, gravityPoleFor, GRAVITY, GRAVITY_PLATE_TOP, STAND_POLES, STAND_POLE_KINDS, gravityPole, type StandPole,
   MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel,
@@ -2640,10 +2641,15 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
         x0 = -REVUE_150.rear;
         x1 = REVUE_150.front;
       }
-      // Cameo Matrix Panel 3 WW (u532): od tyłu do frontu panelu względem osi pałąka.
+      // Cameo Matrix Panel 3 WW (u532): od tyłu do frontu panelu względem osi pałąka; ściana z paneli (u534) — panele bez szczelin.
       if (isMatrix(item, entry)) {
         x0 = -MATRIX_3WW.rear;
         x1 = MATRIX_3WW.front;
+        const wall = matrixWallOf(item, entry);
+        if (wall) {
+          y1 = (wall.cols * MATRIX_3WW.panel) / 2;
+          y0 = -y1;
+        }
       }
       // Belka LED pionowo (u533): od tyłu wsporników do soczewek, w poprzek — stopka wspornika; na statywie — ze sztycą za belką.
       if (fixtureKind(p.type) === 'bar' && (fixtureMount(p) === 'upright' || fixtureMount(p) === 'stand')) {
@@ -2916,6 +2922,9 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
       const tilt = fixtureAim(item).tilt;
       const beeEye = head ? headModelHeight(head, tilt) : isBeeEye(item, entry) ? beeEyeHeight(tilt) : isBsw(item, entry) ? bswHeight(tilt)
         : isRevue(item, entry) ? revueHeight(tilt) : isMatrix(item, entry) ? matrixHeight(tilt) : null;
+      // Ściana z paneli Matrix (u534): stojąca — spód na wysokości elementu, wisząca — wierzch.
+      const wall = matrixWallOf(item, entry);
+      if (wall) return p.mount === 'hanging' ? item.z : item.z + wall.rows * MATRIX_3WW.panel;
       // Belka LED pionowo (u533): stojąca — od pokrętła do pokrętła; na statywie wisi od wierzchu sztycy (`item.z`).
       const mount = fixtureMount(p);
       if (fixtureKind(p.type) === 'bar' && mount === 'upright') return item.z + barUprightHeight(size.w);
@@ -3366,6 +3375,19 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     if (kind === 'fixture') {
       params.mount = source.mount === 'hanging' || source.mount === 'stand' ? source.mount : 'standing';
       params.type = typeof source.type === 'string' && /^[a-z_]{1,30}$/.test(source.type) ? source.type : 'moving_head';
+      // Ściana z paneli Matrix bez pałąków (u534): łączenie i liczba paneli w poziomie i w pionie (lampa retro).
+      if (source.matrix_wall !== undefined && source.matrix_wall !== null && source.matrix_wall !== false) {
+        if (source.matrix_wall !== true) return { scene: null, error: `${info.label}: panele łączone bez pałąka — tak albo nie.` };
+        if (fixtureKind(params.type) === 'retro') {
+          params.matrix_wall = true;
+          for (const [key, max, what] of [['matrix_cols', MATRIX_WALL.cols, 'w poziomie'], ['matrix_rows', MATRIX_WALL.rows, 'w pionie']] as const) {
+            if (source[key] === undefined || source[key] === null || source[key] === '') continue;
+            const n = Number(source[key]);
+            if (!Number.isInteger(n) || n < 1 || n > max) return { scene: null, error: `${info.label}: paneli ${what} od 1 do ${max}.` };
+            params[key] = n;
+          }
+        }
+      }
       // Belka LED stojąca pionowo (u533); inne mocowania i urządzenia — bez parametru.
       if (source.upright !== undefined && source.upright !== null && source.upright !== false) {
         if (source.upright !== true) return { scene: null, error: `${info.label}: belka stojąca pionowo — tak albo nie.` };
@@ -3630,6 +3652,8 @@ export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<
     let n = 1;
     if (item.kind === 'speaker') n = num(p.count, 1);
     if (item.kind === 'led_wall') n = num(p.cols, 8) * num(p.rows, 5);
+    // Ściana z paneli Matrix (u534) — każdy panel.
+    if (item.kind === 'fixture') n = fixtureUnits(item, catalog[item.equipmentId]);
     // Narożnik (u526) — sztuka karty; odcinki w linii — liczba odcinków.
     if (item.kind === 'truss') n = trussCornerOf(item) ? 1 : num(p.count, 4);
     // Słupki z kordonem (u454): każdy słupek z kordonem — sztuka karty.
@@ -3903,6 +3927,9 @@ export function cadScene(
         // Belka LED pionowo (u533): stojąca na końcu albo na statywie (sztyca za belką) — starszy wizualizator rysuje ją leżącą.
         const mount = fixtureMount(p);
         if (fixtureKind(p.type) === 'bar' && (mount === 'upright' || mount === 'stand')) params.upright = true;
+        // Ściana z paneli Matrix bez pałąków (u534): każdy panel osobno (w MVR — urządzenie z kolejnym adresem DMX).
+        const wall = matrixWallOf(item, entry);
+        if (wall) Object.assign(params, { matrix_wall: true, matrix_cols: wall.cols, matrix_rows: wall.rows });
         // Na statywie Gravity (u416): urządzenie stojące, statyw pod nim — osobna bryła w plikach (starszy wizualizator go pomija).
         if (p.mount === 'stand') {
           params.stand = true;

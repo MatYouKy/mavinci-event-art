@@ -55,7 +55,7 @@ import {
 import { screenSpans, snapToWall, standSupport, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
 import {
   standCardsOf, standCover, standHostOf, standGuests, standLink, standPoleLength, standPoleNote, standPoleOf, standShares, standSocketPoint,
-  type StandCards,
+  type StandCards, isMatrix,
 } from '@/lib/CRM/visualizations/visualizationScene';
 import { QSC_KS_SIDE } from '@/lib/CRM/visualizations/visualizationQsc';
 import { decorBom, decorDimensionsText, decorTemplateInfo, type DecorConfig } from '@/lib/CRM/visualizations/visualizationDecor';
@@ -105,7 +105,7 @@ import {
 } from '@/lib/CRM/visualizations/visualizationRollScreen';
 import {
   GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, MIRROR_BALL, STANCHION_POSTS, STANCHION_ROPES, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole,
-  STAND_POLES, STAND_POLE_KINDS, STAND_SOCKETS, type StandPole, barUprightHeight, fixtureKind, fixtureMount,
+  STAND_POLES, STAND_POLE_KINDS, STAND_SOCKETS, type StandPole, barUprightHeight, fixtureKind, fixtureMount, MATRIX_WALL, matrixWallOf,
   isMirrorBallCard, isStanchionCard, stanchionOf, towerSegmentKey,
   type TrussBase, TV, TV_MOUNTS, TV_STANDS, TV_STAND_KEYS, isTvCard, isTvStandCard, tvCardInches, tvStandModel, tvStandRange, type TvMount,
   type TvStandKey,
@@ -3225,6 +3225,29 @@ function ItemPanel({
           </select>
         </label>
       )}
+      {isMatrix(item, entry?.catalog) && (() => {
+        // Cameo Matrix (u534): na pałąku albo panele bez pałąka łączone w ścianę bez szczelin (jak moduły LED).
+        const wall = matrixWallOf(item, entry?.catalog);
+        const count = (v: number, max: number) => Math.min(max, Math.max(1, Math.round(Number.isFinite(v) ? v : 1)));
+        return (
+          <div className="space-y-2">
+            <label className="block">
+              <span className={label}>Panel</span>
+              <select className={inputClass} disabled={!canEdit} value={wall ? 'wall' : 'bracket'}
+                onChange={(e) => onChange({ params: e.target.value === 'wall' ? { ...item.params, matrix_wall: true } : withoutParam(item.params, 'matrix_wall') })}>
+                <option value="bracket">Na pałąku</option>
+                <option value="wall">Bez pałąka — panele łączone</option>
+              </select>
+            </label>
+            {wall && (
+              <div className="grid grid-cols-2 gap-2">
+                {numberField('Panele w poziomie', wall.cols, (v) => setParam('matrix_cols', count(v, MATRIX_WALL.cols)), 1, '')}
+                {numberField('Panele w pionie', wall.rows, (v) => setParam('matrix_rows', count(v, MATRIX_WALL.rows)), 1, '')}
+              </div>
+            )}
+          </div>
+        );
+      })()}
       {stand && <FixtureStandPanel item={item} stand={stand} cards={standCards} support={support} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'fixture' && lightFields}
       {item.kind === 'fixture' && dmx && (

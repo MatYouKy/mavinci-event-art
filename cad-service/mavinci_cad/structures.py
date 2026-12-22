@@ -1564,16 +1564,18 @@ def matrix_height(tilt: float) -> float:
     return k["pivot"] + max(k["knob"]["up"], head)
 
 
+def _matrix_pieces(parts: _Pieces):
+    """Części panelu Matrix w stałej kolejności kolorów (obudowa, pałąk, ramki, odbłyśniki, diody, wyświetlacz) — jak
+    ``matrixPieces`` w CRM."""
+    return (parts.of(FIXTURE["body"]), parts.of(FIXTURE["yoke"]), parts.of(FIXTURE["bezel"]), parts.of(RETRO["reflector"]),
+            parts.of(FIXTURE["cells"]), parts.of(FIXTURE["display"]))
+
+
 def _matrix(parts: _Pieces, tilt: float) -> None:
     """Bryła Matrix Panel 3 WW — jak ``matrixMesh`` w CRM: pałąk z ceownika z płytkami, podkładkami i pokrętłami, panel z frontem
     z otworami, odbłyśnikami i diodami, zatrzaskami i tyłem (złącza, wyświetlacz, ucho)."""
     k = MATRIX_3WW
-    body = parts.of(FIXTURE["body"])
-    yoke = parts.of(FIXTURE["yoke"])
-    bezel = parts.of(FIXTURE["bezel"])
-    reflector = parts.of(RETRO["reflector"])
-    glass = parts.of(FIXTURE["cells"])
-    display = parts.of(FIXTURE["display"])
+    _, yoke, bezel, _, _, _ = _matrix_pieces(parts)
     z = k["pivot"]
     b = k["bracket"]
     yoke.box(-b["web"], b["web"], -b["half"], b["half"], 0.0, b["sheet"])
@@ -1598,6 +1600,15 @@ def _matrix(parts: _Pieces, tilt: float) -> None:
         k0, k1 = side * kn["y0"], side * kn["y1"]
         bezel.box(-kn["hw"], kn["hw"], min(k0, k1), max(k0, k1), z - kn["down"], z + kn["up"])
     tilted = parts.mark()
+    _matrix_panel(parts, z)
+    parts.rotate_since(tilted, (0.0, 0.0, z), (0.0, 1.0, 0.0), math.radians(-tilt))
+
+
+def _matrix_panel(parts: _Pieces, z: float) -> None:
+    """Panel Matrix (stojący, środek na wysokości ``z``) — jak ``matrixPanel`` w CRM: obudowa, front z otworami, odbłyśniki
+    i diody, zatrzaski do łączenia paneli, tył (złącza, wyświetlacz, ucho)."""
+    k = MATRIX_3WW
+    body, yoke, bezel, reflector, glass, display = _matrix_pieces(parts)
     g = k["grid"]
     h = k["panel"] / 2
     x0, x1 = -k["rear"], k["front"]
@@ -1634,7 +1645,6 @@ def _matrix(parts: _Pieces, tilt: float) -> None:
     for piece, bk in ((bezel, k["back"]["sockets"]), (display, k["back"]["display"]), (yoke, k["back"]["eyelet"])):
         y0, y1, z0, z1, out = _matrix_back(bk)
         piece.box(x0 - out, x0, y0, y1, z + z0, z + z1)
-    parts.rotate_since(tilted, (0.0, 0.0, z), (0.0, 1.0, 0.0), math.radians(-tilt))
 
 
 def matrix_parts(mount: str, tilt: float = 0.0):
@@ -1643,6 +1653,31 @@ def matrix_parts(mount: str, tilt: float = 0.0):
     parts = _Pieces()
     _matrix(parts, tilt)
     return parts.done(flip=mount == "hanging")
+
+
+# Ściana z paneli Matrix bez pałąków (u534, jak ``MATRIX_WALL`` w CRM): panele w poziomie (w edytorze do 20) i w pionie (instrukcja
+# Cameo: najwyżej 5 jeden nad drugim).
+MATRIX_WALL = {"cols": 20, "rows": 5}
+
+
+def matrix_panel_parts():
+    """Panel Matrix bez pałąka (u534, jak ``matrixPanelMeshes`` w CRM): środek panelu w (0, 0, 0), front w +X, ułożony jak wiszący
+    (diody rzędami od lewej górnej, patrząc na front) — ta sama bryła w każdym miejscu ściany."""
+    parts = _Pieces()
+    _matrix_panel(parts, 0.0)
+    return parts.done(flip=True)
+
+
+def matrix_panel_mesh() -> trimesh.Trimesh:
+    return to_mesh(matrix_panel_parts())
+
+
+def matrix_wall_panels(cols: int, rows: int, mount: str) -> list[tuple[float, float]]:
+    """Środki paneli ściany (u534, jak ``matrixWallPanels`` w CRM) w układzie elementu (y, z od wysokości elementu): rzędami od góry,
+    w rzędzie od lewej patrząc na front (kolejność adresów DMX); stojąca — spód ściany na wysokości elementu, wisząca — wierzch."""
+    p = MATRIX_3WW["panel"]
+    top = 0.0 if mount == "hanging" else rows * p
+    return [(-cols * p / 2 + (k % cols + 0.5) * p, top - (k // cols + 0.5) * p) for k in range(cols * rows)]
 
 
 def portman_model(entry) -> str | None:

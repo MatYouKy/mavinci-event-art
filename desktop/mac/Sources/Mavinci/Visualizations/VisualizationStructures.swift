@@ -1887,6 +1887,42 @@ enum SceneStructures {
             let head = reach().map { $0.0 * sin(t) + $0.1 * cos(t) }.max() ?? 0
             return pivot + Swift.max(knob.up, head)
         }
+
+        /// Ściana z paneli bez pałąków (u534, jak `MatrixWall` w CRM): panele łączone zatrzaskami bokami, bez szczelin — `cols`
+        /// w poziomie, `rows` w pionie (instrukcja Cameo: najwyżej 5 jeden nad drugim; w poziomie w edytorze do 20).
+        struct Wall: Equatable {
+            let cols: Int
+            let rows: Int
+        }
+        static let wallMax = (cols: 20, rows: 5)
+
+        /// Ściana z parametrów elementu (jak `matrixWallOf` w CRM): lampa retro z kartą Matrix Panel 3 WW i `matrix_wall`;
+        /// liczby paneli poza zakresem — 1; `nil` — panel na pałąku albo inne urządzenie.
+        static func wall(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Wall? {
+            guard item.kind == .fixture, FixtureAim.kind(item.params["type"]?.string) == "retro", matrixModel(entry) != nil,
+                  item.params["matrix_wall"]?.bool == true else { return nil }
+            func count(_ key: String, _ max: Int) -> Int {
+                guard let v = item.params[key]?.number, v == v.rounded(), v >= 1, v <= Double(max) else { return 1 }
+                return Int(v)
+            }
+            return Wall(cols: count("matrix_cols", wallMax.cols), rows: count("matrix_rows", wallMax.rows))
+        }
+
+        /// Sztuki sprzętu w urządzeniu (jak `fixtureUnits` w CRM): ściana — panele, inne — 1.
+        static func units(_ item: SceneItem, _ entry: SceneCatalogEntry?) -> Int {
+            wall(item, entry).map { $0.cols * $0.rows } ?? 1
+        }
+
+        /// Środki paneli ściany w układzie elementu [y, z od wysokości elementu] (jak `matrixWallPanels` w CRM): rzędami od góry,
+        /// w rzędzie od lewej patrząc na front; stojąca — spód ściany na wysokości elementu, wisząca — wierzch.
+        static func wallPanels(_ wall: Wall, mount: String) -> [SIMD2<Double>] {
+            let top = mount == "hanging" ? 0 : Double(wall.rows) * panel
+            let left: Double = -Double(wall.cols) * panel / 2
+            return (0..<(wall.cols * wall.rows)).map { k -> SIMD2<Double> in
+                let c = Double(k % wall.cols), r = Double(k / wall.cols)
+                return SIMD2(left + (c + 0.5) * panel, top - (r + 0.5) * panel)
+            }
+        }
     }
 
     /// Bryła Matrix Panel 3 WW (u532, jak `matrixMeshes` w CRM); `mount` — "hanging" (pod punktem montażu), "standing" albo "stand".
@@ -1901,10 +1937,16 @@ enum SceneStructures {
         }
     }
 
+    /// Części panelu Matrix w stałej kolejności kolorów (obudowa, pałąk, ramki, odbłyśniki, diody, wyświetlacz) — jak `matrixPieces` w CRM.
+    private static func matrixPieces(_ parts: Pieces)
+        -> (body: Piece, yoke: Piece, bezel: Piece, reflector: Piece, glass: Piece, display: Piece) {
+        (parts.of(fxBody), parts.of(fxYoke), parts.of(fxBezel), parts.of(retroReflector), parts.of(fxCells), parts.of(fxDisplay))
+    }
+
     private static func matrixBuild(_ parts: Pieces, _ aim: FixtureAim) {
         let M = Matrix3ww.self
-        let body = parts.of(fxBody), yoke = parts.of(fxYoke), bezel = parts.of(fxBezel), reflector = parts.of(retroReflector)
-        let glass = parts.of(fxCells), display = parts.of(fxDisplay)
+        let pieces = matrixPieces(parts)
+        let yoke = pieces.yoke, bezel = pieces.bezel
         let z = M.pivot, B = M.bracket, P = M.plate, K = M.knob
         // Pałąk (ceownik półkami do panelu): poprzeczka na z = 0, ramiona, odgięcie do płytki z hakiem, podkładka, śruba i pokrętło.
         yoke.box(-B.web, B.web, -B.half, B.half, 0, B.sheet)
@@ -1926,8 +1968,17 @@ enum SceneStructures {
             let k0 = side * K.y0, k1 = side * K.y1
             bezel.box(-K.hw, K.hw, Swift.min(k0, k1), Swift.max(k0, k1), z - K.down, z + K.up)
         }
-        // Panel wzdłuż +x (przed pochyleniem): obudowa za odbłyśnikami, ścianki boczne do frontu, front z otworami, odbłyśniki i diody.
+        // Panel wzdłuż +x (przed pochyleniem).
         let tilted = parts.mark()
+        matrixPanel(parts, z: z)
+        parts.rotateSince(tilted, pivot: SIMD3(0, 0, z), axis: SIMD3(0, 1, 0), angle: -aim.tilt * .pi / 180)
+    }
+
+    /// Panel Matrix (stojący, środek na wysokości `z`; jak `matrixPanel` w CRM): obudowa za odbłyśnikami, ścianki boczne do frontu,
+    /// front z otworami, odbłyśniki i diody, zatrzaski do łączenia paneli i tył (złącza, wyświetlacz, ucho do linki).
+    private static func matrixPanel(_ parts: Pieces, z: Double) {
+        let M = Matrix3ww.self
+        let (body, yoke, bezel, reflector, glass, display) = matrixPieces(parts)
         let g = M.grid
         let h = M.panel / 2
         let x0 = -M.rear, x1 = M.front
@@ -1972,7 +2023,38 @@ enum SceneStructures {
             let r = Matrix3ww.back(b)
             piece.box(x0 - r.out, x0, r.y0, r.y1, z + r.z0, z + r.z1)
         }
-        parts.rotateSince(tilted, pivot: SIMD3(0, 0, z), axis: SIMD3(0, 1, 0), angle: -aim.tilt * .pi / 180)
+    }
+
+    /// Panel Matrix bez pałąka (u534, jak `matrixPanelMeshes` w CRM) do ściany z paneli: środek panelu w (0, 0, 0), front w +x,
+    /// ułożony jak wiszący (diody rzędami od lewej górnej, patrząc na front); ta sama siatka w każdym miejscu ściany.
+    static func matrixPanelMeshes() -> [StructureMesh] {
+        let id = "fx:matrix:3ww:panel"
+        return cached(id) {
+            let parts = Pieces("prop:\(id)")
+            matrixPanel(parts, z: 0)
+            return parts.done(flip: true)
+        }
+    }
+
+    /// Światło ściany z paneli (u534, jak `matrixWallBeam` w CRM): snopy z siatki najwyżej 4 × 3 na froncie (rzędami od góry, od
+    /// lewej), diody paneli w kolejności `wallPanels` (w panelu — jak wiszący), bez pochylenia.
+    static func matrixWallBeam(_ wall: Matrix3ww.Wall, mount: String) -> FixtureBeam {
+        let M = Matrix3ww.self
+        let W = Double(wall.cols) * M.panel, H = Double(wall.rows) * M.panel
+        let top = mount == "hanging" ? 0 : H
+        let nx = Swift.min(wall.cols, 4), ny = Swift.min(wall.rows, 3)
+        var origins: [SIMD3<Double>] = []
+        let dy = W / Double(nx), dz = H / Double(ny)
+        for j in 0..<ny {
+            for i in 0..<nx {
+                let y: Double = -W / 2 + (Double(i) + 0.5) * dy
+                let z: Double = top - (Double(j) + 0.5) * dz
+                origins.append(SIMD3(M.front + 0.002, y, z))
+            }
+        }
+        let led = M.front - M.grid.cup + 0.004
+        let cells = M.wallPanels(wall, mount: mount).flatMap { p in M.cells().map { SIMD3(led, p.x - $0.x, p.y - $0.y) } }
+        return FixtureBeam(origins: origins, dir: SIMD3(1, 0, 0), aperture: Swift.min(dy, dz) / 2, cells: cells, radius: M.grid.mouth)
     }
 
     /// Światło Matrix Panel 3 WW (przed obrotem wiszącego): środek frontu, diody w odbłyśnikach (rzędami jak `cells()`), z panelem.
@@ -2284,9 +2366,11 @@ enum SceneStructures {
     /// Światło urządzenia (u413, jak `fixtureBeam` w CRM) w układzie elementu; `spec` (u414) — komórki i układ z karty (u439: lampa
     /// Portman); `mount` jak w `fixture`.
     static func fixtureBeam(type: String, look: String, mount: String, w: Double, d: Double, h: Double, aim: FixtureAim?,
-                            spec: FixtureSpec = FixtureSpec()) -> FixtureBeam {
-        let W = Swift.max(0.05, w), D = Swift.max(0.05, d), Hh = Swift.max(0.05, h)
+                            spec: FixtureSpec = FixtureSpec(), wall: Matrix3ww.Wall? = nil) -> FixtureBeam {
         let kind = FixtureAim.kind(type)
+        // Ściana z paneli Matrix bez pałąków (u534): od razu w układzie elementu (wisząca — wierzch na wysokości elementu).
+        if kind == "retro", spec.matrix != nil, let wall { return matrixWallBeam(wall, mount: mount) }
+        let W = Swift.max(0.05, w), D = Swift.max(0.05, d), Hh = Swift.max(0.05, h)
         let a = (aim ?? FixtureAim.defaults(kind)).clamped(kind)
         let cellsSpec = kind == "moving_head" ? nil : spec.cells
         let y = SIMD3<Double>(0, 1, 0)
