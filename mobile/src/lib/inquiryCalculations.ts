@@ -6,6 +6,7 @@ import { crmPost, forgetFunnel, inquiriesGet, inquiriesPost } from './inquiriesA
  * GET op=calcQuery&query=editor|catalog|pdf|pdfPayload|travel|importSources|emailSetup|consumption|fuel, POST op=calcAction
  * (remove, duplicate, select, saveItem, addItems, removeItem, save, importItems, emailPreview; kalkulacja w `targetId`),
  * op=calcEmail. PDF generuje serwer CRM (`/bridge/events/calculation-pdf`) — plik przy zapytaniu albo w wydarzeniu zapytania.
+ * „Kopiuj do…” (u540, `src/lib/native/calculationCopy.ts`): query=copyTargets, action=copyTo — inny event albo zapytanie.
  */
 
 export type CalcCategory = 'equipment' | 'staff' | 'transport' | 'other';
@@ -98,6 +99,18 @@ export const calcPdfLink = (inquiryId: string, calculationId: string, current: b
 
 export const removeCalculation = (inquiryId: string, calculationId: string) => action(inquiryId, 'remove', {}, calculationId);
 export const duplicateCalculation = (inquiryId: string, calculationId: string) => action(inquiryId, 'duplicate', {}, calculationId);
+/** Event albo zapytanie, do którego można skopiować kalkulację (`detail` — data, miejsce / klient, etap). */
+export type CalcCopyTarget = { kind: 'event' | 'inquiry'; id: string; name: string; detail: string };
+export type CalcCopyFilter = 'all' | CalcCopyTarget['kind'];
+export type CalcCopyReply = { ok: boolean; calculationId: string; eventId: string | null; inquiryId: string | null; itemsCount: number; total: number };
+/** Najnowsze zapytania i eventy albo wyszukane po nazwie, miejscu i kliencie (bez tego zapytania). */
+export const loadCalcCopyTargets = (inquiryId: string, search: string, filter: CalcCopyFilter) =>
+  query<{ targets: CalcCopyTarget[] }>(inquiryId, 'copyTargets', { search, filter });
+/** Kopia do innego eventu albo zapytania: nazwa, notatki i pozycje (bez PDF); `requestId` — ten sam przy ponowieniu. */
+export const copyCalculationTo = (inquiryId: string, calculationId: string, target: Pick<CalcCopyTarget, 'kind' | 'id'>, requestId: string) =>
+  action<CalcCopyReply>(inquiryId, 'copyTo', { to: target.kind, toId: target.id, requestId }, calculationId);
+export const calcCopySuccess = (target: Pick<CalcCopyTarget, 'kind' | 'name'>) =>
+  `Skopiowano kalkulację do ${target.kind === 'event' ? 'eventu' : 'zapytania'} „${target.name}”.`;
 /** „Wybierz kalkulację” (`select_inquiry_calculation`) z kontrolą poprzedniego wyboru. */
 export const selectCalculation = (inquiryId: string, calculationId: string, expected: string | null) => action(inquiryId, 'select', { expected }, calculationId);
 export const saveCalcItem = (inquiryId: string, calculationId: string, item: CalcItemPayload) => action(inquiryId, 'saveItem', { calculationId, item });

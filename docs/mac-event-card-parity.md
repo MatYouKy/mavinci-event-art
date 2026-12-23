@@ -66,7 +66,7 @@ Zakładki w CRM (`EVENT_TAB_GROUPS`, kolejność paska): **Wydarzenie** — Prze
 - [ ] Wystaw fakturę z wydarzenia (`IssueInvoiceFromEventModal`, KSeF), faktura końcowa — w CRM
 
 ## Kalkulacje
-- [x] Lista (suma netto, PDF, akceptacja jako źródło finansów), nowa, duplikuj (`duplicate_sales_calculation`), usuń; edytor (sekcje Pozycje / Ludzie / Transport / Pozostałe, sumy netto i brutto, moc 230 / 400 V, waga, kolejność przeciąganiem), pozycja z magazynu ze stanem, usługa personelu z katalogu, pojazd z bazy, ręczna; trasa i stawka paliwa (Google Maps, ceny AutoCentrum, VAT paliwa); import z oferty (produkty, zawartość, transport); PDF (`/bridge/events/calculation-pdf`) — **PDF lokalnie**, podgląd / pobierz / drukuj
+- [x] Lista (suma netto, PDF, akceptacja jako źródło finansów), nowa, duplikuj (`duplicate_sales_calculation`), kopiuj do innego eventu / zapytania (`copy_calculation_to`, `CalculationCopySheet`, u540), usuń; edytor (sekcje Pozycje / Ludzie / Transport / Pozostałe, sumy netto i brutto, moc 230 / 400 V, waga, kolejność przeciąganiem), pozycja z magazynu ze stanem, usługa personelu z katalogu, pojazd z bazy, ręczna; trasa i stawka paliwa (Google Maps, ceny AutoCentrum, VAT paliwa); import z oferty (produkty, zawartość, transport); PDF (`/bridge/events/calculation-pdf`) — **PDF lokalnie**, podgląd / pobierz / drukuj
 - [ ] Wyślij kalkulację e-mailem (`SendCalculationEmailModal`) — w CRM
 
 ## Umowy (`EventContractTab`)

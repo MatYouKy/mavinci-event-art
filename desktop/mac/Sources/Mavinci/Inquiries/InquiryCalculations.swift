@@ -5,6 +5,7 @@ import AppKit
 // w `/crm/inquiries/[id]`: lista (wybór kalkulacji, otwarcie, kopia, PDF), edytor jak w wydarzeniu (`CalculationEditorView`)
 // z kontekstem zapytania po lewej (`InquirySourceContextPanel`). Serwer: `/bridge/native/v1/inquiries` — GET op=calcQuery,
 // POST op=calcAction / calcEmail (`src/lib/native/eventCalculations.ts`), PDF: `/bridge/events/calculation-pdf` z `inquiryId`.
+// „Kopiuj do…” innego eventu / zapytania (u540): `CalculationCopySheet` (`src/lib/native/calculationCopy.ts`).
 
 extension InquiriesStore {
     /// Odczyt modułu kalkulacji zapytania (`editor`, `catalog`, `pdf`, `pdfPayload`, `travel`, `importSources`, `emailSetup`,
@@ -109,6 +110,8 @@ extension CalculationBackend {
     @EnvironmentObject private var state: Workspace
     @State private var busy: String?
     @State private var preview: NativePreview?
+    /// „Kopiuj do…” — inny event albo zapytanie (u540); także bez prowadzenia zapytania (miejsce docelowe sprawdza serwer).
+    @State private var copying: CalculationCopyRoute?
 
     /// `accepted_calculation_id` zapytania.
     private var selectedID: String? { calculations.first { $0.selected ?? false }?.id }
@@ -132,6 +135,12 @@ extension CalculationBackend {
             }
         }
         .sheet(item: $preview) { NativeDocumentPreview(preview: $0) }
+        .sheet(item: $copying) { route in
+            CalculationCopySheet(backend: backend, route: route) { target, _, open in
+                state.succeed(target.copiedText)
+                if open { target.open(in: state) }
+            }
+        }
     }
 
     private func row(_ calculation: InquiryWorkspaceData.Calculation) -> some View {
@@ -174,6 +183,10 @@ extension CalculationBackend {
             Button { Task { await generate(calculation) } } label: { Label("Generuj PDF", systemImage: "doc.text") }
                 .disabled(busy != nil)
         }
+        Button { copying = CalculationCopyRoute(id: calculation.id, name: calculation.name) } label: {
+            Label("Kopiuj do…", systemImage: "arrow.right.doc.on.clipboard")
+        }
+        .disabled(busy != nil)
         Divider()
         Button { Task { await showPdf(calculation, download: false) } } label: { Label("Pokaż PDF", systemImage: "eye") }
             .disabled(busy != nil || !hasPdf)

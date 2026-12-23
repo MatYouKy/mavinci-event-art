@@ -42,6 +42,12 @@ import {
   setInquiryTeamMember,
 } from '@/lib/native/inquiryWorkspaceTools';
 import { inquiryCalculationAction, inquiryCalculationQuery, sendInquiryCalculationEmail } from '@/lib/native/eventCalculations';
+import {
+  inquiryCalculationCopyAction,
+  inquiryCalculationCopyQuery,
+  isInquiryCalculationCopyAction,
+  isInquiryCalculationCopyQuery,
+} from '@/lib/native/calculationCopy';
 import { askInquiryStatus, closeInquiryStatus, inquiryChat, inquiryStatusRequests, openInquiryChat } from '@/lib/native/inquiryChat';
 import { createInquiry, inquirySlaSettings, newInquirySetup, saveInquirySlaSettings } from '@/lib/native/inquiryCreate';
 import { specialDays } from '@/lib/native/eventCreate';
@@ -64,7 +70,8 @@ export const maxDuration = 180;
  * workspaceEmailSend | workspaceEmailImprove | workspaceAsk | workspaceGuests | workspaceApprove | workspaceClient |
  * workspaceTeam | workspaceLeave {note} (wypisanie się ze współpracy) | workspaceTask | workspaceConvert. Wysyłka e-maili i asystent AI tokenem pracownika (jak przeglądarka).
  * Kalkulacje zapytania (`src/lib/native/eventCalculations.ts`, edytor jak w wydarzeniu): GET op=calcQuery&id&query=…;
- * POST op=calcAction {id, action, targetId?, …} | calcEmail {id, calculationId, …}.
+ * POST op=calcAction {id, action, targetId?, …} | calcEmail {id, calculationId, …}. „Kopiuj do…” (`src/lib/native/calculationCopy.ts`,
+ * u540): GET op=calcQuery&query=copyTargets&search&filter; POST op=calcAction action=copyTo {targetId, to, toId, requestId}.
  * Nowe zapytanie i SLA (`src/lib/native/inquiryCreate.ts`, jak `NewInquiryModal` i `InquirySlaSettingsModal`): GET
  * op=newSetup | specialDays&from=… (nietypowe dni terminu) | slaSettings; POST op=create {id, form} | slaSave {settings}.
  * Nowe zapytanie — jak w CRM (także z kalendarza) dla każdego pracownika, zapis rozstrzyga RLS; SLA — administrator.
@@ -148,6 +155,7 @@ export async function GET(request: Request) {
       case 'convertSetup':
         return nativeJson(await inquiryConvertSetup(ctx, q('id')));
       case 'calcQuery':
+        if (isInquiryCalculationCopyQuery(q('query'))) return nativeJson(await inquiryCalculationCopyQuery(ctx, q('id'), url.searchParams));
         return nativeJson(await inquiryCalculationQuery(ctx, q('id'), q('query'), url.searchParams));
       case 'chat':
         return nativeJson(await inquiryChat(ctx, q('id')));
@@ -315,7 +323,12 @@ export async function POST(request: Request) {
       case 'workspaceTask': return done(await createInquiryTask(ctx, body));
       case 'workspaceConvert': return done(await convertInquiry(ctx, body));
       // `id` to zapytanie; identyfikator kalkulacji czynności (usuń, duplikuj, wybierz) przychodzi w `targetId`.
-      case 'calcAction': return done((await inquiryCalculationAction(ctx, id, String(body.action || ''), { ...body, id: body.targetId ?? null })) as Record<string, unknown>);
+      case 'calcAction': {
+        const action = String(body.action || '');
+        const payload = { ...body, id: body.targetId ?? null };
+        if (isInquiryCalculationCopyAction(action)) return done(await inquiryCalculationCopyAction(ctx, id, payload));
+        return done((await inquiryCalculationAction(ctx, id, action, payload)) as Record<string, unknown>);
+      }
       case 'calcEmail': return nativeJson(await sendInquiryCalculationEmail(ctx, bearer(request), id, body));
       default:
         return failure('Nieznana operacja.');

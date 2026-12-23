@@ -1,14 +1,17 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing, borderRadius, typography, glow } from '../../theme';
 import { calcMoney, calcPdfLink, duplicateCalculation, generateCalcPdf, selectCalculation } from '../../lib/inquiryCalculations';
 import type { WorkspaceCalculation } from '../../lib/inquiryWorkspace';
-import { SmallButton, kit } from './InquiryKit';
+import { navigateToEvent, navigateToInquiry } from '../../navigation/navigationRef';
+import { SmallButton, afterModal, kit } from './InquiryKit';
+import { CalculationCopySheet } from './CalculationCopySheet';
 
 /*
  * Kalkulacje zapytania (`InquiryCalculationsPanel` w CRM, lista na Macu): liczba pozycji, wartość netto, „PDF gotowy” / „Robocza”,
- * „Wybrana kalkulacja”. Czynności: otwórz (edytor), wybierz kalkulację, duplikuj, generuj PDF (serwer), pokaż PDF.
+ * „Wybrana kalkulacja”. Czynności: otwórz (edytor), wybierz kalkulację, duplikuj, kopiuj do innego eventu / zapytania (u540),
+ * generuj PDF (serwer), pokaż PDF.
  */
 
 type Run = <T>(label: string, action: () => Promise<T>, success?: string) => Promise<T | null>;
@@ -18,6 +21,8 @@ export function CalculationsList({ inquiryId, calculations, canManage, run, onCr
   onCreate: () => void; onOpen: (calculationId: string) => void; onChanged: () => void; onPdf: (url: string, title: string) => void;
 }) {
   const selected = calculations.find((item) => item.selected)?.id ?? null;
+  // „Kopiuj do…” — także bez prowadzenia zapytania (wystarczy podgląd kalkulacji); miejsce docelowe sprawdza serwer.
+  const [copying, setCopying] = useState<WorkspaceCalculation | null>(null);
   const select = async (calculation: WorkspaceCalculation) => {
     const reply = await run('Zapisuję wybór…', () => selectCalculation(inquiryId, calculation.id, selected),
       'Wybrano kalkulację. Wyceny zapisanych ofert pozostają zachowane.');
@@ -58,11 +63,18 @@ export function CalculationsList({ inquiryId, calculations, canManage, run, onCr
             <SmallButton label={canManage ? 'Otwórz' : 'Podgląd'} icon={canManage ? 'edit-2' : 'eye'} primary onPress={() => onOpen(calculation.id)} />
             {canManage && calculation.id !== selected ? <SmallButton label="Wybierz kalkulację" icon="check-circle" onPress={() => void select(calculation)} /> : null}
             {canManage ? <SmallButton label="Duplikuj" icon="copy" onPress={() => void duplicate(calculation)} /> : null}
+            <SmallButton label="Kopiuj do…" icon="clipboard" onPress={() => setCopying(calculation)} />
             {canManage ? <SmallButton label="Generuj PDF" icon="file-text" onPress={() => void generate(calculation)} /> : null}
             {calculation.pdf ? <SmallButton label="Pokaż PDF" icon="file" onPress={() => void showPdf(calculation)} /> : null}
           </View>
         </View>
       ))}
+      {copying ? (
+        <CalculationCopySheet inquiryId={inquiryId} calculation={copying} run={run} onClose={() => setCopying(null)}
+          onCopied={(target, _reply, open) => {
+            if (open) afterModal(() => (target.kind === 'event' ? navigateToEvent(target.id) : navigateToInquiry(target.id)));
+          }} />
+      ) : null}
     </View>
   );
 }

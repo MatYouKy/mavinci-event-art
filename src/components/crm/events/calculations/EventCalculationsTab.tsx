@@ -2,8 +2,10 @@
 import type { CalculationTransportEstimate } from './CalculationVehicleTravel';
 
 import { duplicateCalculation } from '@/lib/CRM/calculations/calculationActions';
+import { copySuccessMessage } from '@/lib/CRM/calculations/calculationCopy';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Calculator,
   Plus,
@@ -17,6 +19,7 @@ import {
   Mail,
   CheckCircle2,
   Circle,
+  ClipboardCopy,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { useSnackbar } from '@/contexts/SnackbarContext';
@@ -29,6 +32,7 @@ import {
 } from '@/components/crm/events/helpers/calculations/calculations.helper';
 import { CalculationEditor } from './CalculationEditor';
 import SendCalculationEmailModal from '../../SendCalculationEmailModal';
+import CopyCalculationModal from './CopyCalculationModal';
 
 export type Category = 'equipment' | 'staff' | 'transport' | 'other';
 
@@ -80,6 +84,7 @@ interface Props {
 export default function EventCalculationsTab({ eventId, contactPerson }: Props) {
   const { showSnackbar } = useSnackbar();
   const { showConfirm } = useDialog();
+  const router = useRouter();
 
   const [list, setList] = useState<CalculationRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -89,6 +94,8 @@ export default function EventCalculationsTab({ eventId, contactPerson }: Props) 
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [printingId, setPrintingId] = useState<string | null>(null);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
+  // „Kopiuj do…” — inny event albo zapytanie (u540).
+  const [copying, setCopying] = useState<CalculationRow | null>(null);
 
   const fetchList = useCallback(
     async (showLoader = true) => {
@@ -446,6 +453,12 @@ export default function EventCalculationsTab({ eventId, contactPerson }: Props) 
                             variant: 'default',
                           },
                           {
+                            label: 'Kopiuj do…',
+                            onClick: () => setCopying(c),
+                            icon: <ClipboardCopy className="h-4 w-4" />,
+                            variant: 'default',
+                          },
+                          {
                             label: viewingId === c.id ? 'Otwieram PDF...' : 'Pokaż PDF',
                             onClick: () => handleShowPdf(c),
                             disabled: !c.generated_pdf_path || viewingId === c.id,
@@ -509,6 +522,22 @@ export default function EventCalculationsTab({ eventId, contactPerson }: Props) 
             </tbody>
           </table>
         </div>
+      )}
+      {copying && (
+        <CopyCalculationModal
+          calculation={copying}
+          excludeEventId={eventId}
+          onClose={() => setCopying(null)}
+          onCopied={(target, copied, open) => {
+            showSnackbar(copySuccessMessage(target), 'success');
+            if (open) {
+              router.push(target.kind === 'event' ? `/crm/events/${target.id}?tab=calculations` : `/crm/inquiries/${target.id}?tab=calculations`);
+            } else if (copied.eventId === eventId) {
+              // Zapytanie tego eventu — kopia należy też do eventu i pojawia się na liście.
+              void fetchList(false);
+            }
+          }}
+        />
       )}
       {sendingCalculation && (
         <SendCalculationEmailModal

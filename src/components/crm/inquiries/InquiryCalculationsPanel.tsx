@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Download, FileText, Loader2, Pencil, Plus } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { ClipboardCopy, Copy, Download, FileText, Loader2, Pencil, Plus } from 'lucide-react';
 import ResponsiveActionBar from '@/components/crm/ResponsiveActionBar';
+import CopyCalculationModal from '@/components/crm/events/calculations/CopyCalculationModal';
 import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { supabase } from '@/lib/supabase/browser';
@@ -11,6 +13,7 @@ import {
   generateSavedInquiryCalculationPdf,
   type InquiryCalculationContext,
 } from '@/lib/CRM/calculations/calculationActions';
+import { copySuccessMessage } from '@/lib/CRM/calculations/calculationCopy';
 
 type Calculation = {
   id: string;
@@ -38,7 +41,10 @@ export default function InquiryCalculationsPanel({
   onChanged: () => void;
 }) {
   const { showSnackbar } = useSnackbar();
+  const router = useRouter();
   const [rows, setRows] = useState(calculations);
+  // „Kopiuj do…” — inny event albo zapytanie (u540); także bez prowadzenia tego zapytania (wystarczy podgląd kalkulacji).
+  const [copying, setCopying] = useState<Calculation | null>(null);
   const [busy, setBusy] = useState<{ id: string; action: 'duplicate' | 'pdf' | 'view' | 'download' | 'select' } | null>(
     null,
   );
@@ -180,6 +186,12 @@ export default function InquiryCalculationsPanel({
                   show: canManage,
                 },
                 {
+                  label: 'Kopiuj do…',
+                  icon: <ClipboardCopy className="h-4 w-4" />,
+                  onClick: () => setCopying(calculation),
+                  disabled: Boolean(busy),
+                },
+                {
                   label: running && busy.action === 'pdf' ? 'Generuję PDF…' : 'Generuj PDF',
                   icon: <FileText className="h-4 w-4" />,
                   onClick: () => void perform(calculation, 'pdf'),
@@ -203,6 +215,17 @@ export default function InquiryCalculationsPanel({
           </article>
         );
       })}
+      {copying && (
+        <CopyCalculationModal
+          calculation={copying}
+          excludeInquiryId={context.inquiryId}
+          onClose={() => setCopying(null)}
+          onCopied={(target, _copied, open) => {
+            showSnackbar(copySuccessMessage(target), 'success');
+            if (open) router.push(target.kind === 'event' ? `/crm/events/${target.id}?tab=calculations` : `/crm/inquiries/${target.id}?tab=calculations`);
+          }}
+        />
+      )}
       <FullScreenLoader
         show={busy?.action === 'pdf'}
         title="Generowanie PDF"

@@ -201,6 +201,8 @@ enum CalculationPdf {
     @State private var accepting: CalculationsTabData.Calculation?
     @State private var preview: NativePreview?
     @State private var emailing: CalculationEmailRoute?
+    /// „Kopiuj do…” — inny event albo zapytanie (u540).
+    @State private var copying: CalculationCopyRoute?
 
     private var data: CalculationsTabData? { store.tab(eventID, "calculations", as: CalculationsTabData.self) }
 
@@ -228,6 +230,9 @@ enum CalculationPdf {
         }
         .sheet(item: $preview) { NativeDocumentPreview(preview: $0) }
         .sheet(item: $emailing) { route in CalculationEmailSheet(backend: .event(store, eventID), calculationID: route.calculationID, name: route.name) }
+        .sheet(item: $copying) { route in
+            CalculationCopySheet(backend: .event(store, eventID), route: route) { target, _, open in copied(target, open: open) }
+        }
         .confirmationDialog("Usunąć kalkulację?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             if let calculation = deleting { Button("Usuń", role: .destructive) { Task { await remove(calculation) } } }
             Button("Anuluj", role: .cancel) { state.snack = Snack(kind: .info, text: "Anulowano usuwanie kalkulacji") }
@@ -324,6 +329,9 @@ enum CalculationPdf {
     @ViewBuilder private func actions(_ calculation: CalculationsTabData.Calculation) -> some View {
         Button { openID = calculation.id } label: { Label("Edytuj", systemImage: "pencil") }
         Button { Task { await duplicate(calculation) } } label: { Label("Duplikuj", systemImage: "plus.square.on.square") }
+        Button { copying = CalculationCopyRoute(id: calculation.id, name: calculation.name) } label: {
+            Label("Kopiuj do…", systemImage: "arrow.right.doc.on.clipboard")
+        }
         Button { Task { await showPdf(calculation, print: false) } } label: { Label("Pokaż PDF", systemImage: "eye") }
         Button { Task { await showPdf(calculation, print: true) } } label: { Label("Drukuj PDF", systemImage: "printer") }
         Button { send(calculation) } label: { Label("Wyślij", systemImage: "envelope") }
@@ -351,6 +359,12 @@ enum CalculationPdf {
         } catch {
             state.error = store.failureText(error, "Nie udało się zduplikować kalkulacji")
         }
+    }
+
+    /// Po „Kopiuj do…” (lista odświeżona w `copyTo`); „Kopiuj i otwórz” przechodzi do miejsca docelowego.
+    private func copied(_ target: CalculationCopyTarget, open: Bool) {
+        state.succeed(target.copiedText)
+        if open { target.open(in: state) }
     }
 
     private func remove(_ calculation: CalculationsTabData.Calculation) async {

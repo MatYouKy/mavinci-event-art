@@ -4115,3 +4115,19 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Mac: `SceneStructures.towerSegments`; `SceneTower.line`, `lineLength`, `lineWarehouse`, `hasLineSegments`, obrys, horyzont, przyciąganie, lista sprzętu, bryły (`VisualizationModels.swift`); złącza (`VisualizationTrussJoints.swift`); `lineSegmentRow`, `setLineCount` (`VisualizationEditorView.swift`).
 - cad-service: `TRUSS_SEGMENTS` (`structures.py`), komunikat trawersów (`geometry.py`), test `test_truss_line_segments`, README.
 - iPhone: bez zmian.
+
+## u540 — kalkulacja: „Kopiuj do…” innego eventu albo zapytania
+
+- Baza: migracja `20261223230000_calculation_copy.sql` — `copy_calculation_to` z prawami wywołującego (źródło musi być widoczne,
+  kalkulację w miejscu docelowym pracownik musi móc utworzyć — RLS jak „Stwórz kalkulację”): nazwa, notatki i wszystkie pozycje,
+  bez PDF i akceptacji; w zapytaniu z wydarzeniem zapytania, w evencie bez zapytania; ponowienie z tym samym identyfikatorem nie
+  dubluje. `log_calculation_copy` — wpis w historii zapytania docelowego.
+- Wspólne: `src/lib/CRM/calculations/calculationCopyTargets.ts` (test `tests/calculation-copy.test.mts`) i `calculationCopy.ts` —
+  najnowsze zapytania i eventy, wyszukiwanie po nazwie, miejscu i kliencie, kopia, komunikaty.
+- Web: `CopyCalculationModal.tsx` — „Kopiuj do…” w zakładce Kalkulacje eventu (`EventCalculationsTab.tsx`) i w zapytaniu
+  (`InquiryCalculationsPanel.tsx`, także bez prowadzenia zapytania); „Kopiuj” / „Kopiuj i otwórz” (zakładka Kalkulacje celu).
+- Mac: `Events/CalculationCopySheet.swift`, menu kalkulacji eventu (`EventCalculationsTab.swift`) i zapytania
+  (`InquiryCalculations.swift`); serwer `src/lib/native/calculationCopy.ts` — `copyTargets` / `copyTo` w zakładce wydarzenia
+  i w `calcQuery` / `calcAction` zapytania (`inquiries/route.ts`). „Kopiuj i otwórz” — event na zakładce Kalkulacje, zapytanie na karcie.
+- Mobile (tablet, karta zapytania): `CalculationCopySheet.tsx`, przycisk w `CalculationsList.tsx`, `inquiryCalculations.ts`.
+  Telefon i karta eventu w aplikacji mobilnej — bez kalkulacji, bez zmian.
