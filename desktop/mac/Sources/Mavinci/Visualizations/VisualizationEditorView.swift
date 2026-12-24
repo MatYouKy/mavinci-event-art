@@ -262,6 +262,8 @@ struct VisualizationEditorView: View {
                     .id(store.selection.sorted().joined(separator: "|"))
             } else if let id = store.selectedID, let item = store.items.first(where: { $0.id == id }) {
                 VisualizationItemPanel(store: store, item: item, ceiling: ceiling) { picker = (item.kind, item.id, Self.pickerQuery(item)) }
+            } else if store.referenceSelected, let ref = store.referenceSetting {
+                referencePanel(ref)
             } else {
                 scenePanel
             }
@@ -269,6 +271,7 @@ struct VisualizationEditorView: View {
             powerPanel
             if store.editorMode == .arrange { VisualizationDmxPanel(store: store) }
             filesPanel
+            equipmentPanel
             sharePanel
         }
     }
@@ -508,12 +511,64 @@ struct VisualizationEditorView: View {
     }
 
 
+    /// Zaznaczona linia odniesienia (u541): kierunek, długość, przesunięcie równoległe, strona sali, ściana, usunięcie.
+    private func referencePanel(_ ref: SceneReference) -> some View {
+        let angle = SceneGeometry.normalize(SceneReferenceLine.angle(ref))
+        return LocationPanel(title: "Linia odniesienia", symbol: "ruler") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Od tej linii liczą się odległości elementów („Od linii odniesienia” w panelu elementu i pozycja kursora pod widokiem). "
+                     + "Na widoku: przeciągnij linię — przesuwa się równolegle, przeciągnij koniec — obrót i długość (⇧ — co 15°); "
+                     + "strzałka pokazuje stronę sali.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Kierunek [°]").font(.caption).foregroundStyle(.secondary)
+                        NumberField(title: "Kierunek", value: Binding(get: { angle }, set: { store.setReference(SceneReferenceLine.rotated(ref, to: $0)) }),
+                                    step: 1, digits: 0...1, disabled: !store.canEdit)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Długość [m]").font(.caption).foregroundStyle(.secondary)
+                        NumberField(title: "Długość", value: Binding(get: { SceneReferenceLine.length(ref) }, set: { v in
+                            guard v >= 0.2 else { return }
+                            store.setReference(ref.scaled(to: v))
+                        }), step: 0.5, digits: 0...2, disabled: !store.canEdit)
+                    }
+                }
+                if store.canEdit {
+                    HStack(spacing: 4) {
+                        Text("Przesuń").font(.caption).foregroundStyle(.secondary)
+                        Button("−5 cm") { store.setReference(SceneReferenceLine.shifted(ref, by: -0.05)) }
+                        Button("+5 cm") { store.setReference(SceneReferenceLine.shifted(ref, by: 0.05)) }
+                        Button("+50 cm") { store.setReference(SceneReferenceLine.shifted(ref, by: 0.5)) }
+                    }
+                    .controlSize(.small)
+                    .help("W stronę sali (+) albo od niej (−); na widoku też strzałki ↑ ↓.")
+                    HStack(spacing: 4) {
+                        Button { store.setReference(SceneReferenceLine.flipped(ref)) } label: { Label("Odwróć stronę sali", systemImage: "arrow.left.arrow.right") }
+                        Toggle(isOn: Binding(get: { scene.pick == .reference }, set: { scene.pick = $0 ? .reference : nil })) {
+                            Label("Do ściany", systemImage: "ruler")
+                        }
+                        .toggleStyle(.button)
+                        .help("Kliknij przy ścianie — linia przejdzie na tę ścianę.")
+                    }
+                    .controlSize(.small)
+                    HStack(spacing: 4) {
+                        Button("Usuń linię", role: .destructive) { store.setReference(nil) }
+                        Spacer()
+                        Button("Gotowe") { store.referenceSelected = false }
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
     /// Linia odniesienia (u398): ściana, od której liczą się odległości (panel elementu, pozycja kursora pod widokiem).
     private var referenceEditor: some View {
         let ref = store.referenceSetting
         return VStack(alignment: .leading, spacing: 6) {
-            Text("Linia odniesienia — " + (ref.map { "ściana \(format(SceneReferenceLine.length($0))) m (na widoku turkusowa)" } ?? "brak")
-                 + ". Od niej liczą się odległości elementów (panel elementu, pozycja kursora pod widokiem).")
+            Text("Linia odniesienia — " + (ref.map { "\(format(SceneReferenceLine.length($0))) m (na widoku turkusowa, przycisk „Linia” z prawej)" } ?? "brak")
+                 + ". Od niej liczą się odległości elementów. Kliknij ją na widoku, żeby ją przesunąć albo obrócić.")
                 .font(.caption).foregroundStyle(.secondary)
             if store.canEdit {
                 HStack(spacing: 4) {
@@ -758,6 +813,53 @@ struct VisualizationEditorView: View {
                 Text("Widoki i pliki z \(built) — po przeliczeniu pokażą obecne ustawienie.").font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// Lista sprzętu zapisana przy „Przelicz” (u538, jak w panelu wizualizacji w CRM): z niej event (Sprzęt → „Pobierz z wizualizacji”)
+    /// i kalkulacja („Z wizualizacji”) pobierają sprzęt.
+    private var equipmentPanel: some View {
+        LocationPanel(title: "Lista sprzętu (z „Przelicz”)", symbol: "shippingbox") {
+            VStack(alignment: .leading, spacing: 6) {
+                if let build = detail?.build, let lines = build.equipment, !lines.isEmpty {
+                    Text(equipmentSummary(build, lines)).font(.caption).foregroundStyle(.secondary)
+                    if detail?.upToDate != true || store.hasChanges {
+                        Label("Scena zmieniła się od zapisu — użyj „Przelicz”, żeby lista była aktualna.", systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                    ForEach(lines, id: \.equipmentId) { line in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("\(line.count) ×").monospacedDigit().frame(minWidth: 34, alignment: .trailing)
+                            Text(line.name).lineLimit(2)
+                            Spacer(minLength: 4)
+                            if let owned = line.owned {
+                                Text("w magazynie \(owned)").foregroundStyle(line.count > owned ? Color.orange : Color.secondary)
+                            }
+                        }
+                        .font(.caption)
+                    }
+                    Text(detail?.event != nil || detail?.offer != nil
+                         ? "W evencie: Sprzęt → „Pobierz z wizualizacji” (checklista), w kalkulacji — „Z wizualizacji”."
+                         : "Przypnij wizualizację do eventu albo oferty — wtedy event pobierze tę listę do checklisty i kalkulacji.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Użyj „Przelicz” — zapisze listę użytego sprzętu dla eventu i kalkulacji.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// „Zapisana 23 gru 2026, 22:10 · 13 poz., 58 szt. · Hotel Omega · Nautica I”.
+    private func equipmentSummary(_ build: VisualizationBuild, _ lines: [VisualizationEquipmentSource.Line]) -> String {
+        var parts: [String] = []
+        if let date = build.builtAt.flatMap(ISO8601DateFormatter.visualizationDate) {
+            parts.append("Zapisana " + date.formatted(date: .abbreviated, time: .shortened))
+        } else {
+            parts.append("Zapisana")
+        }
+        let units = lines.reduce(0) { $0 + $1.count }
+        parts.append("\(lines.count) poz., \(units) szt.")
+        if let scope = build.equipmentScope?.label, !scope.isEmpty { parts.append(scope) }
+        return parts.joined(separator: " · ")
     }
 
     private var sharePanel: some View {
@@ -1252,6 +1354,11 @@ struct VisualizationItemPanel: View {
                         Text("Prostokątne").tag("rect"); Text("Okrągłe").tag("round")
                     }
                     .disabled(!store.canEdit)
+                    // Ekspres do kawy na początku bufetu (u540); szklanki i patery z ciastem — liczby wyżej.
+                    Toggle("Ekspres do kawy", isOn: Binding(get: { item.params["coffee"]?.bool == true }, set: { on in
+                        store.update(item.id) { $0.params["coffee"] = on ? .flag(true) : nil }
+                    }))
+                    .disabled(!store.canEdit)
                 }
                 if item.kind == .seating {
                     Text("\(Int(item.number("rows", 8).rounded()) * Int(item.number("seats", 12).rounded())) miejsc. Blok stoi przodem do sceny; łuk — rzędy na okręgu wokół punktu przed blokiem.")
@@ -1439,7 +1546,7 @@ struct VisualizationItemPanel: View {
         })) {
             Text("Bez uchwytu (rama MG-MINA albo skrzynie osobno)").tag("")
             Text("Jarzmo MYA-MINA/LINA — podwieszone do 3, na sztycy do 2").tag("mya")
-            if stack != "flown" { Text("Uchwyt U MUB-MINA/LINA — na podłożu albo sztycy do 2").tag("mub") }
+            Text(stack == "flown" ? "Uchwyt U MUB-MINA/LINA — podwieszony do 5 (z kratownicy do 2)" : "Uchwyt U MUB-MINA/LINA — na podłożu albo sztycy do 2").tag("mub")
         }
         .disabled(!store.canEdit)
         if let hw, hw.kind == "mub", stack == "ground" {
@@ -1452,7 +1559,7 @@ struct VisualizationItemPanel: View {
 
     /// Uchwyt pod rysunkiem z boku: nazwa i podpis (obrócony, adapter na sztycę).
     private func hardwareFrame(_ hw: MeyerHardwareRig) -> MeyerArrayView.Frame {
-        .label((hw.kind == "mub" ? "Uchwyt U" : "Jarzmo") + (hw.reversed ? " (obrócony)" : "") + (hw.adapter ? " + adapter" : ""),
+        .label((hw.kind == "mub" ? (hw.hung ? "Uchwyt U (podwieszony)" : "Uchwyt U") : "Jarzmo") + (hw.reversed ? " (obrócony)" : "") + (hw.adapter ? " + adapter" : ""),
                hw.label + (hw.adapter ? " na adapterze 35 mm" : ""))
     }
 
@@ -1462,7 +1569,7 @@ struct VisualizationItemPanel: View {
     private func meyerHardwareRows(_ rig: MeyerRig, _ hw: MeyerHardwareRig, target: SceneItem) -> [MeyerArrayView.Row] {
         typealias Row = MeyerArrayView.Row
         let count = rig.cabinets.count, id = target.id, p = rig.params
-        let ref = SceneMeyer.hardwareRef(hw.kind, count)
+        let ref = SceneMeyer.hardwareRef(hw.kind, count, flown: rig.flown)
         let tilts = SceneMeyer.hardwareTilts(rig)
         let tilt = target.tilt
         let current = tilts.first(where: { abs($0 - tilt) < 1e-6 })
@@ -1476,7 +1583,8 @@ struct VisualizationItemPanel: View {
             next[k] = v
             store.update(id) { $0.params["splays"] = .text(SceneMeyer.formatSplays(next)) }
         }
-        let tiltTitle = hw.kind == "mub" ? "Pochylenie uchwytu U" + (hw.reversed ? " (obrócony o 180° — w dół)" : "") : "Pochylenie jarzma (wokół sworznia)"
+        let turned = hw.reversed ? " (obrócony o 180° — " + (hw.hung ? "w górę)" : "w dół)") : ""
+        let tiltTitle = hw.kind == "mub" ? "Pochylenie uchwytu U" + (hw.hung ? " podwieszonego" : "") + turned : "Pochylenie jarzma (wokół sworznia)"
         return (0..<count).map { k -> Row in
             if k == ref {
                 return Row(value: current ?? tilt, options: options, title: tiltTitle, set: { v in store.update(id) { $0.tilt = v } })
@@ -2748,7 +2856,11 @@ struct VisualizationItemPanel: View {
                         ForEach(ChargerLook.allCases.filter { $0 != .bare }) { Text($0.label).tag($0) }
                     }
                     .disabled(!store.canEdit)
-                    dressingColor("Kolor podkładki", d.chargerColor, "charger_color")
+                    // Podkładka transparentna i kolor kulek (u539) — np. czarne kulki na złotej, złote na transparentnej.
+                    Toggle("Transparentna", isOn: Binding(get: { d.chargerClear }, set: { on in setDressing(["charger_clear": on ? .flag(true) : nil]) }))
+                        .disabled(!store.canEdit)
+                    if !d.chargerClear { dressingColor("Kolor podkładki", d.chargerColor, "charger_color") }
+                    if d.charger == .beads { dressingColor("Kolor kulek", d.beadColor, "charger_bead_color") }
                     field("Średnica podkładki [m]", Binding(get: { d.chargerSize }, set: { v in
                         setDressing(["charger_size": .number((min(SceneTableware.chargerMax, max(SceneTableware.chargerMin, v)) * 1000).rounded() / 1000)])
                     }), step: 0.01)

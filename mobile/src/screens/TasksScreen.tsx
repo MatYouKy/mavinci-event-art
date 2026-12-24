@@ -516,7 +516,7 @@ export default function TasksScreen() {
     const draft: BoardTask = {
       id: tempId, title, titleLabel: title, description: '', priority: 'medium', boardColumn: column, orderIndex: 0, dueDate: null,
       createdBy: me, createdAt: new Date().toISOString(), isPrivate: !company, ownerId: me, eventId: null, inquiryId: null, workingBy: null,
-      workingName: '', assignees: [], comments: 0, attachments: 0,
+      workingName: '', assignees: [], comments: 0, attachments: 0, checklistDone: 0, checklistTotal: 0,
     };
     setData((current) => (current ? { ...current, tasks: [...current.tasks, draft] } : current));
     markBusy(tempId, true);

@@ -25,6 +25,7 @@ import {
   type PoleRiderChoice,
   fixSpeakerStacks, speakerStackOf, speakerStacks, SPEAKER_LAYS, speakerCanLie, speakerLaid,
   GRAPHIC_MAX_PX, canHaveGraphic, itemGraphic, itemReferenceDistance, referenceFromWalls, referenceNormal,
+  referenceAngle, referenceFlipped, referenceLength, referenceRotated, referenceScaled, referenceShifted, referenceThrough,
   VIDEO_KINDS, VIDEO_MAX_BYTES, VIDEO_POSTER_S, isScreenProp, itemSpan, itemVideo, screenLevel, withScreenLevel, withoutGraphic,
   itemMirror, mainScreen, syncScreenMirrors,
   FLOOR_SAMPLE_MAX_PX, STAGE_COVERS, STAGE_COVER_SIDES, STAGE_DECK_LAYOUTS, STAGE_TOP_COVERS, itemFloor, stageCover, stageCoverColor, stageCoverSides,
@@ -69,6 +70,7 @@ import {
   LFC_STACK, LINA_GRID_ORIENTATIONS, LINA_GRID_TOP, LINA_SPLAYS, MEYER_GRID, MEYER_HARDWARE, formatSplays, linaBaseText, meyerAngleText, meyerHasGrid,
   meyerHardwareRef, meyerHardwareTilts, meyerModel, meyerRig, meyerSplayText, type MeyerRig,
 } from '@/lib/CRM/visualizations/visualizationMeyer';
+import { scopeLabel } from '@/lib/CRM/visualizations/visualizationEquipment';
 import {
   FLOOR_ZONE_DEFAULT, ROOM_MAX_SHAPES, ROOM_SHAPE_ALIGNS, ROOM_SHAPE_COLORS, ROOM_SHAPE_LABELS, ROOM_SHAPE_LIMITS, ROOM_SHAPE_OPS, alignRoomShape,
   composeVenueRegion, newRoomShape, ringsBounds, venueBases,
@@ -268,6 +270,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   settingsRef.current = settings;
   /** Wskazanie na widoku — następne kliknięcie w scenie ustawia punkt osi albo miejsce źródła prądu. */
   const [scenePick, setScenePick] = useState<ScenePick | null>(null);
+  /** Zaznaczona linia odniesienia na widoku (u541) — panel linii nad widokiem; zaznaczenie elementu ją odznacza. */
+  const [referenceSelected, setReferenceSelected] = useState(false);
   /** Źródła prądu z lokalizacji (zapis w lokalizacji, poza sceną). */
   const [power, setPower] = useState<VisualizationPower | null>(null);
   const [addRating, setAddRating] = useState(32);
@@ -1870,6 +1874,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   };
   /** Zaznaczenie z widoku tylko w elementach bieżącego trybu (grupa z elementami sali i aranżacji — bez tych drugich). */
   const selectInMode = (ids: string[]) => {
+    if (ids.length) setReferenceSelected(false);
     const allowed = new Set(latest.current.filter((i) => isRoomKind(i.kind) === (mode === 'room')).map((i) => i.id));
     setSelection(ids.filter((itemId) => allowed.has(itemId)));
   };
@@ -2192,9 +2197,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (current.kind === 'axis') { changeSettings({ axis: { x: at.x, y: at.y, rotation: axis.rotation } }); return; }
     if (current.kind === 'reference') {
       // Linia odniesienia: najbliższa ściana (sala po stronie dodatniej — środek sali).
-      const found = referenceFromWalls(walls, at.x, at.y, venueCenter, 1.5);
-      if (!found) { showSnackbar('Kliknij bliżej ściany (do 1,5 m) — linia odniesienia to ściana sali.', 'warning'); return; }
+      // Bez ściany w pobliżu (u541) — linia 4 m przez kliknięty punkt, równoległa do frontu sceny; potem można ją przesunąć i obrócić.
+      const found = referenceFromWalls(walls, at.x, at.y, venueCenter, 1.5) ?? referenceThrough(at.x, at.y, axis.rotation);
       changeSettings({ reference: found });
+      setReferenceSelected(true);
       return;
     }
     const spot = { x: at.x, y: at.y, rotation: axis.rotation };
@@ -2204,7 +2210,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const pickHint = !scenePick ? null : scenePick.kind === 'axis'
     ? 'Kliknij na podłodze punkt osi symetrii (kierunek osi — w panelu „Sala”). Esc — anuluj.'
     : scenePick.kind === 'reference'
-      ? 'Kliknij przy ścianie, od której mają się liczyć odległości (np. ściana przy ekranie). Esc — anuluj.'
+      ? 'Kliknij przy ścianie, od której mają się liczyć odległości (np. ściana przy ekranie), albo w dowolnym miejscu podłogi — linia równoległa do frontu sceny. Esc — anuluj.'
     : scenePick.kind === 'place'
       ? 'Kliknij na podłodze miejsce tego źródła prądu (zapis w lokalizacji). Esc — anuluj.'
       : `Kliknij na podłodze miejsce nowego ${scenePick.voltage === 230 ? 'gniazda 230 V' : `przyłącza 400 V ${scenePick.rating} A`} (zapis w karcie sali lokalizacji). Esc — anuluj.`;
@@ -2289,7 +2295,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         </div>
 
         {/* Scena w 3D */}
-        <div className="min-w-0 flex-1">
+        <div className="relative min-w-0 flex-1">
+          {referenceSelected && settings.reference && (
+            <ReferencePanel value={settings.reference} canEdit={canEdit && !liveOn} picking={scenePick?.kind === 'reference'}
+              onChange={(reference) => changeSettings({ reference })}
+              onPickWall={() => setScenePick((v) => (v?.kind === 'reference' ? null : { kind: 'reference' }))}
+              onRemove={() => { changeSettings({ reference: null }); setReferenceSelected(false); }}
+              onClose={() => setReferenceSelected(false)} />
+          )}
           <VisualizationCanvas items={shownItems} catalog={allCatalog} plan={plan} lines={lines} parts={viz.parts} room={plan ? null : room}
             selection={selection} readOnly={!canEdit || liveOn} viewRef={viewRef} onSelect={selectInMode} onMenu={openMenu} onChange={onCanvasChange}
             onCabinet={(id, index) => setCabinetFocus({ id, index, seq: Date.now() })}
@@ -2304,6 +2317,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             onDragCopy={canEdit && mode === 'arrange' ? dragCopy : null}
             onLocked={canEdit ? (ids) => { refuseLocked(ids, 'przesunąć'); } : null}
             reference={settings.reference} floor={settings.floor}
+            referenceSelected={referenceSelected}
+            onReferenceSelect={(on) => setReferenceSelected(on && !!settingsRef.current.reference)}
+            onReferenceChange={canEdit && !liveOn ? (reference) => changeSettings({ reference }) : null}
+            onReferencePick={canEdit && !liveOn ? () => setScenePick({ kind: 'reference' }) : null}
             lighting={settings.lighting} onLightingChange={canEdit ? changeLighting : null}
             liveCells={liveOn ? (live.looks ?? {}) : null} />
           <input ref={graphicInput} type="file" accept="image/*" className="hidden"
@@ -2452,14 +2469,17 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               <div className="space-y-2 border-t border-[#d3bb73]/10 pt-3">
                 <p className={label}>
                   Linia odniesienia — {settings.reference
-                    ? `ściana ${metres(Math.hypot(settings.reference.x2 - settings.reference.x1, settings.reference.y2 - settings.reference.y1))} (na widoku turkusowa)`
-                    : 'brak'}. Od niej liczą się odległości elementów (panel elementu, pozycja kursora pod widokiem).
+                    ? `${metres(Math.hypot(settings.reference.x2 - settings.reference.x1, settings.reference.y2 - settings.reference.y1))} (na widoku turkusowa, warstwa „Linia”)`
+                    : 'brak'}. Od niej liczą się odległości elementów (panel elementu, pozycja kursora pod widokiem). Kliknij linię na widoku — przeciągnij,
+                  żeby ją przesunąć, za końce — obrót i długość.
                 </p>
                 {canEdit && (
                   <div className="flex flex-wrap gap-1">
                     <button type="button" className={scenePick?.kind === 'reference' ? primaryButton : secondaryButton}
                       onClick={() => setScenePick((v) => (v?.kind === 'reference' ? null : { kind: 'reference' }))}><Ruler className="h-4 w-4" />Wskaż ścianę</button>
-                    <button type="button" className={secondaryButton} disabled={!settings.reference} onClick={() => changeSettings({ reference: null })}>Usuń linię</button>
+                    <button type="button" className={secondaryButton} disabled={!settings.reference} onClick={() => setReferenceSelected(true)}>Edytuj na widoku</button>
+                    <button type="button" className={secondaryButton} disabled={!settings.reference}
+                      onClick={() => { changeSettings({ reference: null }); setReferenceSelected(false); }}>Usuń linię</button>
                   </div>
                 )}
               </div>
@@ -2511,6 +2531,25 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
                   </p>
                 ))}
                 {!items.length && <p className="text-[#e5e4e2]/60">Dodaj scenę z palety po lewej — wyznacza punkt 0 i kierunek widowni.</p>}
+              </div>
+              {/* Lista sprzętu zapisana przy „Przelicz” (u538): z niej event (Sprzęt → „Pobierz z wizualizacji”) i kalkulacja („Z wizualizacji”). */}
+              <div className="space-y-1 border-t border-[#d3bb73]/10 pt-3 text-sm text-[#e5e4e2]">
+                <p className={label}>Lista sprzętu (z „Przelicz”)</p>
+                {viz.build?.equipment?.length ? (
+                  <>
+                    <p className="text-xs text-[#e5e4e2]/55">
+                      {viz.build.builtAt ? `Zapisana ${new Date(viz.build.builtAt).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Zapisana'}
+                      {' · '}{viz.build.equipment.length} poz., {viz.build.equipment.reduce((sum, line) => sum + line.count, 0)} szt.
+                      {viz.build.equipmentScope && scopeLabel(viz.build.equipmentScope) ? ` · ${scopeLabel(viz.build.equipmentScope)}` : ''}
+                    </p>
+                    {(!viz.upToDate || dirty) && <p className="text-xs text-amber-300">Scena zmieniła się od zapisu — użyj „Przelicz”, żeby lista była aktualna.</p>}
+                    <p className="text-xs text-[#e5e4e2]/50">
+                      {viz.event || viz.offer
+                        ? 'W evencie: Sprzęt → „Pobierz z wizualizacji” (checklista), w kalkulacji — „Z wizualizacji”.'
+                        : 'Przypnij wizualizację do eventu albo oferty — wtedy event pobierze tę listę do checklisty i kalkulacji.'}
+                    </p>
+                  </>
+                ) : <p className="text-xs text-[#e5e4e2]/60">Użyj „Przelicz” — zapisze listę użytego sprzętu dla eventu i kalkulacji.</p>}
               </div>
               </>)}
             </div>
@@ -2730,6 +2769,44 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
 // MARK: Wymiar sali
 
 /** Wymiar sali: wpisywanie bez przeskakiwania wartości, zapis po wyjściu z pola albo Enter (w zakresie). */
+/** Panel zaznaczonej linii odniesienia nad widokiem (u541; jak na Macu): kierunek, długość, przesunięcie, strona sali. */
+function ReferencePanel({ value, canEdit, picking, onChange, onPickWall, onRemove, onClose }: {
+  value: SceneReference; canEdit: boolean; picking: boolean; onChange: (ref: SceneReference) => void; onPickWall: () => void;
+  onRemove: () => void; onClose: () => void;
+}) {
+  const button = 'rounded border border-[#d3bb73]/30 px-2 py-1 text-xs text-[#e5e4e2] hover:bg-[#d3bb73]/10 disabled:opacity-40';
+  const angle = Math.round(normalizeDegrees(referenceAngle(value)) * 10) / 10;
+  const length = Math.round(referenceLength(value) * 100) / 100;
+  return (
+    <div className="absolute left-3 top-14 z-20 w-72 space-y-2 rounded-lg border border-[#d3bb73]/40 bg-[#1c1f33]/95 p-3 shadow-xl">
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-medium text-[#d3bb73]">Linia odniesienia</p>
+        <button type="button" className={button} onClick={onClose}>Gotowe</button>
+      </div>
+      <p className="text-[11px] text-[#e5e4e2]/60">
+        Na widoku: przeciągnij linię — przesunięcie równoległe (co 5 cm, Alt — 1 mm), końce — obrót i długość (Shift — co 15°). Strzałka wskazuje stronę sali.
+      </p>
+      <RoomDimension text="Kierunek" unit="°" value={angle} min={-360} max={360} disabled={!canEdit} onCommit={(v) => onChange(referenceRotated(value, v))} />
+      <RoomDimension text="Długość" value={length} min={0.2} max={200} disabled={!canEdit} onCommit={(v) => onChange(referenceScaled(value, v))} />
+      {canEdit && (
+        <>
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-[11px] text-[#e5e4e2]/60">Przesuń w stronę sali:</span>
+            <button type="button" className={button} onClick={() => onChange(referenceShifted(value, -0.05))}>−5 cm</button>
+            <button type="button" className={button} onClick={() => onChange(referenceShifted(value, 0.05))}>+5 cm</button>
+            <button type="button" className={button} onClick={() => onChange(referenceShifted(value, 0.5))}>+50 cm</button>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <button type="button" className={button} onClick={() => onChange(referenceFlipped(value))}>Odwróć stronę sali</button>
+            <button type="button" className={picking ? `${button} bg-[#d3bb73]/20` : button} onClick={onPickWall}>Do ściany</button>
+            <button type="button" className={button} onClick={onRemove}>Usuń linię</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function RoomDimension({ text, value, min, max, disabled, onCommit, unit = 'm' }: {
   text: string; value: number; min: number; max: number; disabled: boolean; onCommit: (value: number) => void; unit?: string;
 }) {
@@ -3301,6 +3378,13 @@ function ItemPanel({
           </select>
         </label>
       )}
+      {item.kind === 'buffet' && (
+        // Ekspres do kawy na początku bufetu (u540); szklanki i patery z ciastem — liczby wyżej.
+        <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+          <input type="checkbox" disabled={!canEdit} checked={item.params.coffee === true} onChange={(e) => setParam('coffee', e.target.checked)} />
+          Ekspres do kawy
+        </label>
+      )}
       {item.kind === 'seating' && (
         <p className="text-xs text-[#e5e4e2]/60">
           {Math.round(Number(item.params.rows) || 0) * Math.round(Number(item.params.seats) || 0)} miejsc. Blok stoi przodem do sceny; łuk — rzędy na okręgu wokół punktu przed blokiem.
@@ -3492,7 +3576,7 @@ function MeyerHardwareFields({ item, rig, canEdit, onParams }: {
         <select className={inputClass} disabled={!canEdit} value={hw?.kind ?? ''} onChange={(e) => onParams({ hardware: e.target.value })}>
           <option value="">Bez uchwytu (rama MG-MINA albo skrzynie osobno)</option>
           <option value="mya">Jarzmo MYA-MINA/LINA — podwieszone do 3, na sztycy do 2</option>
-          <option value="mub" disabled={stack === 'flown'}>Uchwyt U MUB-MINA/LINA — na podłożu albo sztycy do 2</option>
+          <option value="mub">Uchwyt U MUB-MINA/LINA — {stack === 'flown' ? 'podwieszony do 5 (z kratownicy do 2)' : 'na podłożu albo sztycy do 2'}</option>
         </select>
       </label>
       {hw?.kind === 'mub' && stack === 'ground' && (
@@ -3530,7 +3614,7 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt, pole = false 
   if (hw) {
     // Uchwyt bez ramy (u444): rysunek z boku jak przy gronie — przy skrzyni na uchwycie pochylenie uchwytu, przy pozostałych kąt
     // tylnego GuideALinka do skrzyni bliżej uchwytu; wiersz uchwytu — jego nazwa.
-    const ref = meyerHardwareRef(hw.kind, count);
+    const ref = meyerHardwareRef(hw.kind, count, rig.flown);
     const tilts = meyerHardwareTilts(rig);
     const current = tilts.find((a) => Math.abs(a - item.tilt) < 1e-6);
     const off = hw.kind === 'mub' && count > 1 ? ' — poza otworami uchwytu' : '';
@@ -3543,7 +3627,9 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt, pole = false 
             ...tilts.map((a) => ({ value: String(a), label: meyerAngleText(a) })),
           ],
           onChange: (v) => onTilt(Number(v)),
-          title: hw.kind === 'mub' ? `Pochylenie uchwytu U${hw.reversed ? ' (obrócony o 180° — w dół)' : ''}` : 'Pochylenie jarzma (wokół sworznia)',
+          title: hw.kind === 'mub'
+            ? `Pochylenie uchwytu U${hw.hung ? ' podwieszonego' : ''}${hw.reversed ? ` (obrócony o 180° — ${hw.hung ? 'w górę' : 'w dół'})` : ''}`
+            : 'Pochylenie jarzma (wokół sworznia)',
         };
       }
       return k < ref
@@ -3552,7 +3638,7 @@ function MeyerRigPanel({ item, catalog, canEdit, onParams, onTilt, pole = false 
     });
     const frame: MeyerArrayFrame = {
       kind: 'label', title: hw.adapter ? `${hw.label} na adapterze 35 mm` : hw.label,
-      text: `${hw.kind === 'mub' ? 'Uchwyt U' : 'Jarzmo'}${hw.reversed ? ' (obrócony)' : ''}${hw.adapter ? ' + adapter' : ''}`,
+      text: `${hw.kind === 'mub' ? (hw.hung ? 'Uchwyt U (podwieszony)' : 'Uchwyt U') : 'Jarzmo'}${hw.reversed ? ' (obrócony)' : ''}${hw.adapter ? ' + adapter' : ''}`,
     };
     return (
       <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
@@ -4627,7 +4713,7 @@ function TableDressingPanel({ item, canEdit, onChange, ware, owned, nameOf, onWa
           {d.charger !== 'none' && (
             <div className="grid grid-cols-3 gap-2">
               {chooser('Wygląd', d.charger, CHARGER_LOOKS.filter((o) => o.value !== 'none'), (v) => set({ charger: v }))}
-              {colorField('Kolor', d.chargerColor, (v) => set({ charger_color: v }))}
+              {d.chargerClear ? <div /> : colorField('Kolor', d.chargerColor, (v) => set({ charger_color: v }))}
               <label className="block">
                 <span className={label}>Średnica [m]</span>
                 <input type="number" min={TABLE_WARE.chargerMin} max={TABLE_WARE.chargerMax} step={0.01} disabled={!canEdit} className={inputClass}
@@ -4636,6 +4722,9 @@ function TableDressingPanel({ item, canEdit, onChange, ware, owned, nameOf, onWa
                     if (Number.isFinite(v)) set({ charger_size: Math.min(TABLE_WARE.chargerMax, Math.max(TABLE_WARE.chargerMin, v)) });
                   }} />
               </label>
+              {/* Podkładka transparentna i kolor kulek (u539) — np. czarne kulki na złotej, złote na transparentnej. */}
+              {check('Transparentna', d.chargerClear, (on) => set({ charger_clear: on ? true : null }))}
+              {d.charger === 'beads' && colorField('Kolor kulek', d.beadColor, (v) => set({ charger_bead_color: v }))}
             </div>
           )}
           <div className="grid grid-cols-2 gap-2">

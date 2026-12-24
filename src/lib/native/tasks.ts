@@ -2,6 +2,7 @@ import 'server-only';
 import type { NativeContext } from './auth';
 import { collectionItems, collectionState, invalidateNativeSync, invalidateNativeSyncPrefix } from './sync';
 import { formatSystemSubject } from '@/lib/ui/systemLabels';
+import { checklistCounts } from '@/lib/CRM/tasks/taskChecklist';
 
 /*
  * Zadania na Macu — te same tablice co w CRM:
@@ -74,7 +75,7 @@ async function loadBoard(ctx: NativeContext, board: TaskBoard, eventId?: string 
     tasks = [...byId.values()];
   }
   const ids = tasks.map((t) => String(t.id));
-  const [assignees, comments, attachments] = await Promise.all([
+  const [assignees, comments, attachments, checklists] = await Promise.all([
     inChunks(ids, async (part) => {
       const { data, error } = await s.from('task_assignees')
         .select('task_id,employee_id,employees:employees!task_assignees_employee_id_fkey(name,surname,avatar_url,avatar_metadata)').in('task_id', part);
@@ -90,6 +91,8 @@ async function loadBoard(ctx: NativeContext, board: TaskBoard, eventId?: string 
       const { data } = await s.from('task_attachments').select('task_id').in('task_id', part);
       return data || [];
     }),
+    // Lista kontrolna (u536): postęp „3/5” na karcie.
+    checklistCounts(s as any, ids),
   ]);
   const working = [...new Set(tasks.map((t) => t.currently_working_by).filter(Boolean))] as string[];
   const workers = working.length
@@ -131,6 +134,8 @@ async function loadBoard(ctx: NativeContext, board: TaskBoard, eventId?: string 
         assignees: (people.get(id) || []).sort((a, b) => (a.id < b.id ? -1 : 1)),
         comments: commentCount.get(id) || 0,
         attachments: attachmentCount.get(id) || 0,
+        checklistDone: checklists.get(id)?.done ?? 0,
+        checklistTotal: checklists.get(id)?.total ?? 0,
       },
     };
   });

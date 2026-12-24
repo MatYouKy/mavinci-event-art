@@ -5,7 +5,7 @@ import { formatSystemSubject } from '@/lib/ui/systemLabels';
 import { taskDueLabel } from '@/lib/CRM/tasks/taskDue';
 
 import { useRouter } from 'next/navigation';
-import { Calendar, GripVertical, Edit, Trash2, UserPlus, MessageSquare } from 'lucide-react';
+import { Calendar, GripVertical, Edit, Trash2, UserPlus, MessageSquare, ListChecks } from 'lucide-react';
 import { memo, useMemo } from 'react';
 import TaskAssigneeAvatars from './TaskAssigneeAvatars';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
@@ -20,6 +20,9 @@ export interface Task {
   board_column?: string;
   due_date: string | null;
   comments_count?: number;
+  /** Lista do odhaczenia (u536): odhaczone / wszystkie punkty. */
+  checklist_done?: number;
+  checklist_total?: number;
   currently_working_by?: string | null;
   currently_working_employee?: {
     name: string;
@@ -191,6 +194,15 @@ const assignees = useMemo(() => {
             {taskDueLabel(task.due_date, { weekday: false })}
           </div>
         )}
+
+        {task.checklist_total ? (
+          <div className={`flex items-center gap-1 rounded border px-2 py-1 text-xs ${task.checklist_done === task.checklist_total
+            ? 'border-green-500/30 bg-green-500/10 text-green-400' : 'border-[#e5e4e2]/15 bg-[#e5e4e2]/5 text-[#e5e4e2]/60'}`}
+            title={`Odhaczone ${task.checklist_done ?? 0} z ${task.checklist_total}`}>
+            <ListChecks className="w-3 h-3" />
+            {task.checklist_done ?? 0}/{task.checklist_total}
+          </div>
+        ) : null}
 
         {task.comments_count !== undefined && task.comments_count > 0 && (
           <div className="flex items-center gap-1 text-xs text-blue-400 bg-blue-500/10 px-2 py-1 rounded border border-blue-500/30">

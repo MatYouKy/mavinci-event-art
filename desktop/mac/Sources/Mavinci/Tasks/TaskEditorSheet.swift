@@ -33,6 +33,10 @@ import UniformTypeIdentifiers
     @State private var newID = UUID().uuidString.lowercased()
     @State private var problem: String?
     @State private var prepared = false
+    /// Lista do odhaczenia (u536): `checklistReady` — przy edycji dopiero po wczytaniu (bez tego zapis nie dotyka listy).
+    @State private var checklist: [ChecklistDraftRow] = []
+    @State private var checklistReady = false
+    @State private var checklistSaved = false
 
     private var editing: BoardTask? { request.task }
     /// Tablica firmowa i tablica wydarzenia: przypisania (tablica prywatna — tylko własne zadania). Załączniki — na każdej tablicy.
@@ -55,6 +59,15 @@ import UniformTypeIdentifiers
                     }
                 }
                 .disabled(savedID != nil)
+
+                Section("Do odhaczenia") {
+                    if checklistReady {
+                        TaskChecklistEditor(rows: $checklist, disabled: saving || checklistSaved)
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+                .onChange(of: checklist) { _, _ in checklistSaved = false }
 
                 Section("Załączniki") {
                     ForEach(files) { file in
@@ -144,7 +157,11 @@ import UniformTypeIdentifiers
                 title = task.title; details = task.description; priority = task.priorityKind; column = task.column
                 if let date = task.due { hasDue = true; due = date; hasTime = task.dueTime != nil }
                 assignees = task.assignees.map(\.id)
+                if store.details[task.id]?.checklist == nil { await store.loadDetail(task.id) }
+                checklist = ChecklistDraftRow.rows(store.details[task.id]?.checklist ?? [])
+                checklistReady = store.details[task.id]?.checklist != nil
             } else {
+                checklistReady = true
                 column = request.column
                 if store.board == .company, let me = store.access?.employeeId ?? state.employee?.id { assignees = [me] }
             }
@@ -193,6 +210,11 @@ import UniformTypeIdentifiers
                 let target = editing?.id ?? (company ? nil : newID)
                 id = try await store.save(id: target, existing: editing != nil, data: data, assignees: company ? assignees : nil)
                 savedID = id
+            }
+            // Lista do odhaczenia po zapisie zadania (nowe zadanie z punktami albo edycja wczytanej listy), przed plikami.
+            if let id, checklistReady, !checklistSaved, editing != nil || checklist.contains(where: \.filled) {
+                try await store.saveChecklist(id, rows: checklist)
+                checklistSaved = true
             }
             // Załączniki po zapisie zadania; przesłane znikają z listy, więc ponowienie nie dubluje plików.
             if let id {

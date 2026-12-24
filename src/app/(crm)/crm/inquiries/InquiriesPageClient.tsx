@@ -48,6 +48,7 @@ import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import NewInquiryModal from '@/components/crm/NewInquiryModal';
 import { inquiryCreatedMessage } from '@/lib/CRM/inquiries/inquiryCreatorOwner';
 import InquiryHandoffModal from '@/components/crm/inquiries/InquiryHandoffModal';
+import { inquiryIntake, inquiryShortDate } from '@/lib/CRM/inquiries/inquiryIntake';
 import InquiryMailComposer, { type InquiryMailRequest } from '@/components/crm/inquiries/InquiryMailComposer';
 import {
   inquiryStatusByInquiry,
@@ -141,6 +142,7 @@ function InquiryCard({ inquiry, onDelete, onEdit, onClaim, onHandoff, onComplete
   const details = inquiry.inquiry_details;
   const stage = stageConfig(inquiry.inquiry_stage);
   const warnings = getInquiryWarnings(inquiry);
+  const intake = inquiryIntake(details, inquiry.created_at);
   const nextActionOverdue = inquiry.next_action_at && new Date(inquiry.next_action_at).getTime() < Date.now() && isOpenInquiry(inquiry);
   // Pytanie o postęp: najpierw skierowane do mnie, potem najstarsze.
   const status = statusRequests?.find((request) => inquiryStatusForMe(request, me)) || statusRequests?.[0];
@@ -181,6 +183,7 @@ function InquiryCard({ inquiry, onDelete, onEdit, onClaim, onHandoff, onComplete
       </div>
 
       <div className="mt-3 space-y-2 text-xs text-[#e5e4e2]/50">
+        {intake.receivedAt && <div className="flex items-center gap-1.5" title={intake.addedBy}><Inbox className="h-3.5 w-3.5" />Wpłynęło: {inquiryShortDate(intake.receivedAt)}</div>}
         {details?.client_phone && <a href={`tel:${details.client_phone}`} className="flex items-center gap-1.5 hover:text-[#d3bb73]"><Phone className="h-3.5 w-3.5" /><span className="truncate">{details.client_phone}</span></a>}
         {details?.client_email && <button type="button" onClick={(event) => { event.stopPropagation(); onMail(inquiry); }} title="Napisz do klienta w CRM" className="flex max-w-full items-center gap-1.5 text-left hover:text-[#d3bb73]"><Mail className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{details.client_email}</span></button>}
         {inquiry.inquiry_owner && <div className="flex items-center gap-1.5"><UserRound className="h-3.5 w-3.5 text-[#d3bb73]" /><span className="truncate">{inquiry.inquiry_owner.name} {inquiry.inquiry_owner.surname}</span></div>}

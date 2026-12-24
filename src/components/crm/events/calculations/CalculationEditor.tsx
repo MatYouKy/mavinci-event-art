@@ -23,6 +23,18 @@ import { CategorySection } from './CategorySection';
 import ResponsiveActionBar from '../../ResponsiveActionBar';
 import { ArrowLeft } from 'lucide-react';
 import { Import } from 'lucide-react';
+import { Boxes } from 'lucide-react';
+import VisualizationEquipmentModal from '@/components/crm/visualizations/VisualizationEquipmentModal';
+import LogisticsTransportModal from './LogisticsTransportModal';
+import {
+  LOGISTICS_VEHICLES_SELECT,
+  logisticsVehicleHasCost,
+  logisticsVehicleInCalculation,
+  logisticsVehicles,
+  type LogisticsVehicle,
+  type LogisticsVehicleRow,
+} from '@/lib/CRM/events/logisticsTransport';
+import { Truck } from 'lucide-react';
 import { Printer } from 'lucide-react';
 import { Loader2 } from 'lucide-react';
 import { FileText } from 'lucide-react';
@@ -72,6 +84,21 @@ export function CalculationEditor({
   const [eventName, setEventName] = useState('');
   const [eventDate, setEventDate] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
+  // „Z wizualizacji” (u538): sprzęt z list przeliczonych wizualizacji eventu / zapytania.
+  const [showVisualizationImport, setShowVisualizationImport] = useState(false);
+  // Transport z logistyki eventu (u544): auta z zakładki „Logistyka” podpowiadane przy dodawaniu transportu.
+  const [logisticsFleet, setLogisticsFleet] = useState<LogisticsVehicle[]>([]);
+  const [logisticsModal, setLogisticsModal] = useState<null | { fromAdd: boolean }>(null);
+  useEffect(() => {
+    if (!eventId) { setLogisticsFleet([]); return; }
+    let active = true;
+    void (async () => {
+      const { data } = await supabase.from('event_vehicles').select(LOGISTICS_VEHICLES_SELECT)
+        .eq('event_id', eventId).neq('status', 'cancelled');
+      if (active) setLogisticsFleet(logisticsVehicles((data ?? []) as unknown as LogisticsVehicleRow[]));
+    })();
+    return () => { active = false; };
+  }, [eventId]);
   const [editingModalItem, setEditingModalItem] = useState<CalcItem | null>(null);
   const [addModalCategory, setAddModalCategory] = useState<Category | null>(null);
   const [generatedPdfPath, setGeneratedPdfPath] = useState<string | null>(null);
@@ -286,7 +313,12 @@ export function CalculationEditor({
     load();
   }, [load]);
 
-  const openAddModal = (category: Category) => {
+  const openAddModal = (category: Category, manual = false) => {
+    // „Dodaj” w sekcji Transport: najpierw auta z logistyki, których nie ma jeszcze w kalkulacji (z wyborem „Dodaj ręcznie”).
+    if (category === 'transport' && !manual && logisticsPending.length > 0) {
+      setLogisticsModal({ fromAdd: true });
+      return;
+    }
     setEditingModalItem(null);
     setAddModalCategory(category);
   };
@@ -420,6 +452,11 @@ export function CalculationEditor({
     setItems(previous => previous.map(row => row.id === saved ? { ...item, id: saved, position: row.position, editing: false } : row));
   };
 
+  const calcRefs = useMemo(() => new Set(items.map((i) => i.source_ref).filter(Boolean) as string[]), [items]);
+  const logisticsPending = useMemo(
+    () => logisticsFleet.filter((v) => logisticsVehicleHasCost(v) && !logisticsVehicleInCalculation(v, calcRefs)),
+    [logisticsFleet, calcRefs],
+  );
   const grouped = useMemo(() => {
     const map: Record<Category, CalcItem[]> = {
       equipment: [],
@@ -829,6 +866,21 @@ export function CalculationEditor({
               show: !readOnly && Boolean(eventId || inquiryContext?.inquiryId),
             },
             {
+              label: 'Z wizualizacji',
+              disabled: saving || generatingPdf || Boolean(pdfAction),
+              // Serwer dopisuje pozycje w bazie — najpierw zapis zmian z edytora, żeby ich nie zgubić przy odświeżeniu.
+              onClick: async () => { if (await handleSave()) setShowVisualizationImport(true); },
+              icon: <Boxes className="h-4 w-4" />,
+              show: !readOnly && Boolean(eventId || inquiryContext?.inquiryId),
+            },
+            {
+              label: 'Z logistyki',
+              disabled: saving || generatingPdf || Boolean(pdfAction),
+              onClick: () => setLogisticsModal({ fromAdd: false }),
+              icon: <Truck className="h-4 w-4" />,
+              show: !readOnly && logisticsFleet.some(logisticsVehicleHasCost),
+            },
+            {
               label: 'Drukuj',
               disabled: saving || generatingPdf || Boolean(pdfAction),
               onClick: handlePrint,
@@ -913,6 +965,17 @@ export function CalculationEditor({
         Przeciągnij pozycję za uchwyt po lewej, aby zmienić kolejność w sekcji. Kliknij „Zapisz”, aby ją zachować.
         {orderChanged && <span className="ml-1 text-[#d3bb73]">Kolejność została zmieniona. Po zapisaniu wygeneruj ponownie PDF przed wysyłką.</span>}
       </p>
+      {!readOnly && logisticsPending.length > 0 && (
+        // Podpowiedź (u544): auta z logistyki eventu, których nie ma w kalkulacji.
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#d3bb73]/25 bg-[#d3bb73]/[0.06] px-4 py-3">
+          <Truck className="h-5 w-5 shrink-0 text-[#d3bb73]" />
+          <p className="min-w-0 flex-1 text-sm text-[#e5e4e2]/80">
+            W logistyce eventu {logisticsPending.length === 1 ? 'jest auto' : 'są auta'}: {logisticsPending.map((v) => v.label).join(', ')} — dodać transport do kalkulacji?
+          </p>
+          <button type="button" onClick={() => setLogisticsModal({ fromAdd: false })}
+            className="rounded-lg bg-[#d3bb73]/15 px-3 py-1.5 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/25">Wybierz auta</button>
+        </div>
+      )}
       {(Object.keys(CATEGORY_META) as Category[]).map((cat) => (
         <CategorySection
           key={cat}
@@ -1017,6 +1080,33 @@ export function CalculationEditor({
           onImport={(picked) => {
             appendImportedItems(picked);
             setShowImport(false);
+          }}
+        />
+      )}
+
+      {logisticsModal && (
+        <LogisticsTransportModal
+          vehicles={logisticsFleet}
+          existingRefs={calcRefs}
+          existingCount={items.length}
+          onClose={() => setLogisticsModal(null)}
+          onManual={logisticsModal.fromAdd ? () => { setLogisticsModal(null); openAddModal('transport', true); } : undefined}
+          onImport={async (picked) => {
+            await appendImportedItems(picked);
+            setLogisticsModal(null);
+          }}
+        />
+      )}
+
+      {showVisualizationImport && (eventId || inquiryContext?.inquiryId) && (
+        <VisualizationEquipmentModal
+          target={{ kind: 'calculation', eventId, inquiryId: inquiryContext?.inquiryId ?? null, calculationId }}
+          onClose={() => setShowVisualizationImport(false)}
+          onDone={async (result) => {
+            setShowVisualizationImport(false);
+            setGeneratedPdfPath(null);
+            await load();
+            showSnackbar(result.message, result.level === 'error' ? 'error' : result.level);
           }}
         />
       )}

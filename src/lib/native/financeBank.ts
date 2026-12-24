@@ -37,6 +37,7 @@ import {
 import {
   PENDING_NOTE_SAVED_MESSAGE, pendingNoteOf, SUPPLIER_INVOICE_MISSING_NOTE, unmatchedFactsMap, unmatchedReasons, type UnmatchedReasonFacts,
 } from '@/lib/invoices/bankUnmatchedReasons';
+import { bankLinkExplanation, loadBankDocumentPayments } from '@/lib/invoices/bankLinkKind';
 import { loadExternalDocumentKinds } from '@/lib/invoices/loadExternalDocumentKinds';
 import { externalDocumentKindLabel } from '@/lib/invoices/externalDocumentKinds';
 import { REGISTER_STATE_LABELS, registerState, warsawToday } from '@/lib/invoices/documentRegister';
@@ -308,6 +309,8 @@ function transactionOf(t: Row, period: { year: number; month: number }) {
       method: matchMethodLabel(strOrNull(a.method)),
       reasons: strings(a.reasons),
       open: num(a.doc_open),
+      due: numOrNull(a.doc_due),
+      manualPaid: numOrNull(a.doc_manual),
       facts: documentFacts({
         kind: strOrNull(a.doc_kind), issueDate: day(a.issue_date), dueDate: day(a.due_date), status: strOrNull(a.doc_status),
         due: numOrNull(a.doc_due), paid: numOrNull(a.doc_paid), manualPaid: numOrNull(a.doc_manual),
@@ -430,6 +433,9 @@ export async function bankMonth(ctx: NativeContext, companyParam: unknown, yearP
       if (value) booked.set(str(row.id), value);
     }
   }
+  // Płatności z wyciągu dokumentów z „Rozliczenia” (u545) — rodzaj powiązania: dokument / płatność zbiorcza, częściowe.
+  const linkedDocs = rows(raw.transactions).flatMap((t) => rows(t.allocations).map((a) => ({ source: str(a.source), id: strOrNull(a.document_id) })));
+  const docPayments = linkedDocs.length ? await loadBankDocumentPayments(ctx.supabase, linkedDocs) : new Map();
   return {
     companyId,
     year,
@@ -452,8 +458,19 @@ export async function bankMonth(ctx: NativeContext, companyParam: unknown, yearP
       const bookedDate = booked.get(str(t.id));
       const base = transactionOf(t, period);
       const fact = facts.get(base.id) ?? null;
+      const allocationKeys = base.allocations.map((a) => ({ key: `${a.source}:${a.documentId}`, number: a.number, amount: a.amount }));
       return {
         ...base,
+        allocations: base.allocations.map((a) => {
+          const link = bankLinkExplanation({
+            transaction: { id: base.id, amount: base.amount, currency: base.currency, allocated: base.allocated },
+            allocations: allocationKeys,
+            document: { key: `${a.source}:${a.documentId}`, number: a.number, due: a.due, manualPaid: a.manualPaid, currency: a.documentCurrency || base.currency },
+            payments: docPayments.get(`${a.source}:${a.documentId}`) || [{ transactionId: base.id, date: base.date, amount: a.documentAmount ?? a.amount }],
+            method: a.method,
+          });
+          return { ...a, link: { kind: link.kind, label: link.label, summary: link.summary, lines: link.lines } };
+        }),
         bookedDate: bookedDate && bookedDate !== day(t.date) ? bookedDate : null,
         /** Opis braku dokumentu („Opisz brak dokumentu” — wyjaśnienie do kontroli): rodzaj, subtype do edycji, treść. */
         pendingNote: pendingNoteOf(fact),
@@ -684,7 +701,18 @@ async function pickerTransaction(ctx: NativeContext, transactionId: unknown, all
 export async function pickerDocuments(ctx: NativeContext, transactionId: unknown, allocated: unknown) {
   const found = await pickerTransaction(ctx, transactionId, allocated);
   const { canManage } = await companyAccess(ctx, found.companyId);
-  const documents = await pickerRows(ctx, found.id);
+  const [documents, linkedRows] = await Promise.all([
+    pickerRows(ctx, found.id),
+    // Dokumenty już dopasowane do tej płatności (u545) — „dopasowana częściowo” zamiast samego „Dopasuj”.
+    ctx.supabase.from('bank_transaction_invoice_matches').select('document_source,invoice_id,ksef_invoice_id,external_invoice_id,amount')
+      .eq('bank_transaction_id', found.id),
+  ]);
+  const linked = new Map<string, number>();
+  for (const m of rows(linkedRows.data)) {
+    const docId = str(m.invoice_id || m.ksef_invoice_id || m.external_invoice_id);
+    const key = `${str(m.document_source)}:${docId}`;
+    linked.set(key, (linked.get(key) || 0) + num(m.amount));
+  }
   const remaining = pickerRemaining(found.tx);
   return {
     canManage,
@@ -697,6 +725,7 @@ export async function pickerDocuments(ctx: NativeContext, transactionId: unknown
       counterparty: bankTextOrNull(found.row.counterparty_name),
       title: bankTextOrNull(found.row.title),
       remaining,
+      allocated: Math.round(Math.max(Math.abs(num(found.row.amount)) - remaining, 0) * 100) / 100,
     },
     documents: documents.map((document) => {
       const planned = plannedAllocation(document, found.tx);
@@ -727,6 +756,7 @@ export async function pickerDocuments(ctx: NativeContext, transactionId: unknown
         plannedPartial: planned.partial,
         plannedLeft: planned.left,
         previewable: previewable(document.document_source),
+        linkedHere: Math.round((linked.get(`${document.document_source}:${document.document_id}`) || 0) * 100) / 100,
       };
     }),
   };

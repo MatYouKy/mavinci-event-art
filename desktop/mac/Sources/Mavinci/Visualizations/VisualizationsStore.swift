@@ -168,7 +168,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     private var attractionCardsTask: Task<Void, Never>?
     @Published private(set) var lines: PlanLinesFile?
     /// Zaznaczone elementy (kliknięcie — cała najwyższa grupa, ⌘ / ⇧ + kliknięcie — dodaj albo odejmij, dwuklik — sam element).
-    @Published var selection: Set<String> = []
+    @Published var selection: Set<String> = [] { didSet { if !selection.isEmpty && referenceSelected { referenceSelected = false } } }
+    /// Linia odniesienia zaznaczona na widoku (u541): przeciąganie przesuwa ją równolegle, końce — obrót i długość; panel linii.
+    @Published var referenceSelected = false
     /// Skrzynia stosu głośników wskazana w widoku (u437) — wiersz w „Skrzynie w stosie” panelu elementu.
     @Published var cabinetFocus: SpeakerCabinetFocus?
     private var cabinetClicks = 0
@@ -368,6 +370,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         axisSetting = nil
         clearanceSetting = nil
         referenceSetting = nil
+        referenceSelected = false
         floorSetting = nil
         lightingSetting = nil
         viewLighting = nil
@@ -1671,10 +1674,18 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         drag(items, finished: true)
     }
 
-    /// Linia odniesienia (`nil` — bez linii).
+    /// Linia odniesienia (`nil` — bez linii, zdejmuje też jej zaznaczenie).
     func setReference(_ next: SceneReference?) {
         guard canEdit else { return }
         referenceSetting = next
+        if next == nil { referenceSelected = false }
+    }
+
+    /// Zaznacza linię odniesienia (u541) — bez zaznaczonych elementów.
+    func selectReference() {
+        guard referenceSetting != nil else { return }
+        selection = []
+        referenceSelected = true
     }
 
     /// Element w poprzek linii odniesienia tak, by jego najbliższa krawędź była `value` m od niej.
@@ -2503,11 +2514,11 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             setAxis(SceneAxis(x: Double(point.x), y: Double(point.y), rotation: rotation))
         case .reference:
             // Najbliższa ściana sali (do 1,5 m), sala po stronie dodatniej — środek sali.
-            guard let found = SceneReferenceLine.fromWalls(wallSegments, x: Double(point.x), y: Double(point.y), inside: venueCenter, reach: 1.5) else {
-                workspace?.snack = Snack(kind: .info, text: "Kliknij bliżej ściany (do 1,5 m) — linia odniesienia to ściana sali.")
-                return
-            }
+            // Bez ściany w pobliżu (u541): linia przez kliknięty punkt, równoległa do frontu sceny — potem przesuwana na widoku.
+            let found = SceneReferenceLine.fromWalls(wallSegments, x: Double(point.x), y: Double(point.y), inside: venueCenter, reach: 1.5)
+                ?? SceneReferenceLine.through(Double(point.x), Double(point.y), axisRotation: rotation)
             setReference(found)
+            selectReference()
         case .place(let key):
             Task { await powerOp(["action": .string("place"), "key": .string(key), "at": spot(point, rotation)]) }
         case .add(let voltage, let rating):

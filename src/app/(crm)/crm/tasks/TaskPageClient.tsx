@@ -25,6 +25,7 @@ import TaskCard from '@/components/crm/TaskCard';
 import TaskSearchInput, { useTaskSearch } from '@/components/crm/TaskSearchInput';
 import TaskDueField from '@/components/crm/tasks/TaskDueField';
 import TaskAttachmentDropzone from '@/components/crm/tasks/TaskAttachmentDropzone';
+import { ChecklistDraftEditor, useChecklistDraft } from '@/components/crm/tasks/TaskChecklist';
 import { taskDueIso, taskDueParts } from '@/lib/CRM/tasks/taskDue';
 import {
   useGetTasksListQuery,
@@ -264,6 +265,8 @@ export function TasksPageClient({ initialTasks, inquiryId, employeeId, canManage
   const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
   const [savedTaskId, setSavedTaskId] = useState<string | null>(null);
   const savedTaskIdRef = useRef<string | null>(null);
+  // Lista do odhaczenia (u536) — zapis razem z zadaniem, przed załącznikami.
+  const checklist = useChecklistDraft(editingTask?.id ?? null, showModal);
   const [dragOverColumn, setDragOverColumn] = useState<TaskBoardColumn | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const autoScrollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -568,6 +571,7 @@ export function TasksPageClient({ initialTasks, inquiryId, employeeId, canManage
         setSavedTaskId(created.id);
       }
 
+      if (savedTaskIdRef.current) await checklist.persist(savedTaskIdRef.current);
       if (savedTaskIdRef.current) await uploadTaskAttachments(savedTaskIdRef.current);
       showSnackbar(editingTask ? 'Zadanie zostało zaktualizowane' : 'Zadanie zostało utworzone', 'success');
       savingRef.current = false;
@@ -937,6 +941,11 @@ export function TasksPageClient({ initialTasks, inquiryId, employeeId, canManage
                   className="w-full rounded-lg border border-[#d3bb73]/10 bg-[#0f1119] px-4 py-2 text-[#e5e4e2] focus:border-[#d3bb73]/30 focus:outline-none"
                   placeholder="Wprowadź opis zadania"
                 />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm text-[#e5e4e2]/60">Do odhaczenia</label>
+                <ChecklistDraftEditor value={checklist.rows} onChange={checklist.setRows} loaded={checklist.loaded} disabled={saving} />
               </div>
 
               <div>

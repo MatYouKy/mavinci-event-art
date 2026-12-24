@@ -287,6 +287,52 @@ struct TaskBoardIndex: Codable {
             details[id] = detail
         }
     }
+    // MARK: Lista do odhaczenia (u536)
+
+    /// Postęp listy na karcie z wczytanych szczegółów (bez czekania na synchronizację tablicy).
+    private func applyChecklist(_ id: String) {
+        guard let items = details[id]?.checklist else { return }
+        let progress = TaskChecklistProgress.of(items)
+        mutate(id) { $0.checklistDone = progress.done; $0.checklistTotal = progress.total }
+    }
+    private func checklistOp(_ task: BoardTask, _ body: [String: JSONValue], _ fallback: String) async {
+        do {
+            var payload = body
+            payload["id"] = .string(task.id)
+            try await post(payload)
+        } catch { report(error, fallback) }
+        await loadDetail(task.id)
+        applyChecklist(task.id)
+    }
+    func checklistAdd(_ task: BoardTask, _ content: String, parent: String?) async {
+        await checklistOp(task, ["op": .string("checklistAdd"), "content": .string(content), "parentId": parent.map { .string($0) } ?? .null],
+                          "Nie udało się dodać punktu.")
+    }
+    func checklistDone(_ task: BoardTask, item: String, done: Bool) async {
+        await checklistOp(task, ["op": .string("checklistDone"), "itemId": .string(item), "done": .bool(done)], "Nie udało się odhaczyć punktu.")
+    }
+    func checklistRename(_ task: BoardTask, item: String, content: String) async {
+        await checklistOp(task, ["op": .string("checklistRename"), "itemId": .string(item), "content": .string(content)], "Nie udało się zmienić punktu.")
+    }
+    func checklistDelete(_ task: BoardTask, item: String) async {
+        await checklistOp(task, ["op": .string("checklistDelete"), "itemId": .string(item)], "Nie udało się usunąć punktu.")
+    }
+    /// Lista z formularza zadania (cała naraz). Błąd przerywa zapis formularza (jak załączniki).
+    func saveChecklist(_ taskID: String, rows: [ChecklistDraftRow]) async throws {
+        func payload(_ row: ChecklistDraftRow, nested: Bool) -> JSONValue {
+            var item: [String: JSONValue] = [
+                "id": row.serverID.map { .string($0) } ?? .null,
+                "content": .string(row.content.trimmingCharacters(in: .whitespacesAndNewlines)),
+                "done": .bool(row.done),
+            ]
+            if nested { item["children"] = .array(row.children.filter(\.filled).map { payload($0, nested: false) }) }
+            return .object(item)
+        }
+        try await post(["op": .string("checklistSave"), "id": .string(taskID), "items": .array(rows.filter(\.filled).map { payload($0, nested: true) })])
+        await loadDetail(taskID)
+        applyChecklist(taskID)
+    }
+
     func comment(_ task: BoardTask, _ content: String) async -> Bool {
         do {
             try await post(["op": .string("comment"), "id": .string(task.id), "content": .string(content)])

@@ -5,6 +5,8 @@ import { imageCrop } from './team';
 import { registerEventActions, registerEventQueries, registerEventTab } from './eventTabs';
 import { kitEventLimits } from '@/lib/CRM/equipment/kitInventory';
 import { checklistNoteRecords } from '@/lib/CRM/equipmentChecklistNotes';
+import { pickVisualizationSources, visualizationEquipmentSources } from './visualizations';
+import { mergeVisualizationEquipment } from '@/lib/CRM/visualizations/visualizationEquipment';
 import {
   EQUIPMENT_CHECKLIST_RPC,
   EQUIPMENT_RETURN_PHOTO_BUCKET,
@@ -739,6 +741,16 @@ async function importCalculation(ctx: NativeContext, eventId: string) {
     else if (validKits.has(ref)) toAdd.push({ id: ref, type: 'kit', quantity: Number(calc.quantity) || 1, notes: '' });
   }
   if (!toAdd.length) return { level: 'info', message: 'Nie znaleziono sprzętu z magazynu do dodania', conflicts: [] };
+  const names = new Map<string, string>([...validItems, ...validKits]);
+  return syncSelections(ctx, eventId, toAdd, names, 'kalkulacją');
+}
+
+/**
+ * Sprzęt z importu (kalkulacja, od u538 wizualizacja) w zakładce Sprzęt: brakujące pozycje dochodzą, istniejące dostają co
+ * najmniej tyle sztuk, ile wymaga źródło (nie mniej niż już mają), w granicach dostępności — braki wracają jako konflikty.
+ */
+async function syncSelections(ctx: NativeContext, eventId: string, toAdd: any[], names: Map<string, string>, label: string) {
+  const s = ctx.supabase;
   const merged = selections(toAdd);
   const event = await eventDates(ctx, eventId);
   const [rows, avail] = await Promise.all([equipmentRows(ctx, eventId), availability(ctx, event, false)]);
@@ -754,7 +766,7 @@ async function importCalculation(ctx: NativeContext, eventId: string) {
     const { maxSet } = uiLimits(a);
     const current = Number(row?.quantity ?? 0);
     const target = sel.quantity;
-    const name = (sel.type === 'item' ? validItems.get(sel.id) : validKits.get(sel.id)) || 'Nieznany';
+    const name = names.get(sel.id) || 'Nieznany';
     if (row && current >= target) {
       upToDate++;
       continue;
@@ -770,14 +782,14 @@ async function importCalculation(ctx: NativeContext, eventId: string) {
     else toUpdate.push({ rowId: row.id, quantity: target });
   }
   if (!toInsert.length && !toUpdate.length && !conflicts.length) {
-    return { level: 'info', message: `Sprzęt jest już zsynchronizowany z kalkulacją (${upToDate} pozycji aktualnych)`, conflicts: [] };
+    return { level: 'info', message: `Sprzęt jest już zsynchronizowany z ${label} (${upToDate} pozycji aktualnych)`, conflicts: [] };
   }
   let added = 0;
   if (toInsert.length) {
     try {
       await insertSelections(ctx, eventId, toInsert);
     } catch {
-      fail('Błąd podczas dodawania sprzętu z kalkulacji');
+      fail(`Błąd podczas dodawania sprzętu (synchronizacja z ${label})`);
     }
     added += toInsert.length;
   }
@@ -798,7 +810,34 @@ async function importCalculation(ctx: NativeContext, eventId: string) {
   if (toInsert.length) parts.push(`${toInsert.length} dodano`);
   if (toUpdate.length) parts.push(`${toUpdate.length} zaktualizowano`);
   if (upToDate) parts.push(`${upToDate} bez zmian`);
-  return { level: 'success', message: `Zsynchronizowano z kalkulacją: ${parts.join(', ')}`, conflicts: [] };
+  return { level: 'success', message: `Zsynchronizowano z ${label}: ${parts.join(', ')}`, conflicts: [] };
+}
+
+/** Wizualizacje eventu z listą sprzętu z ostatniego przeliczenia (u538) — do okna „Pobierz z wizualizacji”. */
+async function visualizationsQuery(ctx: NativeContext, eventId: string) {
+  return { visualizations: await visualizationEquipmentSources(ctx, { eventId, inquiryId: null }) };
+}
+
+/**
+ * „Pobierz z wizualizacji” (u538): sprzęt z list przeliczonych wizualizacji eventu (wybranych w `visualizationIds`, bez wyboru
+ * — wszystkich) do zakładki Sprzęt, czyli do checklisty. Kilka wizualizacji (kilka sal) — sztuki się sumują.
+ */
+async function importVisualization(ctx: NativeContext, eventId: string, body: Record<string, any>) {
+  const picked = pickVisualizationSources(await visualizationEquipmentSources(ctx, { eventId, inquiryId: null }), body.visualizationIds);
+  const lines = mergeVisualizationEquipment(picked);
+  const ids = lines.map((line) => line.equipmentId);
+  const { data: valid, error } = await ctx.supabase.from('equipment_items').select('id, name').in('id', ids).is('deleted_at', null);
+  if (error) throw error;
+  const names = new Map(((valid ?? []) as any[]).map((row) => [row.id as string, row.name as string]));
+  const toAdd = lines.filter((line) => names.has(line.equipmentId))
+    .map((line) => ({ id: line.equipmentId, type: 'item', quantity: line.count, notes: '' }));
+  if (!toAdd.length) return { level: 'info', message: 'Sprzętu z wizualizacji nie ma już w magazynie', conflicts: [] };
+  const label = picked.length === 1 ? `wizualizacją „${picked[0].name}”` : `${picked.length} wizualizacjami`;
+  const result = await syncSelections(ctx, eventId, toAdd, names, label);
+  const stale = picked.filter((source) => !source.fresh).map((source) => source.name);
+  return stale.length
+    ? { ...result, level: result.level === 'success' ? 'warning' : result.level, message: `${result.message}. Uwaga: ${stale.join(', ')} — scena zmieniona po ostatnim „Przelicz”, lista może być nieaktualna.` }
+    : result;
 }
 
 /** `handleReplaceEquipment`: zamiana pozycji (albo braku z importu) na sprzęt alternatywny. */
@@ -1050,6 +1089,7 @@ registerEventActions('equipment', {
   restore: restoreEquipment,
   expand: expandInChecklist,
   importCalculation: (ctx, eventId) => importCalculation(ctx, eventId),
+  importVisualization,
   replace: replaceEquipment,
   rental: markRental,
   components: addComponents,
@@ -1264,4 +1304,5 @@ registerEventQueries('equipment', {
   conflicts: conflictsQuery,
   reservations: reservationsQuery,
   checklistPdf: (ctx, eventId) => checklistPdfQuery(ctx, eventId),
+  visualizations: (ctx, eventId) => visualizationsQuery(ctx, eventId),
 });

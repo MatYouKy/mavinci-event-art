@@ -13,7 +13,7 @@ import {
 import { LOCATION_PLAN_BUCKET, planNameKey } from '@/lib/CRM/locations/locationPlans';
 import {
   DEFAULT_ROOM, VISUALIZATION_BUCKET, VISUALIZATION_SCENE_FORMAT, VISUALIZATION_SCENE_VERSION, VISUALIZATION_EVENT_FOLDER, VISUALIZATION_FILE_LABELS, VISUALIZATION_WAREHOUSE_FILES, cadScene,
-  DEFAULT_CEILING_M, GRAPHIC_FOLDER, GRAPHIC_MAX_BYTES, checkSceneRoom, checkVisualizationScene, emptyScene, roomPlanDxf, sceneEquipmentIds,
+  DEFAULT_CEILING_M, GRAPHIC_FOLDER, GRAPHIC_MAX_BYTES, checkSceneRoom, checkVisualizationScene, emptyScene, roomPlanDxf, sceneEquipmentCounts, sceneEquipmentIds,
   itemDmx, sceneGraphics, sceneOpenings, sceneSources, sceneVideos, screenApprovalContent, withItemDmx, withItemFloor, VIDEO_FOLDER, VIDEO_MAX_BYTES,
   VIDEO_PATH,
   visualizationFileName, visualizationSummary,
@@ -25,6 +25,9 @@ import {
 } from '@/lib/CRM/visualizations/visualizationPower';
 import { BLOCK_MAX_ITEMS, BLOCK_NAME_MAX, blockSummary, type SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 import { screenSpans } from '@/lib/CRM/visualizations/visualizationSolids';
+import {
+  equipmentFromBuild, scopeFromBuild, visualizationEquipmentList, type VisualizationEquipmentSource,
+} from '@/lib/CRM/visualizations/visualizationEquipment';
 import {
   DECOR_FEATHER_COLORS, DECOR_LIMITS, DECOR_NAME_MAX, checkDecorConfig, decorBom, decorGlb, decorKey, decorSummary, decorTemplateInfo,
   isDecorTemplate, type DecorComposition, type DecorConfig, type DecorShape,
@@ -442,6 +445,9 @@ export async function getVisualization(ctx: NativeContext, id: string, origin: s
       build: row.build ? {
         revision: row.build.revision ?? null, builtAt: row.build.builtAt ?? null, files, summary: row.build.summary ?? null,
         problems: row.build.problems ?? [],
+        // Lista użytego sprzętu z przeliczenia (u538) i jej zakres.
+        equipment: equipmentFromBuild(row.build),
+        equipmentScope: scopeFromBuild(row.build, rowScope(row)),
       } : null,
       upToDate: row.built_revision != null && row.built_revision === row.revision,
       shareUrl: row.share_token ? `${origin.replace(/\/+$/, '')}/wizualizacja/${row.share_token}` : null,
@@ -1202,10 +1208,18 @@ async function runBuild(ctx: NativeContext, id: string, onRevision?: (revision: 
   };
   await Promise.all(Array.from({ length: 6 }, upload));
   const report = job!.report as Row;
+  const builtAt = new Date().toISOString();
+  // Lista użytego sprzętu z zakresem wizualizacji (u538) — z niej event (checklista) i kalkulacja pobierają sprzęt.
+  const equipment = visualizationEquipmentList(
+    sceneEquipmentCounts(scene, entries),
+    { name: String(row.name || ''), location: row.locations?.name ?? null, parts: Array.isArray(row.parts) ? row.parts.map(String) : [] },
+    revision, builtAt,
+  );
   const build = {
     revision,
-    builtAt: new Date().toISOString(),
+    builtAt,
     files: stored,
+    equipment,
     summary: { mapp3d: report.mapp3d ?? null, magazyn: withDecorStock(report.magazyn, scene, catalog), saleLaczone: report.sale_laczone ?? null },
     problems: [...cad.problems, ...((report.ostrzezenia as string[]) || [])].slice(0, 50),
   };
@@ -1242,6 +1256,65 @@ function withDecorStock(rows: unknown, scene: VisualizationScene, catalog: Recor
     list.push({ sprzet: name, nazwa_w_crm: name, id_sprzetu: id, uzyte: line.count, w_magazynie: owned, wystarczy: owned === null || line.count <= owned });
   }
   return list.length || Array.isArray(rows) ? list : null;
+}
+
+// MARK: Lista sprzętu dla eventu i kalkulacji (u538)
+
+const rowScope = (row: Row) => ({
+  name: String(row.name || ''), location: row.locations?.name ?? null, parts: Array.isArray(row.parts) ? row.parts.map(String) : [],
+});
+
+/**
+ * Wizualizacje eventu albo zapytania z listą sprzętu z ostatniego przeliczenia: przypięte wprost (`event_id` / `inquiry_id`),
+ * przez ofertę eventu / zapytania i — dla eventu — przez zapytanie, z którego powstał. Dostęp jak w CRM (RLS).
+ */
+export async function visualizationEquipmentSources(
+  ctx: NativeContext, owner: { eventId: string | null; inquiryId: string | null },
+): Promise<VisualizationEquipmentSource[]> {
+  const s = ctx.supabase;
+  const fields = 'id,name,parts,build,revision,built_revision,event_id,offer_id,inquiry_id,locations:location_id(name)';
+  const inquiryIds = new Set<string>(owner.inquiryId ? [owner.inquiryId] : []);
+  if (owner.eventId) {
+    const { data } = await s.from('tasks').select('id').eq('event_id', owner.eventId).eq('is_inquiry', true);
+    for (const row of (data || []) as Row[]) inquiryIds.add(String(row.id));
+  }
+  const offerIds = new Set<string>();
+  if (owner.eventId) {
+    const { data } = await s.from('offers').select('id').eq('event_id', owner.eventId);
+    for (const row of (data || []) as Row[]) offerIds.add(String(row.id));
+  }
+  if (inquiryIds.size) {
+    const { data } = await s.from('offers').select('id').in('inquiry_id', [...inquiryIds]);
+    for (const row of (data || []) as Row[]) offerIds.add(String(row.id));
+  }
+  const queries = [
+    owner.eventId ? s.from('visualizations').select(fields).eq('event_id', owner.eventId) : null,
+    offerIds.size ? s.from('visualizations').select(fields).in('offer_id', [...offerIds]) : null,
+    inquiryIds.size ? s.from('visualizations').select(fields).in('inquiry_id', [...inquiryIds]) : null,
+  ];
+  const rows = new Map<string, Row>();
+  for (const result of await Promise.all(queries.map((q) => q ?? Promise.resolve({ data: [], error: null })))) {
+    if (result.error) throw result.error;
+    for (const row of (result.data || []) as Row[]) rows.set(String(row.id), row);
+  }
+  return [...rows.values()].map((row): VisualizationEquipmentSource => ({
+    id: String(row.id),
+    name: String(row.name || 'Wizualizacja'),
+    scope: scopeFromBuild(row.build, rowScope(row)),
+    builtAt: row.build?.builtAt ?? null,
+    fresh: row.built_revision != null && row.built_revision === row.revision,
+    via: owner.eventId && row.event_id === owner.eventId ? 'event' : row.offer_id && offerIds.has(String(row.offer_id)) ? 'offer' : 'inquiry',
+    items: equipmentFromBuild(row.build),
+  })).sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+}
+
+/** Wybrane wizualizacje z listy (identyfikatory z treści żądania); bez wyboru — wszystkie przeliczone. */
+export function pickVisualizationSources(all: VisualizationEquipmentSource[], ids: unknown) {
+  const wanted = Array.isArray(ids) ? new Set(ids.map(String).filter((id) => UUID.test(id))) : null;
+  const picked = wanted && wanted.size ? all.filter((source) => wanted.has(source.id)) : all.filter((source) => source.items.length);
+  if (!picked.length) fail(all.length ? 'Przelicz wizualizację — nie ma jeszcze listy sprzętu.' : 'Do tego wydarzenia nie przypięto żadnej wizualizacji.');
+  if (!picked.some((source) => source.items.length)) fail('Wybrane wizualizacje nie mają sprzętu z magazynu — przelicz je („Przelicz”).');
+  return picked;
 }
 
 // MARK: Wyślij do magazynu

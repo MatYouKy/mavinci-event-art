@@ -23,6 +23,7 @@ import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import TaskAssigneeAvatars, { Assignee } from '@/components/crm/TaskAssigneeAvatars';
 import TaskDueField from '@/components/crm/tasks/TaskDueField';
 import TaskAttachmentDropzone from '@/components/crm/tasks/TaskAttachmentDropzone';
+import { ChecklistDraftEditor, useChecklistDraft } from '@/components/crm/tasks/TaskChecklist';
 import { taskDueIso, taskDueLabel, taskDueParts } from '@/lib/CRM/tasks/taskDue';
 
 /** Miniatura wybranego załącznika (zdjęcie) albo ikona pliku — jak w formularzu „Zadania firmowe”. */
@@ -97,6 +98,8 @@ export default function PrivateTasksBoardTab({
   // Keep one ID for the lifetime of the form, including retries after a lost response.
   const newTaskIdRef = useRef<string | null>(null);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  // Lista do odhaczenia (u536) — zapis razem z zadaniem, przed załącznikami.
+  const checklist = useChecklistDraft(editingTask?.id ?? null, showModal);
   const [draggedTask, setDraggedTask] = useState<Task | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -831,6 +834,7 @@ export default function PrivateTasksBoardTab({
         savedId = taskId;
       }
 
+      await checklist.persist(savedId);
       uploading = true;
       await uploadTaskAttachments(savedId);
       showSnackbar(editingTask ? 'Zadanie zostało zaktualizowane' : 'Zadanie zostało utworzone', 'success');
@@ -1182,6 +1186,11 @@ export default function PrivateTasksBoardTab({
                   onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                   className="min-h-[100px] w-full rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-4 py-2 text-[#e5e4e2] focus:border-[#d3bb73] focus:outline-none"
                 />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm text-[#e5e4e2]/80">Do odhaczenia</label>
+                <ChecklistDraftEditor value={checklist.rows} onChange={checklist.setRows} loaded={checklist.loaded} disabled={saving} />
               </div>
 
               <div>

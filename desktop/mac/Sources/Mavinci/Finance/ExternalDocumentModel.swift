@@ -21,6 +21,42 @@ struct ExternalDocumentRequest: Identifiable {
     var companyID: String?
     var initial: ExtLocalFile?
     var onSaved: (@MainActor (ExtSavedDocument) -> Void)?
+    /// Edycja istniejącego dokumentu (u546, jak „Edytuj” w CRM).
+    var editID: String?
+    /// „Duplikuj” — nowy dokument z danymi wzoru, bez numeru, dat i pliku (jak „Dodaj podobny” w CRM).
+    var copyFromID: String?
+    var isEdit: Bool { editID != nil }
+}
+
+/// Dokument z serwera do edycji albo kopii (`GET /finance/external?op=document`).
+struct ExtDocumentReply: Decodable {
+    struct Document: Decodable {
+        var id: String
+        var document_kind: String?
+        var my_company_id: String?
+        var category_id: String?
+        var seller_name: String?
+        var seller_nip: String?
+        var invoice_number: String?
+        var label: String?
+        var seller_account_ref: String?
+        var invoice_date: String?
+        var payment_method: String?
+        var payment_status: String?
+        var payment_date: String?
+        var paid_amount: Double?
+        var amount_net: Double?
+        var amount_gross: Double?
+        var currency: String?
+        var bank_debit_amount_pln: Double?
+        var notes: String?
+        var contract_term: String?
+        var contract_start_date: String?
+        var contract_end_date: String?
+    }
+    var document: Document
+    var fileName: String?
+    var bankLinks: Int
 }
 
 /// Zapisany dokument (dane z formularza) — dla `ExternalDocumentRequest.onSaved`.
@@ -172,6 +208,8 @@ struct ExtDraft: Equatable {
     var sellerNip = ""
     var number = ""
     var label = ""
+    /// Numer konta u sprzedawcy z tytułu płatności (np. Google Ads 970-187-1913) — podpowiedź w uzgodnieniu wyciągów (u545).
+    var accountRef = ""
     var date = ExtText.today()
     var paymentMethod = "Przelew"
     var paymentStatus = "paid"
@@ -269,6 +307,7 @@ struct ExtDraft: Equatable {
             "seller_nip": text(sellerNip),
             "invoice_number": text(number),
             "label": text(label),
+            "seller_account_ref": text(accountRef),
             "invoice_date": .string(date),
             "payment_method": .string(paymentMethod),
             "payment_status": .string(paymentStatus),
@@ -513,6 +552,13 @@ enum ExtFiles {
     private var statusTouched = false
     /// Plik wysłany na serwer, a jeszcze bez dokumentu — znika przy zamknięciu okna albo zamianie pliku.
     private var pendingPath: String?
+    /// Edycja (u546): plik już wgrany do dokumentu (nowy plik go zastąpi), „Usuń plik” i liczba powiązań z wyciągiem.
+    @Published private(set) var existingFileName: String?
+    @Published var removeExistingFile = false
+    @Published private(set) var bankLinks = 0
+    /// Numer dokumentu, z którego zrobiono kopię („Duplikuj”).
+    @Published private(set) var copiedFrom: String?
+    private var originalCompanyID: String?
 
     init(request: ExternalDocumentRequest) {
         self.request = request
@@ -548,6 +594,17 @@ enum ExtFiles {
             loadError = failureText(error, "Nie udało się przygotować formularza dokumentu.")
             return
         }
+        // Edycja albo kopia istniejącego dokumentu (u546).
+        if let source = request.editID ?? request.copyFromID {
+            do {
+                let reply = try JSONDecoder().decode(ExtDocumentReply.self, from: try await api.get("/finance/external", query: ["op": "document", "id": source]))
+                fill(reply, copy: request.editID == nil)
+            } catch {
+                setup = nil
+                loadError = failureText(error, "Nie udało się wczytać dokumentu.")
+                return
+            }
+        }
         // Skan z okna „Skanuj dokument”: zdjęcie w limitach odczytu AI, potem wysyłka i odczyt jak plik dodany tutaj.
         guard var next = request.initial, file == nil else { return }
         if case .images(let list) = next.content {
@@ -561,6 +618,48 @@ enum ExtFiles {
             }
         }
         await use(next)
+    }
+
+    /// Formularz z dokumentu: edycja — wszystkie pola; kopia — bez numeru, dat dokumentu i zapłaty oraz bez pliku (jak w CRM).
+    private func fill(_ reply: ExtDocumentReply, copy: Bool) {
+        let d = reply.document
+        func amount(_ value: Double?) -> String {
+            guard let value else { return "" }
+            return String(format: "%.2f", value).replacingOccurrences(of: ".", with: ",")
+        }
+        func day(_ value: String?) -> String { String((value ?? "").prefix(10)) }
+        var next = ExtDraft()
+        next.kind = d.document_kind ?? "invoice"
+        next.companyID = d.my_company_id ?? draft.companyID
+        next.categoryID = d.category_id ?? ""
+        next.sellerName = d.seller_name ?? ""
+        next.sellerNip = d.seller_nip ?? ""
+        next.label = d.label ?? ""
+        next.accountRef = d.seller_account_ref ?? ""
+        next.paymentMethod = d.payment_method ?? "Przelew"
+        next.paymentStatus = d.payment_status ?? "unpaid"
+        next.paidAmount = next.paymentStatus == "partially_paid" ? amount(d.paid_amount) : ""
+        next.net = amount(d.amount_net)
+        next.gross = amount(d.amount_gross)
+        next.currency = d.currency ?? "PLN"
+        next.bankDebit = copy ? "" : amount(d.bank_debit_amount_pln)
+        next.notes = d.notes ?? ""
+        if let term = d.contract_term { next.contractTerm = term }
+        if !copy {
+            next.number = d.invoice_number ?? ""
+            if !day(d.invoice_date).isEmpty { next.date = day(d.invoice_date) }
+            if !day(d.payment_date).isEmpty { next.paymentDate = day(d.payment_date) }
+            if !day(d.contract_start_date).isEmpty { next.contractStart = day(d.contract_start_date) }
+            next.contractEnd = day(d.contract_end_date)
+            next.contractEnding = d.contract_term == "indefinite" && !next.contractEnd.isEmpty
+            existingFileName = reply.fileName
+            bankLinks = reply.bankLinks
+            originalCompanyID = d.my_company_id
+        } else {
+            copiedFrom = d.invoice_number
+        }
+        statusTouched = true
+        draft = next
     }
 
     // MARK: Pola zależne
@@ -797,7 +896,9 @@ enum ExtFiles {
         checkingDuplicates = true
         defer { checkingDuplicates = false }
         do {
-            let reply = try JSONDecoder().decode(ExtDuplicatesReply.self, from: try await api.get("/finance/external", query: draft.duplicateQuery))
+            var query = draft.duplicateQuery
+            if let id = request.editID { query["excludeId"] = id }
+            let reply = try JSONDecoder().decode(ExtDuplicatesReply.self, from: try await api.get("/finance/external", query: query))
             guard !Task.isCancelled else { return }
             setDuplicates(reply.duplicates)
         } catch {
@@ -824,6 +925,10 @@ enum ExtFiles {
         do {
             var body: [String: JSONValue] = ["op": .string("save"), "data": .object(draft.payload), "allowDuplicate": .bool(acknowledged)]
             if let path = uploaded?.path { body["path"] = .string(path) }
+            if let id = request.editID {
+                body["id"] = .string(id)
+                if uploaded == nil && removeExistingFile { body["removeFile"] = .bool(true) }
+            }
             let reply = try JSONDecoder().decode(ExtSaveReply.self, from: try await api.post("/finance/external", body))
             guard reply.saved else {
                 setDuplicates(reply.duplicates)
@@ -842,6 +947,7 @@ enum ExtFiles {
             }
             let company = draft.companyID
             if let bank { Task { await bank.externalDocumentAdded(company: company) } }
+            if let previous = originalCompanyID, previous != company, let bank { Task { await bank.externalDocumentAdded(company: previous) } }
             if next { reset() }
             return true
         } catch {

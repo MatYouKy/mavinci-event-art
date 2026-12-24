@@ -5,6 +5,7 @@
  * (złożenie, kolor), sztućce i kieliszki (wino, woda, szampan — kieliszki do szampana z magazynu albo tylko w widoku),
  * serweta przewieszona przez krawędź stołu pod nakryciem (u473) oraz wianek na środku stołu — z gwiazd betlejemskich albo
  * iglasty z bombkami, ze świecami w środku i lampionami dookoła (u473).
+ * Od u539 podkładka z kulkami ma osobny kolor kulek (np. czarne kulki) i może być transparentna (np. ze złotymi kulkami).
  * Ustawienia są parametrami stołu (`table_round`, `table_rect`); sprzęt z magazynu (podkładki, kieliszki) liczy się
  * w zapotrzebowaniu: sztuk tyle, ile miejsc przy stole.
  * Te same reguły: Mac `Visualizations/VisualizationTableware.swift`, wizualizator `cad-service/mavinci_cad/tableware.py`.
@@ -27,12 +28,15 @@ export type CutlerySet = 'none' | 'silver' | 'gold' | 'black';
 export type WreathStyle = 'none' | 'poinsettia' | 'pine';
 export type WreathCandles = 'none' | 'pillars' | 'lanterns' | 'all';
 /**
- * Rola części siatki: krzesło (`body` — obicie / rama w kolorze krzesła, `trim` — rama, poduszka albo szarfa), nakrycie,
+ * Rola części siatki: krzesło (`body` — obicie / rama w kolorze krzesła, `trim` — rama, poduszka albo szarfa), nakrycie
+ * (`charger` — podkładka, `bead` — kulki na jej rancie, u539),
  * serweta (`drape`) i wianek (`greens` — liście i gałązki, `bloom` — przykwiatki albo bombki w kolorze wianka, `bud` — środki
  * kwiatów, `gilt` — złote bombki i obręcze lampionów, `wax`, `wick`, `flame` — świece, `metal` — kubki tealightów).
  */
-export type TableRole = 'body' | 'trim' | 'charger' | 'plate' | 'napkin' | 'cutlery' | 'glass' | 'drape' | 'greens' | 'bloom' | 'bud'
-  | 'gilt' | 'wax' | 'wick' | 'flame' | 'metal';
+export type TableRole = 'body' | 'trim' | 'charger' | 'bead' | 'plate' | 'napkin' | 'cutlery' | 'glass' | 'drape' | 'greens' | 'bloom' | 'bud'
+  | 'gilt' | 'wax' | 'wick' | 'flame' | 'metal'
+  // Bufet (u540): stal bemarów, uchwyty i palniki, obudowa i ekran ekspresu, filiżanki, patery, ciasto i polewa.
+  | 'steel' | 'handle' | 'machine' | 'screen' | 'cup' | 'stand' | 'cake' | 'icing';
 
 export const TABLE_CLOTHS: { value: TableCloth; label: string }[] = [
   { value: 'floor', label: 'Do ziemi' },
@@ -84,6 +88,11 @@ export const TABLE_WARE = {
   clothColor: '#f4f1ea',
   chairColor: '#3d3f4a',
   chargerColor: '#c9a227',
+  /** Kulki na rancie podkładki (u539) — domyślnie czarne, jak „Podstawka plastikowa pod talerz — czarne kulki”. */
+  beadColor: '#1f1f22',
+  /** Podkładka transparentna (u539): szkło akrylowe — lekko niebieskawe, półprzezroczyste. */
+  clearCharger: '#e3ecf0',
+  clearOpacity: 0.35,
   napkinColor: '#f4f1ea',
   /** Średnica podkładki, gdy karta sprzętu jej nie podaje (podstawki z magazynu: 32 cm). */
   chargerSize: 0.32,
@@ -126,6 +135,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Parametry nakrycia w `SceneItem.params` stołu (kopiowane przez „Na wszystkie stoły”). */
 export const TABLE_DRESSING_KEYS = [
   'cloth', 'cloth_color', 'chair', 'chair_color', 'sash_color', 'plates', 'charger', 'charger_color', 'charger_size', 'charger_id',
+  'charger_clear', 'charger_bead_color',
   'napkin', 'napkin_color', 'cutlery', 'glass_wine', 'glass_water', 'glass_flute', 'flute_id',
   'drape_color', 'wreath', 'wreath_color', 'wreath_candles', 'wreath_size',
 ] as const;
@@ -140,6 +150,10 @@ export interface TableDressing {
   plates: PlateSet;
   charger: ChargerLook;
   chargerColor: string;
+  /** Podkładka transparentna (u539) — kolor podkładki wtedy nie gra roli. */
+  chargerClear: boolean;
+  /** Kolor kulek na rancie (u539). */
+  beadColor: string;
   /** Średnica podkładki [m]. */
   chargerSize: number;
   /** Podkładka z magazynu (`equipment_items.id`) — `null`: tylko w widoku. */
@@ -179,6 +193,8 @@ export function tableDressing(p: Record<string, SceneParamValue>): TableDressing
     plates: choice(PLATE_SETS, p.plates, 'none'),
     charger: choice(CHARGER_LOOKS, p.charger, 'none'),
     chargerColor: color(p.charger_color, TABLE_WARE.chargerColor),
+    chargerClear: p.charger_clear === true,
+    beadColor: color(p.charger_bead_color, TABLE_WARE.beadColor),
     chargerSize: size,
     chargerId: typeof p.charger_id === 'string' && UUID.test(p.charger_id) ? p.charger_id : null,
     napkin: choice(NAPKIN_FOLDS, p.napkin, 'none'),
@@ -214,7 +230,7 @@ export function checkTableDressing(source: Record<string, unknown>, params: Reco
     params[key] = String(source[key]);
   }
   for (const key of chairsOnly ? ['chair_color', 'sash_color']
-    : ['cloth_color', 'chair_color', 'sash_color', 'charger_color', 'napkin_color', 'drape_color', 'wreath_color']) {
+    : ['cloth_color', 'chair_color', 'sash_color', 'charger_color', 'charger_bead_color', 'napkin_color', 'drape_color', 'wreath_color']) {
     if (typeof source[key] === 'string' && HEX.test(source[key] as string)) params[key] = (source[key] as string).toLowerCase();
   }
   if (chairsOnly) return null;
@@ -238,7 +254,7 @@ export function checkTableDressing(source: Record<string, unknown>, params: Reco
     if (typeof value !== 'string' || !UUID.test(value)) return 'nieprawidłowy sprzęt nakrycia.';
     params[key] = value;
   }
-  for (const key of ['glass_wine', 'glass_water', 'glass_flute']) {
+  for (const key of ['glass_wine', 'glass_water', 'glass_flute', 'charger_clear']) {
     if (source[key] !== undefined) params[key] = source[key] === true;
   }
   return null;
@@ -274,23 +290,40 @@ export const isChargerCard = (name: string) => /podstawk|podkładk|podkladk|char
 export const isFluteCard = (name: string) => /kielisz|flet|flute/i.test(name);
 
 /**
- * Podkładka z karty sprzętu: wygląd i kolor z nazwy (np. „… — czarne kulki”, „… — złoty rant”), średnica z wymiarów karty.
- * Nazwa bez koloru — złota; bez kulek — gładka z rantem.
+ * Podkładka z karty sprzętu: wygląd i kolory z nazwy, średnica z wymiarów karty. Kolor przy słowie „kulki” to kolor kulek
+ * („… — czarne kulki”, „… transparentna, złote kulki”), pozostały — kolor podkładki („… — złoty rant”); „transparentna”,
+ * „przezroczysta”, „akryl” — podkładka transparentna (u539). Nazwa bez koloru — złota; bez kulek — gładka z rantem.
  */
 export function chargerFromCard(entry: { name: string; size_m?: { w: number; d: number } | null }): {
-  charger: ChargerLook; charger_color: string; charger_size: number;
+  charger: ChargerLook; charger_color: string; charger_size: number; charger_clear: boolean; charger_bead_color: string;
 } {
   const name = entry.name.toLowerCase();
-  const tint: [RegExp, string][] = [
-    [/czarn|black/, '#1f1f22'], [/złot|zlot|gold/, '#c9a227'], [/srebr|silver/, '#c0c4c8'], [/biał|bial|white/, '#f4f4f2'],
-    [/przezrocz|transparent|kryszt/, '#e3ecf0'],
+  const tint: [string, string][] = [
+    ['czarn|black', '#1f1f22'], ['złot|zlot|gold', '#c9a227'], ['srebr|silver', '#c0c4c8'], ['biał|bial|white', '#f4f4f2'],
   ];
-  const found = tint.find(([pattern]) => pattern.test(name));
+  const beads = /kulk|kulec|perł|perel|pearl|bead/.test(name);
+  const clear = /przezrocz|transparent|akryl|acryl|kryszt|clear/.test(name);
+  // Kolor kulek: słowo koloru tuż przed albo po „kulki” / „perły”.
+  const beadWord = '(?:kulk\\w*|kulecz\\w*|perł\\w*|perel\\w*|pearl\\w*|bead\\w*)';
+  let bead: string | null = null;
+  let rest = name;
+  for (const [pattern, hex] of tint) {
+    const near = new RegExp(`(?:\\b(?:${pattern})\\S*\\s+${beadWord})|(?:${beadWord}\\s+(?:w\\s+kolorze\\s+)?(?:${pattern})\\S*)`);
+    const match = name.match(near);
+    if (beads && match) {
+      bead = hex;
+      rest = name.replace(match[0], ' ');
+      break;
+    }
+  }
+  const found = tint.find(([pattern]) => new RegExp(pattern).test(rest));
   const size = entry.size_m ? Math.max(entry.size_m.w, entry.size_m.d) : 0;
   return {
-    charger: /kulk|kulec|perł|perel|pearl|bead/.test(name) ? 'beads' : 'rim',
+    charger: beads ? 'beads' : 'rim',
     charger_color: found ? found[1] : TABLE_WARE.chargerColor,
     charger_size: size > 0 ? clampSize(size) : TABLE_WARE.chargerSize,
+    charger_clear: clear,
+    charger_bead_color: bead ?? TABLE_WARE.beadColor,
   };
 }
 
@@ -301,7 +334,8 @@ export function tablewareLook(d: TableDressing, role: TableRole): { color: strin
     case 'trim':
       if (d.chair === 'cover') return d.sash ? { color: d.sash, opacity: 1 } : null;
       return { color: d.chair === 'chiavari' ? TABLE_WARE.cushion : TABLE_WARE.frame, opacity: 1 };
-    case 'charger': return { color: d.chargerColor, opacity: 1 };
+    case 'charger': return d.chargerClear ? { color: TABLE_WARE.clearCharger, opacity: TABLE_WARE.clearOpacity } : { color: d.chargerColor, opacity: 1 };
+    case 'bead': return { color: d.beadColor, opacity: 1 };
     case 'plate': return { color: TABLE_WARE.plate, opacity: 1 };
     case 'napkin': return { color: d.napkinColor, opacity: 1 };
     case 'cutlery': return d.cutlery === 'none' ? null : { color: CUTLERY_COLORS[d.cutlery], opacity: 1 };
@@ -315,6 +349,8 @@ export function tablewareLook(d: TableDressing, role: TableRole): { color: strin
     case 'wick': return { color: TABLE_WARE.wick, opacity: 1 };
     case 'flame': return { color: TABLE_WARE.flame, opacity: 1 };
     case 'metal': return { color: TABLE_WARE.metal, opacity: 1 };
+    case 'steel': case 'handle': case 'machine': case 'screen': case 'cup': case 'stand': case 'cake': case 'icing':
+      return { color: BUFFET_COLORS[role], opacity: 1 };
     default: return null;
   }
 }
@@ -334,6 +370,11 @@ class Roles {
       this.map.set(role, piece);
     }
     return piece;
+  }
+  /** Całość w skali `k` (bufet przepełniony — mniejsze naczynia, u540); normalne bez zmian (skala jednakowa). */
+  scale(k: number) {
+    if (k === 1) return;
+    for (const piece of this.map.values()) for (let i = 0; i < piece.pos.length; i++) piece.pos[i] *= k;
   }
   done(id: string, colors: Partial<Record<TableRole, string>>): MeyerMesh[] {
     return Array.from(this.map).filter(([, piece]) => piece.pos.length).map(([role, piece]) => {
@@ -738,12 +779,14 @@ export function placeMeshes(d: TableDressing): MeyerMesh[] {
       const R = s / 2;
       lathe(charger, chargerProfile(d.charger, R), cx, 0, 0, 48, ORIGIN);
       if (d.charger === 'beads') {
+        // Kulki osobno (u539) — własny kolor, np. czarne na złotej albo złote na transparentnej.
+        const bead = parts.of('bead');
         const r = R - BEAD.inset;
         const n = Math.max(12, Math.round((Math.PI * 2 * r) / BEAD.pitch));
         const ball: Curve = [0, 1, 2, 3, 4].map((i) => [BEAD.r * Math.sin((i * Math.PI) / 4), -BEAD.r * Math.cos((i * Math.PI) / 4)]);
         for (let k = 0; k < n; k++) {
           const t = (k / n) * Math.PI * 2;
-          lathe(charger, ball, cx + r * Math.cos(t), r * Math.sin(t), BEAD.z, 6, ORIGIN);
+          lathe(bead, ball, cx + r * Math.cos(t), r * Math.sin(t), BEAD.z, 6, ORIGIN);
         }
       }
       base = CHARGER_FLOOR;
@@ -788,7 +831,7 @@ export function placeMeshes(d: TableDressing): MeyerMesh[] {
       if (d.flute) lathe(glass, PROFILES.flute, xg + 0.03, -s / 2 + 0.1, 0, 32, ORIGIN);
     }
     return parts.done(id, {
-      charger: TABLE_WARE.chargerColor, plate: TABLE_WARE.plate, napkin: TABLE_WARE.napkinColor, cutlery: CUTLERY_COLORS.silver, glass: TABLE_WARE.glass,
+      charger: TABLE_WARE.chargerColor, bead: TABLE_WARE.beadColor, plate: TABLE_WARE.plate, napkin: TABLE_WARE.napkinColor, cutlery: CUTLERY_COLORS.silver, glass: TABLE_WARE.glass,
     });
   });
 }
@@ -1120,9 +1163,186 @@ export function tableDressingCad(p: Record<string, SceneParamValue>): Record<str
   return {
     cloth: d.cloth, cloth_color: d.clothColor, chair: d.chair, chair_color: d.chairColor, ...(d.sash ? { sash_color: d.sash } : {}),
     plates: d.plates, charger: d.charger, charger_color: d.chargerColor, charger_size: d.chargerSize,
+    charger_clear: d.chargerClear, charger_bead_color: d.beadColor,
     napkin: d.napkin, napkin_color: d.napkinColor, cutlery: d.cutlery,
     glasses: [...(d.water ? ['water'] : []), ...(d.wine ? ['wine'] : []), ...(d.flute ? ['flute'] : [])],
     ...(d.drape ? { drape_color: d.drape } : {}),
     wreath: d.wreath, wreath_color: d.wreathColor, wreath_candles: d.wreathCandles, wreath_size: d.wreathSize,
   };
 }
+
+// MARK: Bufet: bemary, ekspres do kawy, szklanki, patery z ciastem (u540)
+
+/**
+ * Wyposażenie stołu bufetowego (u540) — bryły z wymiarów typowych wyrobów HoReCa (te same w Swift i w `tableware.py`):
+ * - bemar prostokątny GN 1/1 (np. Hendi / Bartscher): 630 × 360 mm, wys. 310 mm — stelaż na czterech nóżkach, wanna na wodę,
+ *   pojemnik GN z rantem, pokrywa łukowa z uchwytem, dwa palniki;
+ * - bemar okrągły: Ø 460 mm, wys. 310 mm — trzy nóżki, wanna, pokrywa kopułowa z gałką, palnik;
+ * - ekspres automatyczny (jak Jura GIGA X8 Professional): 320 × 420 × 600 mm — obudowa, ekran, wylewka, ociekacz, pojemnik
+ *   na ziarna i dwie filiżanki;
+ * - szklanki (jak Krosno Pure 300 ml, profil `water`) w rzędach co 85 mm;
+ * - patera Ø 320 mm na nóżce (wys. 120 mm) z ciastem Ø 220 mm (biszkopt 70 mm, polewa 15 mm).
+ * Układ elementu bufetu: x w poprzek blatu, y wzdłuż, z = 0 na blacie; bryły — początek na blacie w środku podstawy.
+ */
+export type BuffetWare = 'chafer-rect' | 'chafer-round' | 'coffee' | 'glasses' | 'cake';
+export const BUFFET_WARE = {
+  chaferRect: { length: 0.63, width: 0.36, height: 0.31 },
+  chaferRound: { diameter: 0.46, height: 0.31 },
+  coffee: { width: 0.32, depth: 0.42, height: 0.6 },
+  glassPitch: 0.085,
+  cake: { diameter: 0.32, height: 0.205 },
+  maxGlasses: 60,
+  maxCakes: 8,
+} as const;
+export const BUFFET_COLORS: Record<'steel' | 'handle' | 'machine' | 'screen' | 'cup' | 'stand' | 'cake' | 'icing', string> = {
+  steel: '#c9cdd2', handle: '#2b2c30', machine: '#26272b', screen: '#24384d', cup: '#f7f6f2', stand: '#f7f6f2', cake: '#c98f5a', icing: '#f4ead8',
+};
+
+export interface BuffetSlot {
+  ware: BuffetWare;
+  /** Środek wzdłuż blatu [m]. */
+  ly: number;
+  /** Skala brył (1 — pełny rozmiar; mniej, gdy wyposażenie nie mieści się na blacie). */
+  scale: number;
+  /** Szklanki: liczba i kolumny w poprzek blatu. */
+  count: number;
+  cols: number;
+}
+
+const intIn = (value: unknown, lo: number, hi: number) => {
+  const v = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : lo;
+};
+const numOr = (value: unknown, fallback: number) => {
+  const v = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(v) ? v : fallback;
+};
+
+/**
+ * Wyposażenie bufetu wzdłuż blatu (u540): ekspres na początku, za nim szklanki, bemary i patery z ciastem, w równych odstępach.
+ * Gdy wszystko się nie mieści (94% długości), bryły maleją jednakowo — jak wcześniej bemary przy krótkim bufecie.
+ */
+export function buffetLayout(p: Record<string, SceneParamValue>): BuffetSlot[] {
+  const length = numOr(p.length, 2.4);
+  const width = numOr(p.width, 0.8);
+  const pitch = BUFFET_WARE.glassPitch;
+  const cols = Math.max(1, Math.min(6, Math.floor((width - 0.12) / pitch)));
+  const glasses = intIn(p.glasses, 0, BUFFET_WARE.maxGlasses);
+  const dishes = intIn(p.dishes, 0, 16);
+  const cakes = intIn(p.cakes, 0, BUFFET_WARE.maxCakes);
+  const round = p.dish_shape === 'round';
+  const list: { ware: BuffetWare; foot: number; count: number }[] = [];
+  if (p.coffee === true) list.push({ ware: 'coffee', foot: BUFFET_WARE.coffee.width, count: 0 });
+  if (glasses) list.push({ ware: 'glasses', foot: Math.ceil(glasses / cols) * pitch, count: glasses });
+  for (let k = 0; k < dishes; k++) {
+    list.push(round ? { ware: 'chafer-round', foot: BUFFET_WARE.chaferRound.diameter, count: 0 } : { ware: 'chafer-rect', foot: BUFFET_WARE.chaferRect.length, count: 0 });
+  }
+  for (let k = 0; k < cakes; k++) list.push({ ware: 'cake', foot: BUFFET_WARE.cake.diameter, count: 0 });
+  if (!list.length || length <= 0) return [];
+  const total = list.reduce((sum, slot) => sum + slot.foot, 0);
+  const scale = Math.round(Math.min(1, (length * 0.94) / total) * 1000) / 1000;
+  const gap = (length - total * scale) / (list.length + 1);
+  let y = -length / 2 + gap;
+  return list.map((slot) => {
+    const ly = y + (slot.foot * scale) / 2;
+    y += slot.foot * scale + gap;
+    return { ware: slot.ware, ly, scale, count: slot.count, cols: slot.ware === 'glasses' ? cols : 1 };
+  });
+}
+
+/** Najwyższe wyposażenie bufetu nad blatem [m] (do „Góra elementu”). */
+export function buffetTop(p: Record<string, SceneParamValue>): number {
+  const tops: Record<BuffetWare, number> = {
+    'chafer-rect': BUFFET_WARE.chaferRect.height, 'chafer-round': BUFFET_WARE.chaferRound.height, coffee: BUFFET_WARE.coffee.height,
+    glasses: 0.095, cake: BUFFET_WARE.cake.height,
+  };
+  return buffetLayout(p).reduce((top, slot) => Math.max(top, tops[slot.ware] * slot.scale), 0);
+}
+
+/** Łuk pokrywy bemara prostokątnego: półelipsa w poprzek (x), wzdłuż y od y0 do y1, z dnami na końcach. */
+function lidArch(piece: Piece, hw: number, h: number, y0: number, y1: number, z0: number, segs: number) {
+  const pts: [number, number, V3][] = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = Math.PI - (i / segs) * Math.PI;
+    const x = hw * Math.cos(t);
+    const z = z0 + h * Math.sin(t);
+    pts.push([x, z, vunit([Math.cos(t) / hw, 0, Math.sin(t) / h])]);
+  }
+  for (let i = 0; i < segs; i++) {
+    const [xa, za, na] = pts[i];
+    const [xb, zb, nb] = pts[i + 1];
+    face(piece, [xa, y0, za], [xa, y1, za], [xb, y1, zb], na, na, nb);
+    face(piece, [xa, y0, za], [xb, y1, zb], [xb, y0, zb], na, nb, nb);
+  }
+  piece.flat(pts.map(([x, z]): V3 => [x, y0, z]), [0, -1, 0]);
+  piece.flat(pts.map(([x, z]): V3 => [x, y1, z]), [0, 1, 0]);
+}
+
+/** Bryły wyposażenia bufetu (u540) w skali `scale`; szklanki — `count` sztuk w `cols` kolumnach. */
+export function buffetWareMeshes(ware: BuffetWare, scale = 1, count = 0, cols = 1): MeyerMesh[] {
+  const id = `buffet:${ware}:${mm(scale)}:${count}:${cols}`;
+  return cached(id, () => {
+    const parts = new Roles();
+    if (ware === 'chafer-rect') {
+      const steel = parts.of('steel');
+      const dark = parts.of('handle');
+      // Stelaż: nóżki, rama; wanna na wodę, pojemnik GN 1/1 z rantem, pokrywa łukowa z uchwytem; palniki pod wanną.
+      for (const [sx, sy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        steel.box(sx * 0.165 - 0.008, sx * 0.165 + 0.008, sy * 0.29 - 0.008, sy * 0.29 + 0.008, 0, 0.1);
+      }
+      for (const sx of [1, -1]) steel.box(sx * 0.172 - 0.006, sx * 0.172 + 0.006, -0.3, 0.3, 0.085, 0.1);
+      for (const sy of [1, -1]) steel.box(-0.178, 0.178, sy * 0.3 - 0.006, sy * 0.3 + 0.006, 0.085, 0.1);
+      steel.box(-0.16, 0.16, -0.285, 0.285, 0.1, 0.17);
+      steel.box(-0.172, 0.172, -0.297, 0.297, 0.17, 0.178);
+      lidArch(steel, 0.165, 0.11, -0.283, 0.283, 0.178, 12);
+      dark.box(-0.0125, 0.0125, -0.07, 0.07, 0.288, 0.31);
+      for (const y of [-0.14, 0.14]) dark.frustum([0, y, 0.02], [0, y, 0.07], 0.033, 0.033, 16);
+    } else if (ware === 'chafer-round') {
+      const steel = parts.of('steel');
+      const dark = parts.of('handle');
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2 + Math.PI / 6;
+        const x = 0.2 * Math.cos(a);
+        const y = 0.2 * Math.sin(a);
+        steel.box(x - 0.008, x + 0.008, y - 0.008, y + 0.008, 0, 0.1);
+      }
+      steel.frustum([0, 0, 0.085], [0, 0, 0.1], 0.23, 0.23, 40);
+      steel.frustum([0, 0, 0.1], [0, 0, 0.17], 0.2, 0.205, 40);
+      lathe(steel, [[0, 0.17], [0.215, 0.17], [0.215, 0.178], [0.2, 0.18], [0.19, 0.215], [0.165, 0.245], [0.12, 0.272], [0.06, 0.286], [0, 0.288]], 0, 0, 0, 40, ORIGIN);
+      lathe(dark, [[0, 0.286], [0.012, 0.286], [0.022, 0.296], [0.02, 0.306], [0.01, 0.31], [0, 0.31]], 0, 0, 0, 16, ORIGIN);
+      dark.frustum([0, 0, 0.02], [0, 0, 0.07], 0.033, 0.033, 16);
+    } else if (ware === 'coffee') {
+      // Przodem w +x: obudowa, ekran, wylewka, ociekacz, pojemnik na ziarna, dwie filiżanki na ociekaczu.
+      const body = parts.of('machine');
+      const steel = parts.of('steel');
+      body.box(-0.21, 0.17, -0.16, 0.16, 0.035, 0.56);
+      body.box(-0.21, 0.21, -0.16, 0.16, 0.34, 0.56);
+      body.box(-0.21, 0.1, -0.16, 0.16, 0, 0.035);
+      parts.of('screen').box(0.21, 0.214, -0.07, 0.07, 0.43, 0.52);
+      steel.box(0.12, 0.2, -0.045, 0.045, 0.3, 0.34);
+      steel.box(0.1, 0.25, -0.14, 0.14, 0, 0.025);
+      body.frustum([-0.07, 0, 0.56], [-0.07, 0, 0.6], 0.075, 0.07, 24);
+      const cup = parts.of('cup');
+      const cupProfile: Curve = [[0, 0], [0.028, 0], [0.034, 0.01], [0.037, 0.055], [0.034, 0.057], [0.031, 0.012], [0, 0.008]];
+      for (const y of [-0.04, 0.04]) lathe(cup, cupProfile, 0.17, y, 0.025, 16, ORIGIN);
+    } else if (ware === 'glasses') {
+      const glass = parts.of('glass');
+      const rows = Math.max(1, Math.ceil(count / cols));
+      const pitch = BUFFET_WARE.glassPitch;
+      for (let k = 0; k < count; k++) {
+        const r = Math.floor(k / cols);
+        const c = k % cols;
+        lathe(glass, PROFILES.water, (c - (cols - 1) / 2) * pitch, (r - (rows - 1) / 2) * pitch, 0, 12, ORIGIN);
+      }
+    } else {
+      // Patera na nóżce i ciasto: biszkopt i polewa z lekką kopułą.
+      lathe(parts.of('stand'), [[0, 0], [0.085, 0], [0.085, 0.006], [0.03, 0.02], [0.016, 0.05], [0.016, 0.1], [0.03, 0.11], [0.16, 0.112],
+        [0.162, 0.12], [0.15, 0.12], [0, 0.118]], 0, 0, 0, 40, ORIGIN);
+      lathe(parts.of('cake'), [[0, 0.118], [0.11, 0.118], [0.11, 0.188], [0, 0.188]], 0, 0, 0, 40, ORIGIN);
+      lathe(parts.of('icing'), [[0, 0.186], [0.112, 0.186], [0.113, 0.194], [0.108, 0.2], [0.07, 0.204], [0, 0.205]], 0, 0, 0, 40, ORIGIN);
+    }
+    parts.scale(scale);
+    return parts.done(id, { ...BUFFET_COLORS, glass: TABLE_WARE.glass });
+  });
+}
+

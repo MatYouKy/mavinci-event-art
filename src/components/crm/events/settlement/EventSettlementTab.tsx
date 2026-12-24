@@ -105,7 +105,7 @@ export default function EventSettlementTab({ eventId }: { eventId: string }) {
           onAddInvoice={invoiceForbidden ? undefined : () => setInvoiceOpen(true)}
         />
         <div className="space-y-6 xl:sticky xl:top-4 xl:self-start">
-          <SettlementTotalsCard totals={settlement.totals} forecast={settlement.forecast} />
+          <SettlementTotalsCard totals={settlement.totals} forecast={settlement.forecast} lines={settlement.lines} />
         </div>
       </div>
 

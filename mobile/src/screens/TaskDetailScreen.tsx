@@ -25,6 +25,7 @@ import EmployeeAvatar from '../components/EmployeeAvatar';
 import { SearchableDropdown } from '@/components/SearchableDropdown';
 import { sendTaskAssignmentPush } from '../services/taskAssignmentNotifications';
 import { TaskFileSources } from '../components/Tasks/TaskFilesField';
+import { TaskChecklistCard } from '../components/Tasks/TaskChecklist';
 import { DayField, TimeField, useNotice } from '../components/Inquiries/InquiryKit';
 import { pickTaskFiles, type TaskFileSource } from '../lib/taskFiles';
 import { TASK_ATTACHMENT_MAX_BYTES, addTaskComment, uploadTaskAttachment } from '../lib/tasksBoard';
@@ -756,6 +757,9 @@ export default function TaskDetailScreen({ route, navigation }: TaskDetailScreen
                 <Text style={styles.description}>{task.description}</Text>
               </View>
             )}
+
+            {/* Lista do odhaczenia (u536) — punkty i podpunkty, odhaczanie od razu na serwerze. */}
+            <TaskChecklistCard taskId={task.id} cardStyle={styles.card} titleStyle={styles.cardTitle} />
           </View>
         )}
 

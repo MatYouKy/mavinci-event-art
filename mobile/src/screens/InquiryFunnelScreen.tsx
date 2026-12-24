@@ -398,6 +398,7 @@ function InquiryCard({ inquiry, grip, selected, canManage, canClaim, status, me,
       <Badges inquiry={inquiry} />
       <StatusBadge requests={status} me={me} />
       <View style={styles.cardLines}>
+        <Line icon="inbox" text={`Wpłynęło: ${formatInquiryShort(inquiry.receivedAt || inquiry.createdAt)}`} />
         {inquiry.clientPhone ? <Line icon="phone" text={inquiry.clientPhone} /> : null}
         {inquiry.clientEmail ? <Line icon="mail" text={inquiry.clientEmail} /> : null}
         {inquiry.ownerName ? <Line icon="user" text={inquiry.ownerName} /> : null}
@@ -498,6 +499,10 @@ function InquiryInspector({ inquiry, canManage, canClaim, status, me, onClose, o
           <View style={styles.fieldRow}>{field('E-mail', inquiry.clientEmail)}<SmallButton label="Napisz" icon="mail" onPress={onMail} /></View>
         ) : null}
         <Text style={styles.group}>Sprzedaż</Text>
+        {field('Wpłynęło', formatInquiryFull(inquiry.receivedAt || inquiry.createdAt))}
+        {inquiry.showAdded
+          ? field('Dodane do lejka', `${formatInquiryFull(inquiry.createdAt)}${inquiry.addedBy ? ` · ${inquiry.addedBy}` : ''}`)
+          : field('Jak trafiło do lejka', inquiry.addedBy || '')}
         {field('Opiekun', inquiry.ownerName || 'Bez opiekuna')}
         {field('Etap', stage.label)}
         {field('Szacowana wartość', inquiry.estimatedValue ? money(inquiry.estimatedValue) : '')}

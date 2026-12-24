@@ -66,6 +66,7 @@ import {
 import {
   pendingNoteOf, unmatchedFactsMap, unmatchedHint, unmatchedReasons, type UnmatchedReasonFacts,
 } from '@/lib/invoices/bankUnmatchedReasons';
+import { bankLinkExplanation, loadBankDocumentPayments, type BankDocumentPayment } from '@/lib/invoices/bankLinkKind';
 
 interface Props {
   filterCompanyIds?: string[] | null;
@@ -226,6 +227,7 @@ export default function BankReconciliationPanel({ filterCompanyIds = null, onOpe
   }, [companyKey, access]);
 
   /** `quiet` — odświeżenie po czynności: lista zostaje na miejscu (bez „Wczytywanie…”), postęp pokazuje `PendingOverlay`. */
+  const [docPayments, setDocPayments] = useState<Map<string, BankDocumentPayment[]>>(new Map());
   const load = useCallback(async (quiet = false) => {
     if (!period) return;
     if (!quiet) setLoading(true);
@@ -252,6 +254,9 @@ export default function BankReconciliationPanel({ filterCompanyIds = null, onOpe
       }
       setBooked(dates);
       setReasons(reasonsResult.error ? new Map() : unmatchedFactsMap(reasonsResult.data));
+      // Płatności z wyciągu dokumentów z „Rozliczenia” — rodzaj powiązania (u545).
+      const linked = (month?.transactions || []).flatMap((t) => t.allocations.map((a) => ({ source: a.source, id: a.document_id })));
+      setDocPayments(linked.length ? await loadBankDocumentPayments(supabase, linked) : new Map());
       setData(month);
     }
     if (!quiet) setLoading(false);
@@ -749,11 +754,21 @@ export default function BankReconciliationPanel({ filterCompanyIds = null, onOpe
                   {(t.allocations.length > 0 || t.personnel.length > 0 || (t.declarations || []).length > 0 || (t.contracts || []).length > 0
                     || (t.refunds || []).length > 0) && (
                     <div className="mt-2 flex flex-wrap gap-1.5 md:pl-24">
-                      {t.allocations.map((a) => (
-                        <span key={a.match_id} title={(a.reasons || []).join('\n')}
+                      {t.allocations.map((a) => {
+                        // Dlaczego powiązane (u545): rodzaj powiązania, rozbicie kwot i podstawa dopasowania w podpowiedzi.
+                        const link = bankLinkExplanation({
+                          transaction: { id: t.id, amount: t.amount, currency: t.currency, allocated: t.allocated },
+                          allocations: t.allocations.map((x) => ({ key: `${x.source}:${x.document_id}`, number: x.number, amount: x.amount })),
+                          document: { key: `${a.source}:${a.document_id}`, number: a.number, due: a.doc_due, manualPaid: a.doc_manual, currency: a.document_currency || t.currency },
+                          payments: docPayments.get(`${a.source}:${a.document_id}`) || [{ transactionId: t.id, date: t.date, amount: a.document_amount ?? a.amount }],
+                          method: matchMethodLabel(a.method),
+                        });
+                        return (
+                        <span key={a.match_id} title={[...link.lines, ...(a.reasons || []).map((r) => `• ${r}`)].join('\n')}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-green-500/20 bg-green-500/[0.07] px-2 py-1 text-[11px] text-green-200">
                           <Check className="h-3 w-3" />
                           {sourceLabel(a.source)} {a.number || 'dokument'} · {money(a.amount, t.currency)}{foreign(a.document_amount, a.document_currency, a.exchange_rate)} · {matchMethodLabel(a.method)}
+                          {link.kind !== 'single' && <span className={link.kind === 'partial' ? 'text-sky-200' : 'text-green-100/80'}> · {link.summary}</span>}
                           {Number(a.doc_open || 0) > 0.009 && (
                             <span className="text-amber-200" title={documentFacts({ kind: a.doc_kind, issueDate: a.issue_date, dueDate: a.due_date, status: a.doc_status, due: a.doc_due, paid: a.doc_paid, manualPaid: a.doc_manual }, t.currency)}>
                               · faktura częściowo opłacona, pozostało {money(a.doc_open, t.currency)}
@@ -770,7 +785,8 @@ export default function BankReconciliationPanel({ filterCompanyIds = null, onOpe
                               className="ml-0.5 text-green-200/60 hover:text-red-300"><Undo2 className="h-3 w-3" /></button>
                           )}
                         </span>
-                      ))}
+                        );
+                      })}
                       {t.personnel.map((p) => (
                         <span key={p.id} title={(p.reasons || []).join('\n')}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-green-500/20 bg-green-500/[0.07] px-2 py-1 text-[11px] text-green-200">

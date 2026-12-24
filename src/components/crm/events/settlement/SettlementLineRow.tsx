@@ -9,6 +9,8 @@ import {
   SETTLEMENT_LINE_LOCK_TEXT,
   SETTLEMENT_SOURCE_LABELS,
   formatPln,
+  settlementCashTwice,
+  settlementCrewCashPayout,
   settlementLineCanEdit,
   settlementLineNeedsAction,
   settlementLineReturnNote,
@@ -242,6 +244,10 @@ export default function SettlementLineRow({
     canEdit &&
     (can('included') || can('net') || can('note') || can('confirm') || can('cash') || showCategorySwitch || (manual && can('delete')));
 
+  // Gotówka na rękę (u543): ile osoba dostaje do ręki za event (koszt firmy powyżej zawiera już CIT i podatek od dywidendy).
+  const crewCash = line.kind === 'cost' ? settlementCrewCashPayout(line.note) : null;
+  const cashTwice = settlementCashTwice(line);
+
   return (
     <li className={`rounded-lg px-3 py-3 ${line.included ? 'bg-white/[0.03]' : 'bg-white/[0.015]'}`} aria-busy={saving}>
       <div className={`flex flex-wrap items-start justify-between gap-3 ${line.included ? '' : 'opacity-55'}`}>
@@ -275,6 +281,11 @@ export default function SettlementLineRow({
           {line.gross_amount != null && (
             <p className="text-xs tabular-nums text-[#e5e4e2]/45">brutto {formatPln(line.gross_amount)}</p>
           )}
+          {crewCash && (
+            <p className="mt-0.5 text-sm font-medium tabular-nums text-[#d3bb73]" title={`Na rękę gotówką: ${crewCash.math}`}>
+              {formatPln(crewCash.total)} <span className="text-xs font-normal text-[#d3bb73]/70">na rękę</span>
+            </p>
+          )}
           {showSuggested && (
             <p className="text-xs tabular-nums text-[#d3bb73]/75" title="Kwota wyliczona z dokumentów przed zmianą">
               wyliczone: {formatPln(line.suggested_net)}
@@ -287,6 +298,18 @@ export default function SettlementLineRow({
         <p role="status" className="mt-2 rounded-md bg-amber-400/10 px-2.5 py-1.5 text-xs text-amber-100">
           Kwota źródła zmieniła się z {formatPln(line.previous_source_net)} na {formatPln(line.suggested_net)} — potwierdź ponownie.
           {canEdit && !can('confirm') && can('net') && ' Wpisz kwotę ponownie („Zmień netto”) albo przywróć wartości automatyczne.'}
+        </p>
+      )}
+      {crewCash && (
+        <p className="mt-2 rounded-md bg-[#d3bb73]/10 px-2.5 py-1.5 text-xs text-[#e5e4e2]/85">
+          <span className="text-[#d3bb73]">Gotówka na rękę: {formatPln(crewCash.total)}</span>
+          <span className="text-[#e5e4e2]/55"> · {crewCash.math} · koszt firmy {formatPln(line.net_amount)} zawiera CIT i podatek od dywidendy</span>
+        </p>
+      )}
+      {cashTwice && (
+        <p role="alert" className="mt-2 rounded-md bg-amber-400/10 px-2.5 py-1.5 text-xs text-amber-100">
+          Ta kwota to już koszt firmy z CIT i podatkiem od dywidendy — włączona „{SETTLEMENT_CASH_LABEL}” dolicza ten podatek drugi raz
+          (osobna pozycja „Koszt wypłaty gotówką”). Wyłącz przełącznik przy tej pozycji.
         </p>
       )}
       {line.note && !editingNote && (

@@ -418,6 +418,8 @@ struct InquiryActions {
             FlowBadges(inquiry: inquiry, stage: stage)
             if !status.isEmpty { InquiryStatusBadge(requests: status, me: me) }
             VStack(alignment: .leading, spacing: 3) {
+                Label("Wpłynęło: \(InquiryFormat.card(inquiry.received))", systemImage: "tray.and.arrow.down")
+                    .lineLimit(1).help(inquiry.addedBy ?? "")
                 if !inquiry.clientPhone.isEmpty { Label(inquiry.clientPhone, systemImage: "phone").lineLimit(1) }
                 if !inquiry.clientEmail.isEmpty { Label(inquiry.clientEmail, systemImage: "envelope").lineLimit(1) }
                 if !inquiry.ownerName.isEmpty { Label(inquiry.ownerName, systemImage: "person").lineLimit(1) }
@@ -624,6 +626,12 @@ struct FlowBadges: View {
             // Czat zapytania i „Zapytaj o postęp…” (`InquiryChat.swift`).
             InquiryChatBox(store: store, inquiryID: inquiry.id)
             group("Sprzedaż") {
+                field("Wpłynęło", "\(InquiryFormat.full(inquiry.received)) (\(InquiryFormat.age(inquiry.received)))")
+                if inquiry.showAdded == true {
+                    field("Dodane do lejka", "\(InquiryFormat.full(inquiry.created)) · \(inquiry.addedBy ?? "")")
+                } else {
+                    field("Jak trafiło do lejka", inquiry.addedBy ?? "")
+                }
                 field("Opiekun", inquiry.ownerName.isEmpty ? "Bez opiekuna" : inquiry.ownerName)
                 field("Szacowana wartość", inquiry.estimatedValue.map(InquiryFormat.money) ?? "")
                 field("Prawdopodobieństwo wygranej", "\(inquiry.probability)%")

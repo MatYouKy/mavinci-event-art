@@ -3,6 +3,7 @@
 import { supabase } from '@/lib/supabase/browser';
 import { GRAPHIC_MAX_BYTES, type LocationRoomSize, type SceneCatalogItem, type VisualizationScene } from '@/lib/CRM/visualizations/visualizationScene';
 import type { VisualizationPower } from '@/lib/CRM/visualizations/visualizationPower';
+import type { VisualizationEquipmentLine, VisualizationEquipmentScope } from '@/lib/CRM/visualizations/visualizationEquipment';
 import { compressScreenVideo, isMp4File, isVideoFile, recorderType, videoFits, type VideoLayout } from './videoCompress';
 
 /* Wizualizacje w CRM — wywołania `/bridge/native/v1/visualizations` tokenem sesji (te same co Mac). */
@@ -345,6 +346,9 @@ export interface VisualizationDetail {
       magazyn?: { sprzet: string; uzyte: number; w_magazynie: number | null; wystarczy: boolean | null }[] | null;
     } | null;
     problems: string[];
+    /** Lista użytego sprzętu z ostatniego przeliczenia i jej zakres (u538) — do checklisty eventu i kalkulacji. */
+    equipment?: VisualizationEquipmentLine[];
+    equipmentScope?: VisualizationEquipmentScope;
   } | null;
   upToDate: boolean;
   shareUrl: string | null;

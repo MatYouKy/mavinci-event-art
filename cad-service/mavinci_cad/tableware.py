@@ -5,6 +5,7 @@ i ich kolor oraz przy każdym miejscu: podkładka pod talerz (gładka z rantem a
 i głęboki), serwetka (złożona na talerzu, stojąca, z lewej pod widelcem) i jej kolor, sztućce (srebrne, złote, czarne)
 i kieliszki (woda, wino, szampan). Parametry stołu z edytora (``cadScene`` → ``tableDressingCad``): ``cloth``,
 ``cloth_color``, ``chair``, ``chair_color``, ``sash_color``, ``plates``, ``charger``, ``charger_color``, ``charger_size``,
+od u539 ``charger_clear`` (podkładka transparentna) i ``charger_bead_color`` (kolor kulek na rancie),
 ``napkin``, ``napkin_color``, ``cutlery``, ``glasses`` (lista ``water`` / ``wine`` / ``flute``), od u473 serweta przewieszona
 przez krawędź stołu pod nakryciem (``drape_color``) i wianek na środku stołu (``wreath`` — ``poinsettia`` / ``pine``,
 ``wreath_color``, ``wreath_candles`` — ``pillars`` / ``lanterns`` / ``all``, ``wreath_size``).
@@ -41,6 +42,9 @@ WARE = {
     "cloth_color": "#f4f1ea",
     "chair_color": "#3d3f4a",
     "charger_color": "#c9a227",
+    # Kulki na rancie podkładki (u539) — domyślnie czarne; podkładka transparentna — półprzezroczyste szkło akrylowe (krycie 35%).
+    "bead_color": "#1f1f22",
+    "clear_charger": "#e3ecf059",
     "napkin_color": "#f4f1ea",
     "charger_size": 0.32,
     "charger_min": 0.24,
@@ -83,6 +87,8 @@ class Dressing:
     charger: str = "none"
     charger_color: str = WARE["charger_color"]
     charger_size: float = WARE["charger_size"]
+    charger_clear: bool = False
+    bead_color: str = WARE["bead_color"]
     napkin: str = "none"
     napkin_color: str = WARE["napkin_color"]
     cutlery: str = "none"
@@ -154,6 +160,8 @@ def dressing(params: dict, name: str = "Stół") -> Dressing:
         charger=choice("charger", CHARGERS, "none", "podkładka musi być jedną z"),
         charger_color=_color(params.get("charger_color"), WARE["charger_color"]),
         charger_size=_clamp_size(size) if math.isfinite(size) else WARE["charger_size"],
+        charger_clear=params.get("charger_clear") is True,
+        bead_color=_color(params.get("charger_bead_color"), WARE["bead_color"]),
         napkin=choice("napkin", NAPKINS, "none", "serwetki muszą być jednym z"),
         napkin_color=_color(params.get("napkin_color"), WARE["napkin_color"]),
         cutlery=choice("cutlery", ("none", *CUTLERY), "none", "sztućce muszą być jednym z"),
@@ -176,10 +184,10 @@ def look(d: Dressing, role: str) -> str | None:
         return WARE["cushion"] if d.chair == "chiavari" else WARE["frame"]
     if role == "drape":
         return d.drape
-    return {"charger": d.charger_color, "plate": WARE["plate"], "napkin": d.napkin_color, "cutlery": CUTLERY.get(d.cutlery),
+    return {"charger": WARE["clear_charger"] if d.charger_clear else d.charger_color, "bead": d.bead_color, "plate": WARE["plate"], "napkin": d.napkin_color, "cutlery": CUTLERY.get(d.cutlery),
             "glass": WARE["glass"], "greens": WARE["pine"] if d.wreath == "pine" else WARE["leaf"], "bloom": d.wreath_color,
             "bud": WARE["bud"], "gilt": WARE["gilt"], "wax": WARE["wax"], "wick": WARE["wick"], "flame": WARE["flame"],
-            "metal": WARE["metal"]}.get(role)
+            "metal": WARE["metal"], **BUFFET_COLORS}.get(role)
 
 
 # --- siatki ---------------------------------------------------------------------------------------------------------------------
@@ -597,17 +605,19 @@ def place_parts(d: Dressing, fine: bool = True):
             R = s / 2
             _lathe(charger, charger_profile(d.charger, R), cx, 0.0, 0.0, lod["charger"], ORIGIN)
             if d.charger == "beads":
+                # Kulki osobno (u539) — własny kolor (czarne na złotej, złote na transparentnej).
+                beads = parts.of("bead")
                 r = R - BEAD["inset"]
                 if fine:
                     n = max(12, round_half_up((math.pi * 2 * r) / BEAD["pitch"]))
                     ball = [(BEAD["r"] * math.sin((i * math.pi) / 4), -BEAD["r"] * math.cos((i * math.pi) / 4)) for i in range(5)]
                     for k in range(n):
                         t = (k / n) * math.pi * 2
-                        _lathe(charger, ball, cx + r * math.cos(t), r * math.sin(t), BEAD["z"], 6, ORIGIN)
+                        _lathe(beads, ball, cx + r * math.cos(t), r * math.sin(t), BEAD["z"], 6, ORIGIN)
                 else:
                     # Kulki jako wałek o tym samym przekroju (w plikach z daleka i tak zlewają się w obwódkę).
                     ring = [(r + BEAD["r"] * math.sin(i * math.pi / 4), BEAD["z"] - BEAD["r"] * math.cos(i * math.pi / 4)) for i in range(9)]
-                    _lathe(charger, ring, cx, 0.0, 0.0, 48, ORIGIN)
+                    _lathe(beads, ring, cx, 0.0, 0.0, 48, ORIGIN)
             base = CHARGER_FLOOR
         top = base
         if d.plates != "none":
@@ -1000,7 +1010,7 @@ def chair_key(d: Dressing) -> tuple:
 
 
 def place_key(d: Dressing) -> tuple:
-    return ("place", d.plates, d.charger, d.charger_color, f"{d.charger_size:.3f}", d.napkin, d.napkin_color, d.cutlery,
+    return ("place", d.plates, d.charger, d.charger_color, int(d.charger_clear), d.bead_color, f"{d.charger_size:.3f}", d.napkin, d.napkin_color, d.cutlery,
             f"{int(d.water)}{int(d.wine)}{int(d.flute)}")
 
 
@@ -1008,3 +1018,100 @@ def rgba(color: str) -> tuple[float, float, float, float]:
     """Kolor części w eksporcie (MVR, GLB bez kolorów ścian)."""
     r, g, b, a = _rgba(color)
     return r / 255, g / 255, b / 255, a / 255
+
+
+# --- bufet: bemary, ekspres do kawy, szklanki, patery z ciastem (u540) ---------------------------------------------------------
+
+# Jak ``BUFFET_WARE`` w ``visualizationTableware.ts`` (i ``SceneTableware`` na Macu): bemar prostokątny GN 1/1 630 × 360 × 310 mm,
+# okrągły Ø 460 × 310 mm, ekspres automatyczny 320 × 420 × 600 mm (przodem w +X), szklanki (profil ``water``) co 85 mm, patera
+# Ø 320 mm z ciastem Ø 220 mm. Bryły — początek na blacie w środku podstawy; w scenie z CRM to ``prop`` z ``params["ware"]``.
+BUFFET_WARES = ("chafer-rect", "chafer-round", "coffee", "glasses", "cake")
+BUFFET_GLASS_PITCH = 0.085
+BUFFET_COLORS = {"steel": "#c9cdd2", "handle": "#2b2c30", "machine": "#26272b", "screen": "#24384d", "cup": "#f7f6f2",
+                 "stand": "#f7f6f2", "cake": "#c98f5a", "icing": "#f4ead8"}
+
+
+def _lid_arch(piece: _Piece, hw: float, h: float, y0: float, y1: float, z0: float, segs: int) -> None:
+    """Łuk pokrywy bemara prostokątnego: półelipsa w poprzek (X), wzdłuż Y, z dnami na końcach."""
+    pts = []
+    for i in range(segs + 1):
+        t = math.pi - (i / segs) * math.pi
+        pts.append((hw * math.cos(t), z0 + h * math.sin(t), _vunit((math.cos(t) / hw, 0.0, math.sin(t) / h))))
+    for i in range(segs):
+        xa, za, na = pts[i]
+        xb, zb, nb = pts[i + 1]
+        _face(piece, (xa, y0, za), (xa, y1, za), (xb, y1, zb), na, na, nb)
+        _face(piece, (xa, y0, za), (xb, y1, zb), (xb, y0, zb), na, nb, nb)
+    piece.flat([(x, y0, z) for x, z, _ in pts], (0.0, -1.0, 0.0))
+    piece.flat([(x, y1, z) for x, z, _ in pts], (0.0, 1.0, 0.0))
+
+
+def buffet_ware_parts(ware: str, scale: float = 1.0, count: int = 0, cols: int = 1):
+    """Części wyposażenia bufetu (rola, wierzchołki, normalne) w skali ``scale`` — jak ``buffetWareMeshes`` w CRM."""
+    if ware not in BUFFET_WARES:
+        raise ValueError(f"Nieznane wyposażenie bufetu: {ware}.")
+
+    def make():
+        parts = _Roles()
+        if ware == "chafer-rect":
+            steel, dark = parts.of("steel"), parts.of("handle")
+            for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+                steel.box(sx * 0.165 - 0.008, sx * 0.165 + 0.008, sy * 0.29 - 0.008, sy * 0.29 + 0.008, 0.0, 0.1)
+            for sx in (1, -1):
+                steel.box(sx * 0.172 - 0.006, sx * 0.172 + 0.006, -0.3, 0.3, 0.085, 0.1)
+            for sy in (1, -1):
+                steel.box(-0.178, 0.178, sy * 0.3 - 0.006, sy * 0.3 + 0.006, 0.085, 0.1)
+            steel.box(-0.16, 0.16, -0.285, 0.285, 0.1, 0.17)
+            steel.box(-0.172, 0.172, -0.297, 0.297, 0.17, 0.178)
+            _lid_arch(steel, 0.165, 0.11, -0.283, 0.283, 0.178, 12)
+            dark.box(-0.0125, 0.0125, -0.07, 0.07, 0.288, 0.31)
+            for y in (-0.14, 0.14):
+                dark.frustum((0.0, y, 0.02), (0.0, y, 0.07), 0.033, 0.033, 16)
+        elif ware == "chafer-round":
+            steel, dark = parts.of("steel"), parts.of("handle")
+            for k in range(3):
+                a = (k / 3) * math.pi * 2 + math.pi / 6
+                x, y = 0.2 * math.cos(a), 0.2 * math.sin(a)
+                steel.box(x - 0.008, x + 0.008, y - 0.008, y + 0.008, 0.0, 0.1)
+            steel.frustum((0.0, 0.0, 0.085), (0.0, 0.0, 0.1), 0.23, 0.23, 40)
+            steel.frustum((0.0, 0.0, 0.1), (0.0, 0.0, 0.17), 0.2, 0.205, 40)
+            _lathe(steel, [(0, 0.17), (0.215, 0.17), (0.215, 0.178), (0.2, 0.18), (0.19, 0.215), (0.165, 0.245), (0.12, 0.272), (0.06, 0.286),
+                           (0, 0.288)], 0.0, 0.0, 0.0, 40, ORIGIN)
+            _lathe(dark, [(0, 0.286), (0.012, 0.286), (0.022, 0.296), (0.02, 0.306), (0.01, 0.31), (0, 0.31)], 0.0, 0.0, 0.0, 16, ORIGIN)
+            dark.frustum((0.0, 0.0, 0.02), (0.0, 0.0, 0.07), 0.033, 0.033, 16)
+        elif ware == "coffee":
+            body, steel = parts.of("machine"), parts.of("steel")
+            body.box(-0.21, 0.17, -0.16, 0.16, 0.035, 0.56)
+            body.box(-0.21, 0.21, -0.16, 0.16, 0.34, 0.56)
+            body.box(-0.21, 0.1, -0.16, 0.16, 0.0, 0.035)
+            parts.of("screen").box(0.21, 0.214, -0.07, 0.07, 0.43, 0.52)
+            steel.box(0.12, 0.2, -0.045, 0.045, 0.3, 0.34)
+            steel.box(0.1, 0.25, -0.14, 0.14, 0.0, 0.025)
+            body.frustum((-0.07, 0.0, 0.56), (-0.07, 0.0, 0.6), 0.075, 0.07, 24)
+            cup = parts.of("cup")
+            profile = [(0, 0), (0.028, 0), (0.034, 0.01), (0.037, 0.055), (0.034, 0.057), (0.031, 0.012), (0, 0.008)]
+            for y in (-0.04, 0.04):
+                _lathe(cup, profile, 0.17, y, 0.025, 16, ORIGIN)
+        elif ware == "glasses":
+            glass = parts.of("glass")
+            rows = max(1, -(-count // cols))
+            for k in range(count):
+                r, c = divmod(k, cols)
+                _lathe(glass, PROFILES["water"], (c - (cols - 1) / 2) * BUFFET_GLASS_PITCH, (r - (rows - 1) / 2) * BUFFET_GLASS_PITCH,
+                       0.0, 12, ORIGIN)
+        else:
+            _lathe(parts.of("stand"), [(0, 0), (0.085, 0), (0.085, 0.006), (0.03, 0.02), (0.016, 0.05), (0.016, 0.1), (0.03, 0.11), (0.16, 0.112),
+                                       (0.162, 0.12), (0.15, 0.12), (0, 0.118)], 0.0, 0.0, 0.0, 40, ORIGIN)
+            _lathe(parts.of("cake"), [(0, 0.118), (0.11, 0.118), (0.11, 0.188), (0, 0.188)], 0.0, 0.0, 0.0, 40, ORIGIN)
+            _lathe(parts.of("icing"), [(0, 0.186), (0.112, 0.186), (0.113, 0.194), (0.108, 0.2), (0.07, 0.204), (0, 0.205)], 0.0, 0.0, 0.0, 40,
+                   ORIGIN)
+        return [(role, pos * scale, nrm) for role, pos, nrm in parts.done()]
+
+    return _cached(f"buffet:{ware}:{round_half_up(scale * 1000)}:{count}:{cols}", make)
+
+
+def buffet_ware_mesh(ware: str, scale: float = 1.0, count: int = 0, cols: int = 1) -> trimesh.Trimesh:
+    """Wyposażenie bufetu (u540) w kolorach ról (szklanki półprzezroczyste jak w nakryciu)."""
+    colors = {**BUFFET_COLORS, "glass": WARE["glass"]}
+    return _colored([(colors[role], pos, nrm) for role, pos, nrm in buffet_ware_parts(ware, scale, count, cols)])
+

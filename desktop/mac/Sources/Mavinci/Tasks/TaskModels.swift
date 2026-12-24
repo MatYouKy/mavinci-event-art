@@ -81,6 +81,9 @@ struct BoardTask: Codable, Hashable, Identifiable {
     var assignees: [TaskPerson]
     var comments: Int
     var attachments: Int
+    /// Lista do odhaczenia (u536): odhaczone / wszystkie punkty (starszy serwer — brak).
+    var checklistDone: Int? = nil
+    var checklistTotal: Int? = nil
 
     var column: BoardColumnKind { BoardColumnKind(raw: boardColumn) }
     var priorityKind: TaskPriorityKind { TaskPriorityKind(raw: priority) }
@@ -154,6 +157,8 @@ struct TaskDetailInfo: Decodable {
     let createdBy: String?
     let comments: [TaskComment]
     let attachments: [TaskAttachmentInfo]
+    /// Lista do odhaczenia (u536) — starszy serwer jej nie wysyła.
+    var checklist: [TaskChecklistItem]?
 }
 
 enum TaskDates {

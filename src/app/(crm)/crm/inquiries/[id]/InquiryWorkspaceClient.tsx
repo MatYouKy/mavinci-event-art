@@ -1,4 +1,5 @@
 'use client';
+import { inquiryAge, inquiryIntake } from '@/lib/CRM/inquiries/inquiryIntake';
 import type { InquiryParticipants } from '../../../../../../supabase/functions/_shared/inquiryParticipants';
 
 import ConvertInquiryModal from '@/components/crm/inquiries/ConvertInquiryModal';
@@ -346,6 +347,8 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
     || inquiryContact.fullName
     || inquiryTitleLabel(inquiry.title);
   const sourceMessage = details.source_message_content || inquiry.description || '';
+  // Kiedy wpłynęło i jak trafiło do lejka (`inquiryIntake.ts`).
+  const intake = inquiryIntake(details, inquiry.created_at);
   const sourceHref = details.received_email_id
     ? `/crm/messages/${details.received_email_id}?type=received`
     : details.source_message_id
@@ -798,7 +801,7 @@ export default function InquiryWorkspaceClient({ initialData }: { initialData: a
             <InquiryTypeBadges title={inquiry.title} details={details} />
             <span className="rounded-full border border-[#d3bb73]/20 bg-[#d3bb73]/10 px-3 py-1 text-xs text-[#d3bb73]">{STAGE_LABELS[inquiry.inquiry_stage] || systemLabel(inquiry.inquiry_stage)}</span>
           </div>
-          <p className="mt-2 text-sm text-[#e5e4e2]/45">Zapytanie #{inquiry.id.slice(0, 8)} · utworzone {formatDate(inquiry.created_at)}</p>
+          <p className="mt-2 text-sm text-[#e5e4e2]/45">Zapytanie #{inquiry.id.slice(0, 8)} · wpłynęło {formatDate(intake.receivedAt || inquiry.created_at)}{intake.receivedAt ? ` (${inquiryAge(intake.receivedAt)})` : ''} · {intake.addedBy}{intake.showAdded ? ` · w lejku od ${formatDate(inquiry.created_at)}` : ''}</p>
         </div>
         <ResponsiveActionBar actions={actions} disabledBackground={false} />
       </div>

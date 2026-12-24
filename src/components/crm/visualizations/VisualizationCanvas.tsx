@@ -4,10 +4,11 @@ import {
   useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject,
   type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { AudioWaveform, BrickWall, CircleDashed, Crosshair, Lightbulb, Link2, Maximize2, PlugZap, Radar, SplitSquareHorizontal } from 'lucide-react';
+import { AudioWaveform, BrickWall, CircleDashed, Crosshair, Lightbulb, Link2, Maximize2, PlugZap, Radar, Ruler, SplitSquareHorizontal } from 'lucide-react';
 import {
   LOCKED_HEIGHT_KINDS, ROOM_KINDS, ROOM_MAX_VERTICES, STACKABLE_KINDS, WALL_KINDS, canHaveGraphic, itemGraphic, itemReferenceDistance, itemVideo, sceneItemShape, screenGain, screenLevel,
-  AUDIENCE_EAR_M, floorColor, floorSample, normalizeDegrees, referenceCoords, referenceNormal, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
+  AUDIENCE_EAR_M, floorColor, floorSample, normalizeDegrees, referenceAngle, referenceCoords, referenceLength, referenceNormal, referenceSegmentDistance,
+  referenceShifted, referenceWithEnd, roomBounds, roomEdgeMidpoint, roomOutline, sceneCeiling,
   speakerCabinetAt, stairsCoverOf, trussSnap,
   type SceneAxis, type SceneCatalogItem, type SceneFloor, type SceneItem, type ScenePoint, type SceneReference, type SceneRoom,
 } from '@/lib/CRM/visualizations/visualizationScene';
@@ -142,6 +143,14 @@ interface Props {
   onLocked?: ((ids: string[]) => void) | null;
   /** Linia odniesienia (np. ściana przy ekranie): na widoku z wymiarem do zaznaczonego elementu, odległość kursora. */
   reference: SceneReference | null;
+  /**
+   * Linia odniesienia na widoku (u541): zaznaczona (złota, z uchwytami końców), jej zaznaczenie, zmiana przeciąganiem (`done` — koniec
+   * przeciągania) i wskazanie miejsca nowej linii po włączeniu warstwy „Linia” bez linii.
+   */
+  referenceSelected?: boolean;
+  onReferenceSelect?: ((on: boolean) => void) | null;
+  onReferenceChange?: ((ref: SceneReference | null, done: boolean) => void) | null;
+  onReferencePick?: (() => void) | null;
   /** Podłoga sali (deski, płytki, wykładzina, beton) — wzór na podłodze; `null` — jasna. */
   floor: SceneFloor | null;
   /**
@@ -162,17 +171,17 @@ interface Props {
 }
 
 /** Warstwy pomocnicze widoku (zapamiętane w przeglądarce). */
-interface Layers { axis: boolean; rings: boolean; coverage: boolean; spl: boolean; power: boolean }
+interface Layers { axis: boolean; rings: boolean; coverage: boolean; spl: boolean; power: boolean; reference: boolean }
 const LAYERS_KEY = 'mavinci.visualizations.layers';
-const DEFAULT_LAYERS: Layers = { axis: true, rings: false, coverage: false, spl: false, power: true };
-const VIEWER_LAYERS: Layers = { axis: false, rings: false, coverage: false, spl: false, power: false };
+const DEFAULT_LAYERS: Layers = { axis: true, rings: false, coverage: false, spl: false, power: true, reference: true };
+const VIEWER_LAYERS: Layers = { axis: false, rings: false, coverage: false, spl: false, power: false, reference: false };
 function readLayers(): Layers {
   try {
     const raw = typeof window !== 'undefined' ? window.localStorage.getItem(LAYERS_KEY) : null;
     const value = raw ? (JSON.parse(raw) as Partial<Layers>) : {};
     return {
       axis: value.axis ?? DEFAULT_LAYERS.axis, rings: value.rings ?? DEFAULT_LAYERS.rings, coverage: value.coverage ?? DEFAULT_LAYERS.coverage,
-      spl: value.spl ?? DEFAULT_LAYERS.spl, power: value.power ?? DEFAULT_LAYERS.power,
+      spl: value.spl ?? DEFAULT_LAYERS.spl, power: value.power ?? DEFAULT_LAYERS.power, reference: value.reference ?? DEFAULT_LAYERS.reference,
     };
   } catch {
     return DEFAULT_LAYERS;
@@ -220,7 +229,10 @@ type Drag =
   | { mode: 'shape'; index: number; offset: [number, number]; moved: boolean; targets: SnapTargets }
   | { mode: 'shapeSize'; index: number; moved: boolean; targets: SnapTargets }
   /** Rysowanie nowego obszaru od punktu `start`. */
-  | { mode: 'draw'; start: [number, number]; kind: RoomShapeKind; op: RoomShapeOp; id: string; moved: boolean; targets: SnapTargets };
+  | { mode: 'draw'; start: [number, number]; kind: RoomShapeKind; op: RoomShapeOp; id: string; moved: boolean; targets: SnapTargets }
+  /** Linia odniesienia (u541): przesuwanie równoległe od położenia `start` (punkt chwycenia `from`) albo koniec `end`. */
+  | { mode: 'reference'; start: SceneReference; from: [number, number]; moved: boolean }
+  | { mode: 'referenceEnd'; end: 1 | 2; moved: boolean };
 
 const VIEW_KEY = 'mavinci.visualizations.view';
 const FOV = (45 * Math.PI) / 180;
@@ -379,7 +391,8 @@ const CANVAS_RENDERERS = new WeakMap<HTMLCanvasElement, SceneRenderer>();
 export default function VisualizationCanvas({
   items, catalog, plan, lines, parts, room, selection, readOnly, viewRef, onSelect, onMenu, onChange, walls: wallLines, editorMode, onRoomChange, onDrop,
   shapes, onShapesChange, baseRings, drawTool, newShapeId,
-  axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference, floor, viewer = false, hidden,
+  axis, passage, picking, pickHint, onPick, lockedReason, power, powerLinks, graphics, onGraphicDrop, reference: referenceProp, floor, viewer = false, hidden,
+  referenceSelected = false, onReferenceSelect = null, onReferenceChange = null, onReferencePick = null,
   onQuickLink = null, onDragCopy = null, onCabinet = null, onLocked = null,
   lighting = null, onLightingChange = null, liveCells = null,
 }: Props) {
@@ -397,6 +410,9 @@ export default function VisualizationCanvas({
   const [partitions, setPartitions] = useState(true);
   const hasPartitions = (lines?.linie.podzialy?.length ?? 0) > 0;
   const [layers, setLayers] = useState<Layers>(() => (viewer ? VIEWER_LAYERS : readLayers()));
+  // Linia odniesienia widoczna tylko z warstwą „Linia” (u541); zaznaczona — tylko gdy widoczna.
+  const reference = layers.reference ? referenceProp : null;
+  const lineSelected = !!reference && referenceSelected;
   // Modele Meyer Sound z plików CAD: wczytane po pierwszym głośniku Meyer w scenie, potem scena rysowana od nowa.
   const [meyerCad, setMeyerCad] = useState(meyerCadVersion);
   /** Przyciągnięte kąty ścian przy przesuwaniu narożnika sali (podpowiedź na widoku). */
@@ -455,8 +471,8 @@ export default function VisualizationCanvas({
   }), [lines, plan, parts, room, shapes, ceiling]);
 
   const placedPower = useMemo(() => (layers.power ? power.filter((p) => p.at) : []), [power, layers.power]);
-  const state = useRef({ mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower, reference, hidden });
-  state.current = { mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower, reference, hidden };
+  const state = useRef({ mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower, reference, hidden, lineSelected });
+  state.current = { mode, audience, size, items, selectedId, selectedSet, entryOf, plan, venue, axis, placedPower, reference, hidden, lineSelected };
 
   // MARK: Rysowanie
 
@@ -510,6 +526,20 @@ export default function VisualizationCanvas({
       ctx.strokeText(text, at.x, at.y - 8);
       ctx.fillStyle = point.voltage === 230 ? '#1c7ed6' : '#c92a2a';
       ctx.fillText(text, at.x, at.y - 8);
+    }
+    // Podpis linii odniesienia (u541) przy jej środku, po stronie przeciwnej do sali.
+    if (s.reference) {
+      const [nx, ny] = referenceNormal(s.reference);
+      const at = toScreen((s.reference.x1 + s.reference.x2) / 2 - nx * 0.3, (s.reference.y1 + s.reference.y2) / 2 - ny * 0.3, 0.05);
+      if (at) {
+        ctx.font = '600 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+        ctx.strokeText('Linia odniesienia', at.x, at.y);
+        ctx.fillStyle = s.lineSelected ? '#8a7428' : '#0b7285';
+        ctx.fillText('Linia odniesienia', at.x, at.y);
+      }
     }
     const selected = s.items.find((item) => item.id === s.selectedId);
     if (selected) {
@@ -829,6 +859,19 @@ export default function VisualizationCanvas({
   const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
     running.current = event.shiftKey;
     const key = event.key.toLowerCase();
+    // Zaznaczona linia odniesienia (u541): Esc — odznacz, Delete / Backspace — usuń, ↑ ↓ — przesuń równolegle o 5 cm (Shift — 1 cm).
+    if (lineSelected && referenceProp && state.current.mode !== 'walk') {
+      if (key === 'escape') { event.preventDefault(); event.stopPropagation(); onReferenceSelect?.(false); return; }
+      if (!readOnly && onReferenceChange && (key === 'delete' || key === 'backspace')) {
+        event.preventDefault(); event.stopPropagation(); onReferenceChange(null, true); onReferenceSelect?.(false); return;
+      }
+      if (!readOnly && onReferenceChange && (key === 'arrowup' || key === 'arrowdown')) {
+        event.preventDefault(); event.stopPropagation();
+        const step = event.shiftKey ? 0.01 : 0.05;
+        onReferenceChange(referenceShifted(referenceProp, key === 'arrowup' ? step : -step), true);
+        return;
+      }
+    }
     if (state.current.mode !== 'walk' || !WALK_KEYS.has(key) || event.metaKey || event.ctrlKey || event.altKey) return;
     // Klawisze chodu nie przesuwają zaznaczonych elementów (skróty edytora) i nie przewijają strony.
     event.preventDefault();
@@ -924,6 +967,36 @@ export default function VisualizationCanvas({
     if (reference) {
       const seg = referenceSegment(reference, bounds);
       if (seg) groups.push({ color: '#0b7285', alpha: 0.95, data: segmentData([seg[0], seg[1], 0.025, seg[2], seg[3], 0.025]) });
+      // Widoczna linia (u541): pas między końcami (kilka równoległych kresek co 1 cm), strzałka w stronę sali; zaznaczona — złota
+      // z uchwytami końców (okręgi).
+      const color = lineSelected ? '#d3bb73' : '#0b7285';
+      const [nx, ny] = referenceNormal(reference);
+      const band: number[] = [];
+      const half = lineSelected ? 4 : 3;
+      for (let k = -half; k <= half; k++) {
+        const o = k * 0.01;
+        band.push(reference.x1 + nx * o, reference.y1 + ny * o, 0.03, reference.x2 + nx * o, reference.y2 + ny * o, 0.03);
+      }
+      const mx = (reference.x1 + reference.x2) / 2;
+      const my = (reference.y1 + reference.y2) / 2;
+      const len = referenceLength(reference) || 1;
+      const ux = ((reference.x2 - reference.x1) / len) * 0.12;
+      const uy = ((reference.y2 - reference.y1) / len) * 0.12;
+      const tip: [number, number] = [mx + nx * 0.45, my + ny * 0.45];
+      const base: [number, number] = [mx + nx * 0.15, my + ny * 0.15];
+      band.push(base[0] - ux, base[1] - uy, 0.035, tip[0], tip[1], 0.035, base[0] + ux, base[1] + uy, 0.035, tip[0], tip[1], 0.035, mx, my, 0.035, tip[0], tip[1], 0.035);
+      if (lineSelected) {
+        for (const [cx, cy] of [[reference.x1, reference.y1], [reference.x2, reference.y2]]) {
+          for (const r of [0.12, 0.1]) {
+            for (let k = 0; k < 24; k++) {
+              const a0 = (k / 24) * Math.PI * 2;
+              const a1 = ((k + 1) / 24) * Math.PI * 2;
+              band.push(cx + Math.cos(a0) * r, cy + Math.sin(a0) * r, 0.035, cx + Math.cos(a1) * r, cy + Math.sin(a1) * r, 0.035);
+            }
+          }
+        }
+      }
+      groups.push({ color, alpha: 1, data: segmentData(band) });
       const selected = selectedId ? items.find((i) => i.id === selectedId) : null;
       if (selected) {
         const d = itemReferenceDistance(selected, entryOf(selected), reference);
@@ -944,7 +1017,7 @@ export default function VisualizationCanvas({
     setConflicts(found);
     renderer.current?.setOverlay(groups);
     requestDraw();
-  }, [items, layers, axis, passage, wallLines, entryOf, venue, requestDraw, powerLinks, selectedId, inRoom, shapes, reference]);
+  }, [items, layers, axis, passage, wallLines, entryOf, venue, requestDraw, powerLinks, selectedId, inRoom, shapes, reference, lineSelected]);
 
   // MARK: Widok
 
@@ -1200,6 +1273,12 @@ export default function VisualizationCanvas({
       drag.current = null;
       return;
     }
+    // Linia odniesienia (u541): zaznaczona — przed elementami (uchwyty końców i sama linia); kliknięcie obok ją odznacza.
+    if (event.button === 0 && lineSelected) {
+      const hit = hitReference(event.clientX, event.clientY);
+      if (hit !== null) { referenceDown(hit, event.clientX, event.clientY); return; }
+      onReferenceSelect?.(false);
+    }
     if (editingRoom) {
       if (shapeDown(event)) return;
       // Rysowanie obszaru: przeciągnięcie po podłodze od punktu (z przyciąganiem do ścian, narożników i obszarów).
@@ -1216,6 +1295,11 @@ export default function VisualizationCanvas({
     const r = viewer ? null : ray(event.clientX, event.clientY);
     const hit = r && event.button === 0 ? pickItem(r.origin, r.dir, live.current.filter(hittable), entryOf, ceiling) : null;
     const s = state.current;
+    // Niezaznaczona linia pod kursorem, bez elementu — zaznacza ją (i od razu można ją przeciągnąć).
+    if (!hit && event.button === 0 && !viewer && !editingRoom) {
+      const lineHit = hitReference(event.clientX, event.clientY);
+      if (lineHit !== null) { referenceDown(lineHit, event.clientX, event.clientY); return; }
+    }
     if (hit) {
       // Skrzynia stosu głośników pod kursorem (u437) — jej wiersz w panelu elementu.
       const cabinet = cabinetOf(hit);
@@ -1300,6 +1384,30 @@ export default function VisualizationCanvas({
       pivot = pivotAt(event.clientX, event.clientY, under?.point ?? null);
     }
     drag.current = { mode: pan ? 'pan' : 'orbit', x: event.clientX, y: event.clientY, moved: false, button: event.button, travel: 0, pick: null, pivot };
+  };
+
+  /** Linia odniesienia pod kursorem (u541): 1 / 2 — koniec (tylko zaznaczonej), 0 — linia; tolerancja ok. 10 px widoku. */
+  const hitReference = (clientX: number, clientY: number): 0 | 1 | 2 | null => {
+    if (!reference || viewer || state.current.mode === 'walk') return null;
+    const at = onPlane(clientX, clientY, [0, 0, 0], [0, 0, 1]);
+    const near = onPlane(clientX + 10, clientY, [0, 0, 0], [0, 0, 1]);
+    if (!at || !near) return null;
+    const tolerance = Math.max(0.08, Math.hypot(near[0] - at[0], near[1] - at[1]));
+    if (lineSelected) {
+      if (Math.hypot(at[0] - reference.x1, at[1] - reference.y1) <= tolerance + 0.12) return 1;
+      if (Math.hypot(at[0] - reference.x2, at[1] - reference.y2) <= tolerance + 0.12) return 2;
+    }
+    return referenceSegmentDistance(reference, at[0], at[1]).distance <= tolerance + 0.045 ? 0 : null;
+  };
+  /** Naciśnięcie na linii odniesienia (u541): zaznacza ją; bez prawa zmian — tylko zaznaczenie. */
+  const referenceDown = (hit: 0 | 1 | 2, clientX: number, clientY: number) => {
+    onReferenceSelect?.(true);
+    onSelect([]);
+    const at = onPlane(clientX, clientY, [0, 0, 0], [0, 0, 1]);
+    if (readOnly || !onReferenceChange || !reference) { drag.current = null; return; }
+    drag.current = hit === 0
+      ? (at ? { mode: 'reference', start: reference, from: [at[0], at[1]], moved: false } : null)
+      : { mode: 'referenceEnd', end: hit, moved: false };
   };
 
   /**
@@ -1461,6 +1569,23 @@ export default function VisualizationCanvas({
         }
       }
       requestDraw();
+      return;
+    }
+    if (d.mode === 'reference' || d.mode === 'referenceEnd') {
+      const p = onPlane(event.clientX, event.clientY, [0, 0, 0], [0, 0, 1]);
+      if (!p || !onReferenceChange) return;
+      const step = event.altKey ? 0.001 : 0.05;
+      if (d.mode === 'reference') {
+        // Przesunięcie równoległe: składowa ruchu kursora w poprzek linii, co 5 cm (Alt — co 1 mm).
+        const [nx, ny] = referenceNormal(d.start);
+        const shift = Math.round(((p[0] - d.from[0]) * nx + (p[1] - d.from[1]) * ny) / step) * step;
+        onReferenceChange(referenceShifted(d.start, shift), false);
+      } else if (referenceProp) {
+        const next = referenceWithEnd(referenceProp, d.end, Math.round(p[0] / step) * step, Math.round(p[1] / step) * step, event.shiftKey ? 15 : null);
+        onReferenceChange(next, false);
+        setAngleHint(`Linia: ${metres(referenceLength(next))} m, kierunek ${Math.round(normalizeDegrees(referenceAngle(next)))}°`);
+      }
+      d.moved = true;
       return;
     }
     if (d.mode === 'vertex') {
@@ -1661,6 +1786,11 @@ export default function VisualizationCanvas({
       if (d.moved && liveRoom.current) onRoomChange(liveRoom.current, true);
       return;
     }
+    if (d.mode === 'reference' || d.mode === 'referenceEnd') {
+      setAngleHint(null);
+      if (d.moved && referenceProp) onReferenceChange?.(referenceProp, true);
+      return;
+    }
     if (d.mode === 'shape' || d.mode === 'shapeSize' || d.mode === 'draw') {
       if (d.moved) onShapesChange(liveShapes.current, true);
       return;
@@ -1766,6 +1896,9 @@ export default function VisualizationCanvas({
   // Podpowiedź chwilowa na widoku (blokada, kąty ścian, wskazywanie punktu, rysowanie obszaru); skróty myszy i klawiatury
   // bieżącego widoku — pod ikoną „Skróty” (u440, `VisualizationShortcuts.tsx`).
   const notice = lockedReason ? lockedReason
+    : lineSelected && !readOnly && !picking
+      ? (angleHint ? `${angleHint} · Shift — co 15°, Alt — co 1 mm.`
+        : 'Linia odniesienia: przeciągnij — przesuwa się równolegle (co 5 cm), końce — obrót i długość (Shift — co 15°). Esc — odznacz, Delete — usuń.')
     : angleHint ? `${angleHint} · Shift — co 45°, Alt — bez przyciągania kątów.`
     : picking && pickHint ? pickHint
     : editingRoom && drawTool
@@ -1867,7 +2000,23 @@ export default function VisualizationCanvas({
             { key: 'coverage', label: 'Pokrycie', text: 'Oś i krawędzie pokrycia głośników do wysokości uszu widowni', Icon: Radar },
             { key: 'spl', label: 'Predykcja', text: 'Szacunkowe ciśnienie na wysokości uszu: gdzie najgłośniej i jak się rozchodzi (nie MAPP)', Icon: AudioWaveform },
             { key: 'power', label: 'Prąd', text: 'Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła', Icon: PlugZap },
-          ] as const).map(({ key, label, text, Icon }) => ({ key, label, title: label, text, Icon, on: layers[key], onClick: () => toggleLayer(key) })),
+            {
+              key: 'reference', label: 'Linia', Icon: Ruler,
+              text: referenceProp
+                ? 'Linia odniesienia — od niej liczą się odległości. Kliknij ją: przeciągnij — przesunięcie równoległe, końce — obrót i długość (Shift — co 15°).'
+                : 'Linia odniesienia (np. ściana przy ekranie). Włącz i kliknij przy ścianie albo w dowolnym miejscu podłogi.',
+            },
+          ] as const).map(({ key, label, text, Icon }) => ({
+            key, label, title: key === 'reference' ? 'Linia odniesienia' : label, text, Icon, on: layers[key],
+            onClick: () => {
+              toggleLayer(key);
+              // Warstwa „Linia” (u541): włączona bez linii — od razu wskazanie miejsca; wyłączona — bez zaznaczenia linii.
+              if (key === 'reference') {
+                if (!layers.reference && !referenceProp && !readOnly) onReferencePick?.();
+                if (layers.reference) onReferenceSelect?.(false);
+              }
+            },
+          })),
           [{
             key: 'fit', label: 'Cała sala', title: 'Cała sala', Icon: Maximize2, onClick: () => fit(),
             text: mode === 'walk' ? 'Gość wraca na miejsce widowni, twarzą do sceny.' : 'Widok tak, żeby było widać całą salę.',

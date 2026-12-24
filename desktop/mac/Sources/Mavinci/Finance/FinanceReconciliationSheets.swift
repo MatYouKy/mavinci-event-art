@@ -144,7 +144,7 @@ private func txSubtitle(_ tx: BankTx, remaining: Bool = true) -> String {
 
     var body: some View {
         BankSheetFrame("Dopasuj dokument do płatności", symbol: "doc.text.magnifyingglass",
-                       subtitle: data.map { "\(FinFormat.day($0.transaction.date)) · \(FinFormat.money($0.transaction.remaining, $0.transaction.currency)) do rozliczenia · \($0.transaction.counterparty ?? "bez kontrahenta")" } ?? txSubtitle(tx), busy: store.busy) {
+                       subtitle: data.map { Self.subtitle($0.transaction) } ?? txSubtitle(tx), busy: store.busy) {
             if let data {
                 VStack(spacing: 0) {
                     filters.padding(.horizontal, 16).padding(.vertical, 8)
@@ -249,9 +249,48 @@ private func txSubtitle(_ tx: BankTx, remaining: Bool = true) -> String {
         }
     }
 
+    /// „08.11.2026 · dopasowana częściowo: 109,90 zł z 179,85 zł, zostało 69,95 zł · kontrahent” (u545).
+    private static func subtitle(_ t: BankPicker.Transaction) -> String {
+        let allocated = t.allocated ?? 0
+        let state = allocated > 0.009
+            ? "dopasowana częściowo: \(FinFormat.money(allocated, t.currency)) z \(FinFormat.money(abs(t.amount), t.currency)), zostało \(FinFormat.money(t.remaining, t.currency))"
+            : "\(FinFormat.money(t.remaining, t.currency)) do rozliczenia"
+        return "\(FinFormat.day(t.date)) · \(state) · \(t.counterparty ?? "bez kontrahenta")"
+    }
+
+    /// Dokumenty już przypisane do tej płatności (u545): płatność zbiorcza — jedna płatność za kilka dokumentów.
+    @ViewBuilder private func linkedPanel(_ data: BankPicker) -> some View {
+        let linked = data.documents.filter(\.isLinkedHere)
+        if !linked.isEmpty {
+            let t = data.transaction
+            VStack(alignment: .leading, spacing: 4) {
+                Label(t.remaining > 0.009
+                      ? "Płatność dopasowana częściowo — \(FinFormat.money(abs(t.amount) - t.remaining, t.currency)) z \(FinFormat.money(abs(t.amount), t.currency)), zostało \(FinFormat.money(t.remaining, t.currency))"
+                      : "Płatność dopasowana w całości",
+                      systemImage: t.remaining > 0.009 ? "circle.lefthalf.filled" : "checkmark.circle.fill")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(t.remaining > 0.009 ? CrmTheme.rgb(0x93c5fd) : CrmTheme.rgb(0x86efac))
+                ForEach(linked, id: \.key) { doc in
+                    Text("• \(doc.kindLabel) \(doc.number.isEmpty ? "bez numeru" : doc.number) · \(doc.counterparty ?? "—") · \(FinFormat.money(doc.linkedHere ?? 0, t.currency)) z tej płatności")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if t.remaining > 0.009 {
+                    Text("Wybierz kolejny dokument na \(FinFormat.money(t.remaining, t.currency)) — jedna płatność może rozliczyć kilka dokumentów (płatność zbiorcza, np. zakupy od kilku sprzedawców na Allegro).")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(CrmTheme.rgb(0x93c5fd).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 16).padding(.top, 8)
+        }
+    }
+
     private func list(_ data: BankPicker) -> some View {
         let items = visible
-        return Group {
+        return VStack(spacing: 0) {
+        linkedPanel(data)
+        Group {
             if items.isEmpty {
                 ContentUnavailableView {
                     Label("Brak dokumentów dla wybranych filtrów", systemImage: "doc.text.magnifyingglass")
@@ -264,9 +303,11 @@ private func txSubtitle(_ tx: BankTx, remaining: Bool = true) -> String {
                 List(items, id: \.key) { doc in row(doc, data: data) }.listStyle(.inset)
             }
         }
+        }
     }
 
     private func status(_ doc: BankPicker.Document) -> (String, Color) {
+        if doc.isLinkedHere { return ("Dopasowana do tej płatności", CrmTheme.rgb(0x86efac)) }
         if doc.source == "personnel" { return (doc.paid ? "już dopasowana" : "Netto na konto", doc.paid ? Color.secondary : CrmTheme.rgb(0x93c5fd)) }
         if doc.paid { return ("Opłacona", CrmTheme.rgb(0x86efac)) }
         if doc.partiallyPaid || doc.awaitsNextPayment { return ("Częściowo opłacona", CrmTheme.rgb(0x93c5fd)) }
@@ -275,6 +316,10 @@ private func txSubtitle(_ tx: BankTx, remaining: Bool = true) -> String {
 
     /// Pod statusem: ile potwierdza wyciąg i czego brakuje, część oznaczona ręcznie (zastąpi ją przelew).
     @ViewBuilder private func statusDetails(_ doc: BankPicker.Document) -> some View {
+        if doc.isLinkedHere {
+            Text("\(FinFormat.money(doc.linkedHere ?? 0, doc.currency)) z tej płatności")
+                .font(.caption2).foregroundStyle(CrmTheme.rgb(0x86efac)).fixedSize(horizontal: false, vertical: true)
+        }
         if doc.awaitsNextPayment, let bank = doc.bankMatched, let open = doc.bankOpen {
             Text("z wyciągu \(FinFormat.money(bank, doc.currency)) · brakuje \(FinFormat.money(open, doc.currency))")
                 .font(.caption2).foregroundStyle(CrmTheme.rgb(0x93c5fd)).fixedSize(horizontal: false, vertical: true)
@@ -330,6 +375,8 @@ private func txSubtitle(_ tx: BankTx, remaining: Bool = true) -> String {
                 Text("Na dokumencie: gotówka").font(.caption2).foregroundStyle(CrmTheme.rgb(0xfcd34d))
                 Button("Potwierdź wyjątek") { exception = doc; exceptionNote = ""; exceptionConfirmed = false }.controlSize(.small)
             }
+        } else if doc.isLinkedHere, doc.blocking != nil {
+            Label("Dopasowana", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(CrmTheme.rgb(0x86efac))
         } else if let blocking = doc.blocking {
             Text(blocking).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.trailing).lineLimit(3)
         } else {

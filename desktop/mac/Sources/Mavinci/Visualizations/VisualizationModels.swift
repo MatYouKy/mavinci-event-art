@@ -286,6 +286,9 @@ extension SceneKind {
             .init(key: "width", label: "Szerokość", min: 0.4, max: 2, step: 0.1, unit: "m"),
             .init(key: "height", label: "Wysokość", min: 0.6, max: 1.2, step: 0.05, unit: "m"),
             .init(key: "dishes", label: "Bemary", min: 0, max: 16, step: 1, unit: nil),
+            // Szklanki i patery z ciastem (u540); ekspres do kawy — przełącznik przy kształcie bemarów.
+            .init(key: "glasses", label: "Szklanki", min: 0, max: Double(SceneTableware.maxGlasses), step: 1, unit: nil),
+            .init(key: "cakes", label: "Patery z ciastem", min: 0, max: Double(SceneTableware.maxCakes), step: 1, unit: nil),
         ]
         case .seating: return [
             .init(key: "rows", label: "Rzędy", min: 1, max: 60, step: 1, unit: nil),
@@ -1146,6 +1149,16 @@ struct SceneReference: Codable, Equatable {
     var y2: Double
 }
 
+extension SceneReference {
+    /// Ta sama linia (środek i kierunek) o długości `length`.
+    func scaled(to length: Double) -> SceneReference {
+        let mx = (x1 + x2) / 2, my = (y1 + y2) / 2
+        let len = max(1e-9, hypot(x2 - x1, y2 - y1)), k = length / 2 / len
+        func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+        return SceneReference(x1: r3(mx - (x2 - x1) * k), y1: r3(my - (y2 - y1) * k), x2: r3(mx + (x2 - x1) * k), y2: r3(my + (y2 - y1) * k))
+    }
+}
+
 /// Odległości od linii odniesienia (jak `referenceCoords`, `itemReferenceDistance`, `referenceFromWalls` w `visualizationScene.ts`).
 enum SceneReferenceLine {
     /// Punkt w układzie linii: w poprzek (dodatnie — po stronie sali) i wzdłuż od punktu 1.
@@ -1211,6 +1224,59 @@ enum SceneReferenceLine {
         let flip = coords(line, Double(inside.x), Double(inside.y)).across < 0
         return flip ? SceneReference(x1: r3(line.x2), y1: r3(line.y2), x2: r3(line.x1), y2: r3(line.y1))
             : SceneReference(x1: r3(line.x1), y1: r3(line.y1), x2: r3(line.x2), y2: r3(line.y2))
+    }
+
+    // Zmiany linii na widoku i w panelu (u541, jak `referenceShifted` / `referenceWithEnd` / `referenceRotated` w CRM).
+
+    private static func r3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+
+    /// Kierunek linii od punktu 1 do 2 [°] (0 — wzdłuż +x rzutu).
+    static func angle(_ ref: SceneReference) -> Double { atan2(ref.y2 - ref.y1, ref.x2 - ref.x1) * 180 / .pi }
+
+    /// Przesunięta równolegle o `d` m (dodatnie — w stronę sali).
+    static func shifted(_ ref: SceneReference, by d: Double) -> SceneReference {
+        let n = normal(ref)
+        return SceneReference(x1: r3(ref.x1 + n.x * d), y1: r3(ref.y1 + n.y * d), x2: r3(ref.x2 + n.x * d), y2: r3(ref.y2 + n.y * d))
+    }
+
+    /// Z końcem `end` (1 albo 2) w (x, y); `snap` — kierunek co tyle stopni (np. 15 przy ⇧). Najkrótsza 0,2 m — krótszej nie zmienia.
+    static func withEnd(_ ref: SceneReference, _ end: Int, x: Double, y: Double, snap: Double? = nil) -> SceneReference {
+        let (fx, fy) = end == 1 ? (ref.x2, ref.y2) : (ref.x1, ref.y1)
+        var px = x, py = y
+        if let snap, snap > 0 {
+            let len = hypot(px - fx, py - fy)
+            let a = (atan2(py - fy, px - fx) * 180 / .pi / snap).rounded() * snap * .pi / 180
+            px = fx + cos(a) * len
+            py = fy + sin(a) * len
+        }
+        guard hypot(px - fx, py - fy) >= 0.2 else { return ref }
+        return end == 1 ? SceneReference(x1: r3(px), y1: r3(py), x2: ref.x2, y2: ref.y2)
+            : SceneReference(x1: ref.x1, y1: ref.y1, x2: r3(px), y2: r3(py))
+    }
+
+    /// Obrócona wokół środka do kierunku `degrees` (długość bez zmian).
+    static func rotated(_ ref: SceneReference, to degrees: Double) -> SceneReference {
+        let mx = (ref.x1 + ref.x2) / 2, my = (ref.y1 + ref.y2) / 2, half = length(ref) / 2
+        let a = degrees * .pi / 180
+        return SceneReference(x1: r3(mx - cos(a) * half), y1: r3(my - sin(a) * half), x2: r3(mx + cos(a) * half), y2: r3(my + sin(a) * half))
+    }
+
+    /// Strona sali na drugą stronę (końce zamienione).
+    static func flipped(_ ref: SceneReference) -> SceneReference { SceneReference(x1: ref.x2, y1: ref.y2, x2: ref.x1, y2: ref.y1) }
+
+    /// Nowa linia przez punkt, gdy w pobliżu nie ma ściany: równoległa do frontu sceny (prostopadła do osi symetrii), 4 m, sala
+    /// (dodatnia strona) — w kierunku widowni.
+    static func through(_ x: Double, _ y: Double, axisRotation: Double, length: Double = 4) -> SceneReference {
+        rotated(SceneReference(x1: x - 0.5, y1: y, x2: x + 0.5, y2: y), to: axisRotation - 90).scaled(to: length)
+    }
+
+    /// Punkt rzutu w odległości [m] od odcinka linii (od punktu 1 do 2) i parametr wzdłuż (0 — punkt 1, 1 — punkt 2).
+    static func segmentDistance(_ ref: SceneReference, _ x: Double, _ y: Double) -> (distance: Double, t: Double) {
+        let dx = ref.x2 - ref.x1, dy = ref.y2 - ref.y1
+        let len2 = max(1e-9, dx * dx + dy * dy)
+        let t = ((x - ref.x1) * dx + (y - ref.y1) * dy) / len2
+        let c = max(0, min(1, t))
+        return (hypot(ref.x1 + dx * c - x, ref.y1 + dy * c - y), t)
     }
 
     /// Linia przedłużona do zakresu sali (z zapasem): odcinek symetryczny wokół rzutu środka zakresu na linię.
@@ -2098,6 +2164,9 @@ struct VisualizationBuild: Codable, Equatable {
     let files: [String: VisualizationBuildFile]?
     let summary: VisualizationBuildSummary?
     let problems: [String]
+    /// Lista użytego sprzętu z ostatniego przeliczenia i jej zakres (u538) — do checklisty eventu i kalkulacji.
+    var equipment: [VisualizationEquipmentSource.Line]? = nil
+    var equipmentScope: VisualizationEquipmentSource.Scope? = nil
 }
 
 struct VisualizationDetail: Codable, Equatable {
@@ -2788,7 +2857,7 @@ enum SceneGeometry {
             return mount == "hanging" ? item.z : item.z + (portman ?? beeEye ?? size.h)
         case .table_round, .table_rect: return 0.76
         case .dance_floor: return 0.01
-        case .buffet: return item.number("height", 0.9) + (item.number("dishes", 0) > 0 ? 0.3 : 0)
+        case .buffet: return item.number("height", 0.9) + SceneTableware.buffetTop(item.params)
         case .seating: return 0.9
         case .decor: return item.z + item.number("height", 1)
         case .composition: return item.z + (item.decor.map { SceneDecor.info($0).height } ?? 0.5)
@@ -3480,12 +3549,10 @@ extension SceneGeometry {
         case .buffet:
             let length = item.number("length", 2.4), width = item.number("width", 0.8), height = item.number("height", 0.9)
             add(.box, 0, 0, height / 2, width, length, height, cloth)
-            let dishes = max(0, Int(item.number("dishes", 0).rounded()))
-            let round = item.params["dish_shape"]?.string == "round"
-            for k in 0..<dishes {
-                let w = min(round ? 0.45 : 0.55, length / Double(dishes) * 0.9)
-                let ly = -length / 2 + (Double(k) + 0.5) * length / Double(dishes)
-                add(round ? .cylinder : .box, 0, ly, height + 0.15, round ? w : 0.35, w, 0.3, dish)
+            // Bemary, ekspres do kawy, szklanki i patery z ciastem (u540) — bryły z `SceneTableware`, kolory z ról.
+            let dress = SceneTableware.dressing([:])
+            for slot in SceneTableware.buffetLayout(item.params) {
+                tableware(SceneTableware.buffetWareMeshes(slot.ware, scale: slot.scale, count: slot.count, cols: slot.cols), dress, 0, slot.ly, height, 0)
             }
         case .seating:
             // Krzesła jak przy stołach (u402): rodzaj i kolor z ustawień rzędów.
@@ -3634,7 +3701,7 @@ extension SceneGeometry {
             if hw.kind == "mya" {
                 piece(hw.inverted ? "yoke-down" : "yoke", hw.pivot.x, hw.pivot.y, 0)
             } else {
-                piece(hw.reversed ? "ubracket-back" : "ubracket", 0, hw.base, 0)
+                piece("ubracket" + (hw.hung ? "-hung" : "") + (hw.reversed ? "-back" : ""), 0, hw.base, 0)
                 // Śruby uchwytu U w punktach dolnej skrzyni (u444).
                 for bolt in hw.bolts { piece("ubolt", bolt.x, bolt.y, 0) }
             }

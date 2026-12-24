@@ -26,6 +26,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
+import { TaskChecklistPanel } from '@/components/crm/tasks/TaskChecklist';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { useDialog } from '@/contexts/DialogContext';
 import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
@@ -1079,6 +1080,9 @@ export default function TaskDetailPage({ initialTask }: { initialTask: Task | nu
                     </p>
                   </div>
                 )}
+
+                {/* Lista do odhaczenia (u536) — punkty i podpunkty, jak na telefonie i Macu. */}
+                <TaskChecklistPanel taskId={task.id} compact={isMobile} onError={(message) => showSnackbar(message, 'error')} />
 
                 {task.thumbnail_url && (
                   <div>

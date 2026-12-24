@@ -350,8 +350,52 @@ export async function externalDocumentDuplicates(ctx: NativeContext, body: Row) 
       date: textOrNull(body.date),
       gross: typeof body.gross === 'number' || typeof body.gross === 'string' ? body.gross : null,
       currency: textOrNull(body.currency),
+      excludeId: textOrNull(body.excludeId),
     }),
   };
+}
+
+// MARK: Edycja, kopia i usunięcie (jak menu „…” w CRM)
+
+const DOCUMENT_FIELDS = 'id,document_kind,my_company_id,category_id,seller_name,seller_nip,invoice_number,label,invoice_date,payment_method,'
+  + 'payment_status,payment_date,paid_amount,amount_net,amount_gross,currency,bank_debit_amount_pln,notes,file_url,'
+  + 'contract_term,contract_start_date,contract_end_date';
+
+/** Dokument spoza KSeF do edycji albo jako wzór kopii — tylko w działalności z „Zarządzaniem finansami”. */
+async function manageableDocument(ctx: NativeContext, idValue: unknown) {
+  const id = uuid(idValue, 'Nieprawidłowy dokument.');
+  const { data, error } = await ctx.supabase.from('external_invoices').select('*').eq('id', id).maybeSingle();
+  if (error) fail('Nie udało się odczytać dokumentu.', 500);
+  if (!data) fail('Nie znaleziono dokumentu — mógł zostać usunięty.', 404);
+  const row = data as Row;
+  if (!row.my_company_id) fail('Dokument nie ma przypisanej działalności — edytuj go w CRM.', 409);
+  await manageableCompany(ctx, row.my_company_id);
+  return row;
+}
+
+/** GET op=document&id — pola formularza (jak `editInvoice` / `addSimilarInvoice` w CRM) i nazwa wgranego pliku. */
+export async function externalDocumentGet(ctx: NativeContext, idValue: unknown) {
+  const row = await manageableDocument(ctx, idValue);
+  const pick: Row = {};
+  for (const key of DOCUMENT_FIELDS.split(',')) pick[key] = row[key] ?? null;
+  pick.seller_account_ref = row.seller_account_ref ?? null;
+  const { count } = await ctx.supabase.from('bank_transaction_invoice_matches').select('id', { count: 'exact', head: true }).eq('external_invoice_id', pick.id as string);
+  return { document: pick, fileName: textOrNull(row.file_url), bankLinks: count ?? 0 };
+}
+
+/** POST op=delete {id} — usunięcie dokumentu (powiązania z wyciągiem znikają razem z nim) i jego pliku. */
+export async function externalDocumentDelete(ctx: NativeContext, body: Row) {
+  const row = await manageableDocument(ctx, body.id);
+  const { error } = await ctx.supabase.from('external_invoices').delete().eq('id', row.id as string);
+  if (error) {
+    const message = String(error.message || '');
+    if (String(error.code || '') === '42501' && /zamknięty/i.test(message)) fail(message, 409);
+    if (String(error.code || '') === '42501') fail('Brak uprawnień do usunięcia dokumentu.', 403);
+    fail('Nie udało się usunąć dokumentu.', 500);
+  }
+  const file = text(row.file_url);
+  if (file) await createSupabaseAdminClient().storage.from(BUCKET).remove([file]).catch(() => undefined);
+  return { ok: true, message: `Dokument ${text(row.invoice_number) || ''} został usunięty.`.replace('  ', ' ') };
 }
 
 /**
@@ -360,6 +404,8 @@ export async function externalDocumentDuplicates(ctx: NativeContext, body: Row) 
  */
 export async function externalDocumentSave(ctx: NativeContext, body: Row) {
   const data = isObject(body.data) ? body.data : fail('Brak danych dokumentu.');
+  // Edycja (u546): istniejący dokument w działalności z „Zarządzaniem finansami”; bez `id` — nowy dokument (także kopia).
+  const existing = body.id ? await manageableDocument(ctx, body.id) : null;
   const { company } = await manageableCompany(ctx, data.my_company_id);
   const kind = text(data.document_kind);
   if (!isExternalDocumentKind(kind)) fail('Wybierz rodzaj dokumentu.');
@@ -406,6 +452,8 @@ export async function externalDocumentSave(ctx: NativeContext, body: Row) {
     seller_nip: sellerNip,
     invoice_number: number,
     label: text(data.label).slice(0, 300) || null,
+    // Numer konta u sprzedawcy (u545; kolumna z migracji 20261224150000) — tylko z wartością.
+    ...(text(data.seller_account_ref) ? { seller_account_ref: text(data.seller_account_ref).slice(0, 60) } : {}),
     invoice_date: day,
     payment_method: method || null,
     amount_net: net,
@@ -440,16 +488,21 @@ export async function externalDocumentSave(ctx: NativeContext, body: Row) {
     const { count } = await createSupabaseAdminClient().from('external_invoices').select('id', { count: 'exact', head: true }).eq('file_url', path);
     if ((count ?? 0) > 0) fail('Ten plik należy już do innego dokumentu. Dodaj plik ponownie.');
     payload.file_url = path;
+  } else if (existing && body.removeFile === true) {
+    payload.file_url = null;
   }
+  if (existing && !text(data.seller_account_ref) && existing.seller_account_ref) payload.seller_account_ref = null;
 
   const duplicates = await findExternalDuplicates(ctx.supabase, {
-    companyId: company.id, sellerNip, sellerName, number, date: day, gross, currency,
+    companyId: company.id, sellerNip, sellerName, number, date: day, gross, currency, excludeId: existing ? text(existing.id) : null,
   });
   if (body.allowDuplicate !== true && duplicates.some(isBlockingDuplicate)) {
     return { saved: false, duplicates };
   }
 
-  const { data: row, error } = await ctx.supabase.from('external_invoices').insert(payload).select('id').single();
+  const { data: row, error } = existing
+    ? await ctx.supabase.from('external_invoices').update(payload).eq('id', text(existing.id)).select('id').single()
+    : await ctx.supabase.from('external_invoices').insert(payload).select('id').single();
   if (error || !row) {
     const code = String(error?.code || '');
     const message = String(error?.message || '');
@@ -460,9 +513,17 @@ export async function externalDocumentSave(ctx: NativeContext, body: Row) {
     if (['PGRST204', '42703'].includes(code) && /contract_(term|start_date|end_date)/i.test(message)) {
       fail('Zakres umów wymaga wdrożenia aktualizacji bazy. Dokument nie został zapisany.', 503);
     }
-    if (code === '42501') fail('Brak uprawnień do dodania dokumentu w tej działalności.', 403);
+    if (code === '42501') fail(existing ? 'Brak uprawnień do zmiany dokumentu w tej działalności.' : 'Brak uprawnień do dodania dokumentu w tej działalności.', 403);
     console.error('[native finance external] save', code || 'error');
     fail('Nie udało się zapisać dokumentu.', 500);
+  }
+  // Zastąpiony albo usunięty plik edytowanego dokumentu.
+  const oldFile = existing ? text(existing.file_url) : '';
+  if (oldFile && 'file_url' in payload && payload.file_url !== oldFile) {
+    await createSupabaseAdminClient().storage.from(BUCKET).remove([oldFile]).catch(() => undefined);
+  }
+  if (existing) {
+    return { saved: true, id: text((row as Row).id), companyId: company.id, invoiceDate: day, message: 'Zmiany w dokumencie zapisane.', duplicates };
   }
   return {
     saved: true,

@@ -79,6 +79,11 @@ struct Inquiry: Codable, Hashable, Identifiable {
     var sourceName: String
     var member: Bool
     var createdAt: String
+    /// Kiedy zapytanie wpłynęło (data wiadomości klienta, bez niej — dodania do lejka) i jak trafiło do lejka
+    /// (`src/lib/CRM/inquiries/inquiryIntake.ts`). Opcjonalne — starsza pamięć podręczna ich nie ma.
+    var receivedAt: String?
+    var addedBy: String?
+    var showAdded: Bool?
     /// Termin wydarzenia z zapytania (`inquiry_details.termin`, czasem z godziną), termin zadania i klient — do kalendarza.
     var termin: String?
     var dueDate: String?
@@ -91,6 +96,7 @@ struct Inquiry: Codable, Hashable, Identifiable {
     var firstContact: Date? { firstContactAt.flatMap(MeetingDates.parse) }
     var slaDue: Date? { slaDueAt.flatMap(MeetingDates.parse) }
     var created: Date { MeetingDates.parse(createdAt) ?? .distantPast }
+    var received: Date { receivedAt.flatMap(MeetingDates.parse) ?? created }
     func overdue(_ now: Date = Date()) -> Bool { isOpen && (nextAction.map { $0 < now } ?? false) }
     func firstContactBreached(_ now: Date = Date()) -> Bool {
         isOpen && ownerId != nil && firstContactAt == nil && (slaDue.map { $0 < now } ?? false)
@@ -187,4 +193,16 @@ enum InquiryFormat {
     static func money(_ value: Double) -> String { currency.string(from: NSNumber(value: value)) ?? "\(Int(value)) zł" }
     static func short(_ date: Date) -> String { MeetingDates.format(date, "dd.MM, HH:mm") }
     static func full(_ date: Date) -> String { MeetingDates.format(date, "d MMMM yyyy, HH:mm") }
+    /// Data na karcie: bez roku w bieżącym roku.
+    static func card(_ date: Date, now: Date = Date()) -> String {
+        Calendar.current.component(.year, from: date) == Calendar.current.component(.year, from: now)
+            ? short(date) : MeetingDates.format(date, "dd.MM.yyyy, HH:mm")
+    }
+    /// „dziś”, „wczoraj”, „5 dni temu” — ile czeka zapytanie.
+    static func age(_ date: Date, now: Date = Date()) -> String {
+        let days = Int(now.timeIntervalSince(date) / 86_400)
+        if days <= 0 { return "dziś" }
+        if days == 1 { return "wczoraj" }
+        return "\(days) dni temu"
+    }
 }

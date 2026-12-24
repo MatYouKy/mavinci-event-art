@@ -39,6 +39,8 @@ export interface ExternalInvoice {
   contract_start_date?: string | null;
   contract_end_date?: string | null;
   seller_name: string;
+  /** Numer konta / klienta u sprzedawcy (np. Google Ads 970-187-1913) — podpowiedź w uzgodnieniu wyciągów (u545). */
+  seller_account_ref?: string | null;
   seller_nip: string | null;
   invoice_number: string;
   label: string | null;

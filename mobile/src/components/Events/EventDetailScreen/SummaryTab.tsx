@@ -43,6 +43,7 @@ import {
   settlementMessageFix,
   settlementSelfApproval,
   settlementTotalValue,
+  settlementCashInHandTotal,
 } from '../../../lib/eventSettlement';
 import {
   SETTLEMENT_DATABASE_UPDATE_MESSAGE,
@@ -638,6 +639,7 @@ export function SummaryTab({
     </View>
   ) : null;
 
+  const cashInHand = settlementCashInHandTotal(data.lines);
   const result = (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Wynik eventu</Text>
@@ -655,6 +657,16 @@ export function SummaryTab({
           </View>
         );
       })}
+      {cashInHand.count > 0 && (
+        // Gotówka do wypłaty na rękę (u543): pozycje „gotówka z zysku” — koszt firmy z podatkami jest wyżej.
+        <View style={styles.totalRow}>
+          <View style={styles.flex}>
+            <Text style={styles.totalLabel}>Gotówka do wypłaty na rękę</Text>
+            <Text style={styles.meta}>Tyle trzeba przygotować w gotówce ({cashInHand.count} poz.) — koszt firmy z podatkami jest wyżej.</Text>
+          </View>
+          <Text style={[styles.totalValue, styles.gold]}>{formatPln(cashInHand.total)}</Text>
+        </View>
+      )}
     </View>
   );
 

@@ -4116,6 +4116,43 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - cad-service: `TRUSS_SEGMENTS` (`structures.py`), komunikat trawersów (`geometry.py`), test `test_truss_line_segments`, README.
 - iPhone: bez zmian.
 
+## u536 — lejek zapytań: „Wpłynęło” i jak zapytanie trafiło do lejka
+
+- Wspólna logika: `src/lib/CRM/inquiries/inquiryIntake.ts` (test `tests/inquiry-intake.test.mts`). „Wpłynęło” = data wiadomości
+  klienta (`inquiry_details.source_message_date`), bez niej — `tasks.created_at`. „Jak trafiło”: automatycznie ze strony /
+  z formularza / z poczty (AI), albo „Dodał(a): osoba” (`tasks.created_by`); „Dodane do lejka” osobno, gdy różni się o > 10 min.
+- Web: karta lejka (`InquiriesPageClient.tsx`) — „Wpłynęło: dd.MM, HH:mm”; nagłówek zapytania (`InquiryWorkspaceClient.tsx`).
+- Mac: `native/inquiries.ts` wysyła `receivedAt`, `addedBy`, `showAdded`; karta i panel (`InquiriesView.swift`, `InquiryModels.swift`).
+- Mobile: karta i szczegóły (`InquiryFunnelScreen.tsx`, `FunnelInquiry`).
+- Baza: migracja `20261223110000_inquiry_received_date.sql` — wyzwalacz uzupełnia datę z `received_emails` dla zapytań z poczty
+  i jednorazowo istniejące; funkcja `qualify-incoming-email` też ją zapisuje.
+
+## u537 — LINA: uchwyt U MUB-MINA/LINA także podwieszony
+
+- Web: `visualizationMeyer.ts` (`meyerHardware`, `hardwareRig` — odbicie układu z podłoża, `meyerHardwareRef(kind, count, flown)`,
+  `meyerHardwareTilts`, `meyerHardwareSide`, bryły `ubracket-hung(-back)`), `visualizationSolids.ts`, `VisualizationEditor.tsx` (wybór uchwytu).
+- Mac: `VisualizationMeyer.swift`, `VisualizationModels.swift`, `VisualizationEditorView.swift` — te same liczby.
+- cad-service: `meyer.py` (`hardware_kind`, `_hardware_rig`, `hardware_mesh`), test `test_mub_hung`.
+- Mavinci LIVE: wizualizator zsynchronizowany (`src/vendor/crmVisualizer`). Mobile — bez edytora wizualizacji.
+- Opis: `docs/wizualizator.md` („Uchwyt U MUB-MINA/LINA podwieszony”).
+
+
+## u538 — lista sprzętu z wizualizacji do checklisty eventu i kalkulacji
+
+- Wspólne: `src/lib/CRM/visualizations/visualizationEquipment.ts` (test `tests/visualization-equipment.test.mts`); zapis
+  `build.equipment` przy przeliczeniu (`native/visualizations.ts` — `runBuild`), lista wizualizacji eventu / zapytania
+  (`visualizationEquipmentSources`).
+- Web: `VisualizationEquipmentModal.tsx` — zakładka Sprzęt eventu („Pobierz z wizualizacji”) i edytor kalkulacji („Z wizualizacji”),
+  panel wizualizacji („Lista sprzętu (z „Przelicz”)”).
+- Mac: `Events/VisualizationEquipmentSheet.swift`, `EventEquipmentTab.swift`, `EventCalculationsTab.swift` (też kalkulacje zapytania).
+- Mobile: bez zmian (lista sprzętu eventu i checklista pobierają pozycje z serwera — sprzęt dodany z wizualizacji jest widoczny).
+
+## u539 — podkładka transparentna i kolor kulek; lista sprzętu wizualizacji na Macu
+
+- Wspólne zasady nakrycia: `visualizationTableware.ts`, `VisualizationTableware.swift`, `cad-service/mavinci_cad/tableware.py` (`charger_clear`,
+  `charger_bead_color`, rola `bead`); panele: `VisualizationEditor.tsx`, `VisualizationEditorView.swift`.
+- Mac: panel „Lista sprzętu (z „Przelicz”)” w edytorze wizualizacji (`VisualizationBuild.equipment`, jak w CRM).
+
 ## u540 — kalkulacja: „Kopiuj do…” innego eventu albo zapytania
 
 - Baza: migracja `20261223230000_calculation_copy.sql` — `copy_calculation_to` z prawami wywołującego (źródło musi być widoczne,
@@ -4131,6 +4168,57 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
   i w `calcQuery` / `calcAction` zapytania (`inquiries/route.ts`). „Kopiuj i otwórz” — event na zakładce Kalkulacje, zapytanie na karcie.
 - Mobile (tablet, karta zapytania): `CalculationCopySheet.tsx`, przycisk w `CalculationsList.tsx`, `inquiryCalculations.ts`.
   Telefon i karta eventu w aplikacji mobilnej — bez kalkulacji, bez zmian.
+
+## u540 — bufet: bemary, ekspres do kawy, szklanki, patery z ciastem
+
+- Bryły i układ: `visualizationTableware.ts` (`buffetLayout`, `buffetWareMeshes`), `VisualizationTableware.swift`, `tableware.py`
+  (`buffet_ware_parts`); edytor: `visualizationSolids.ts`, `VisualizationModels.swift`; pola: „Szklanki”, „Patery z ciastem”, „Ekspres do kawy”.
+- Wizualizator: `prop` z `ware` (`geometry.py`). Mavinci LIVE: wizualizator zsynchronizowany.
+
+## u541 — linia odniesienia: warstwa „Linia”, zaznaczanie i przeciąganie na widoku
+
+- Web: `VisualizationCanvas.tsx` (warstwa `reference`, pas, strzałka, podpis, uchwyty, przeciąganie, klawisze), `VisualizationEditor.tsx`
+  (`ReferencePanel`, linia przez punkt bez ściany); pomocnicze w `visualizationScene.ts`.
+- Mac: `VisualizationCanvasView.swift` (pozycja paska „Linia”, `addReferenceBand`, `hitReference`), `VisualizationsStore.referenceSelected`,
+  `VisualizationEditorView.referencePanel`, `SceneReferenceLine` w `VisualizationModels.swift`.
+- Mobile: tylko podgląd — bez zmian. Mavinci LIVE: wizualizator zsynchronizowany.
+
+## u542 — kalkulacja: wyróżnienie klikniętej pozycji
+
+- Kliknięcie wiersza pozycji: lekko złote tło, złota ramka i pasek z lewej, ciemny cień; drugie kliknięcie albo Esc — bez wyróżnienia;
+  dwuklik — edycja jak dotąd. Web: `CategorySection.tsx` (`focusedRow`), Mac: `EventCalculationsTab.swift` (`focusedLine`, `focusMarker`).
+- Mobile: bez zmian (lista kalkulacji tylko do podglądu).
+
+## u543 — podsumowanie eventu: gotówka na rękę przy „gotówce z zysku”
+
+- Pozycja „Ekipa” wyliczona z wynagrodzenia „gotówka z zysku”: notatka dopisuje „na rękę gotówką: 20 h × 37,50 zł/h = 750,00 zł”;
+  wiersz pokazuje kwotę na rękę obok kosztu firmy (starsze pozycje — wyliczone z notatki: pensja ÷ wymiar × godziny, stawka × godziny, ryczałt).
+- Ostrzeżenie, gdy przy takiej pozycji jest włączona „Gotówka z zysku” (podatek doliczany drugi raz).
+- „Wynik eventu”: „Gotówka do wypłaty na rękę” — suma z pozycji wliczonych.
+- Wspólne: `settlementCrewCashPayout`, `settlementCashInHand`, `settlementCashTwice`, `settlementCashInHandTotal` (`eventSettlement.ts`, kopia
+  w `mobile/src/lib`); web: `SettlementLineRow.tsx`, `SettlementTotalsCard.tsx`; Mac: `EventSettlementTab.swift` (`SettlementText.crewCashPayout`);
+  mobile: suma w `SummaryTab.tsx`. Test: `tests/settlement-cash-in-hand.test.mts`.
+
+## u545 — uzgodnienie wyciągów: ręczne „opłacony”, numer konta u sprzedawcy, rodzaj powiązania
+
+- Migracja `20261224150000_bank_manual_paid_account_ref.sql` (dopasowanie, kandydaci, „Dlaczego bez dokumentu”, `seller_account_ref`).
+- CRM: `bankLinkKind.ts`, `bankUnmatchedReasons.ts`, `BankReconciliationPanel.tsx`, `BankTransactionDetailsModal.tsx`,
+  `BankTransactionDocumentPickerModal.tsx`, `InvoiceFormModal.tsx`.
+- Mac: `financeBank.ts` (`allocations[].link`, `linkedHere`, `transaction.allocated`), `FinanceBankModels.swift`,
+  `FinanceReconciliationInspector.swift`, `FinanceReconciliationSheets.swift`, `ExternalDocumentModel.swift` / `ExternalDocumentWindow.swift`.
+- Mobile: brak uzgodnienia wyciągów — bez zmian.
+
+## u546 — Mac: edycja, duplikowanie i usuwanie dokumentów spoza KSeF
+
+- Finanse → Wszystkie dokumenty: przy dokumencie spoza KSeF menu „⋯” (kolumna na końcu wiersza), menu pod prawym przyciskiem
+  i przyciski w pasku pod listą — „Edytuj”, „Duplikuj”, „Usuń” (jak menu „…” w CRM; tylko z poziomem „Zarządzanie finansami”).
+- „Edytuj” otwiera to samo okno co dodawanie, z danymi dokumentu i wgranym plikiem (nowy plik go zastępuje, „Usuń plik”);
+  przy powiązaniach z wyciągiem — uwaga o przeliczeniu rozliczenia. „Duplikuj” — nowy dokument bez numeru, dat i pliku
+  (jak „Dodaj podobny” w CRM). „Usuń” — z potwierdzeniem; plik i powiązania z wyciągiem znikają razem z dokumentem.
+- Serwer: `financeExternal.ts` (`externalDocumentGet`, zapis z `id` / `removeFile`, `externalDocumentDelete`, duplikaty bez
+  samego siebie — `excludeId`), `/bridge/native/v1/finance/external` (GET op=document, POST op=delete).
+- Mac: `ExternalDocumentModel.swift` (`ExternalDocumentRequest.editID` / `copyFromID`, `fill`), `ExternalDocumentWindow.swift`,
+  `FinanceDocumentsView.swift`, `FinanceBankStore.deleteExternalDocument`. Mobile: bez zmian.
 
 ## u548 — podsumowanie eventu: sprzedawca zewnętrzny z kontaktów
 

@@ -50,7 +50,7 @@ import UniformTypeIdentifiers
         }
         .frame(minWidth: 1000, idealWidth: 1280, maxWidth: .infinity, minHeight: 680, idealHeight: 880, maxHeight: .infinity)
         .background(theme.page)
-        .navigationTitle("Dodaj dokument spoza KSeF")
+        .navigationTitle(windowTitle)
         .overlay { if let working = model.working { PendingOverlay(text: working) } }
         .interactiveDismissDisabled(model.working != nil)
         .task {
@@ -95,14 +95,29 @@ import UniformTypeIdentifiers
         return (lines + ["", "Zapisz tylko, jeśli to na pewno inny dokument (np. kolejna rata albo korekta)."]).joined(separator: "\n")
     }
 
+    /// Tytuł: dodanie, edycja albo kopia (u546).
+    private var windowTitle: String {
+        request.isEdit ? "Edytuj dokument spoza KSeF" : request.copyFromID != nil ? "Duplikuj dokument spoza KSeF" : "Dodaj dokument spoza KSeF"
+    }
+
     // MARK: Nagłówek
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Dodaj dokument spoza KSeF").font(.title2.bold())
+            Text(windowTitle).font(.title2.bold())
+            if request.isEdit {
+                Text(model.bankLinks > 0
+                     ? "Dokument jest powiązany z płatnościami z wyciągu (\(model.bankLinks)). Zmiana kwoty albo statusu przeliczy rozliczenie — sprawdź potem uzgodnienie wyciągów."
+                     : "Zmień dane dokumentu. Nowy plik zastąpi dotychczasowy.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if let copied = model.copiedFrom {
+                Text("Kopia dokumentu \(copied) — uzupełnij numer i datę nowego dokumentu oraz dołącz jego plik.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
             Text(request.onSaved == nil
                  ? "Faktura zagraniczna, paragon, polisa, umowa albo nota — z pliku, skanera albo iPhone'a. Dane odczyta AI, a CRM sprawdzi, czy taki dokument już nie istnieje."
                  : "Po zapisie dokument wróci do „Dodaj fakturę kosztową” w podsumowaniu eventu — tam wybierzesz część i rodzaj kosztu.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding([.horizontal, .top], 20).padding(.bottom, 10)
@@ -157,7 +172,10 @@ import UniformTypeIdentifiers
                         .padding(16)
                     }
                 } else {
-                    emptyDocument
+                    VStack(spacing: 0) {
+                        if let name = model.existingFileName { existingFile(name) }
+                        emptyDocument
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -183,6 +201,27 @@ import UniformTypeIdentifiers
                 .padding(.horizontal, 14).padding(.vertical, 8)
             }
         }
+    }
+
+    /// Edycja: plik już wgrany do dokumentu — zostaje, dopóki nie dodasz nowego albo go nie usuniesz (u546).
+    private func existingFile(_ name: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: model.removeExistingFile ? "doc.badge.ellipsis" : "doc.text.fill")
+                .foregroundStyle(model.removeExistingFile ? Color.secondary : theme.accent)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(model.removeExistingFile ? "Plik zostanie usunięty przy zapisie" : "Wgrany plik dokumentu").font(.callout.weight(.medium))
+                Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            if model.removeExistingFile {
+                Button("Zachowaj plik") { model.removeExistingFile = false }
+            } else {
+                Button(role: .destructive) { model.removeExistingFile = true } label: { Label("Usuń plik", systemImage: "trash") }
+            }
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Color.primary.opacity(0.04))
     }
 
     private var emptyDocument: some View {
@@ -374,6 +413,10 @@ import UniformTypeIdentifiers
             }
             TextField(model.draft.numberLabel, text: $model.draft.number)
             TextField(model.draft.labelLabel, text: $model.draft.label)
+            if !model.draft.isPolicy {
+                TextField("Numer konta u sprzedawcy (opcjonalnie)", text: $model.draft.accountRef, prompt: Text("np. Google Ads 970-187-1913"))
+                    .help("Numer konta albo klienta u sprzedawcy z tytułu płatności (np. „GOOGLE *ADS 9701871913”) — uzgodnienie wyciągów podpowie ten dokument, także fakturę zbiorczą za kilka płatności.")
+            }
             dateField(model.draft.dateLabel, \.date)
         }
     }
@@ -446,7 +489,7 @@ import UniformTypeIdentifiers
             } else if model.needsPaymentReview {
                 Label("Po odczycie AI potwierdź status i datę płatności (sekcja „Płatność”).", systemImage: "checkmark.square")
                     .font(.caption).foregroundStyle(Self.warning)
-            } else if model.file == nil {
+            } else if model.file == nil && (model.existingFileName == nil || model.removeExistingFile) {
                 Label("Bez pliku zapiszesz same dane — dołącz PDF, skan albo zdjęcie, jeśli je masz.", systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.secondary)
             } else if model.added > 0 {
@@ -457,11 +500,11 @@ import UniformTypeIdentifiers
                 ProgressView().controlSize(.small).help("Sprawdzanie, czy taki dokument już jest w CRM…")
             }
             Button(model.added > 0 ? "Zamknij" : "Anuluj") { dismiss() }.keyboardShortcut(.cancelAction)
-            if request.onSaved == nil {
+            if request.onSaved == nil && !request.isEdit {
                 Button("Zapisz i dodaj następny") { Task { await save(next: true) } }
                     .disabled(model.working != nil)
             }
-            Button("Zapisz dokument") { Task { await save(next: false) } }
+            Button(request.isEdit ? "Zapisz zmiany" : "Zapisz dokument") { Task { await save(next: false) } }
                 .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(model.working != nil)
         }
         .padding(16)

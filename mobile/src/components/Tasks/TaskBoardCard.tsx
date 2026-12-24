@@ -86,6 +86,13 @@ export const TaskBoardCard = forwardRef<View, Props>(function TaskBoardCard(
           </View>
         ) : null}
         {task.description ? <Feather name="align-left" size={13} color={colors.text.tertiary} accessibilityLabel="Ma opis" /> : null}
+        {task.checklistTotal > 0 ? (
+          <View style={[styles.badge, task.checklistDone === task.checklistTotal && { backgroundColor: withAlpha('#22c55e', 0.14) }]}
+            accessibilityLabel={`Odhaczone ${task.checklistDone} z ${task.checklistTotal}`}>
+            <Feather name="check-square" size={12} color={task.checklistDone === task.checklistTotal ? '#22c55e' : colors.text.tertiary} />
+            <Text style={[styles.badgeText, task.checklistDone === task.checklistTotal && { color: '#22c55e' }]}>{task.checklistDone}/{task.checklistTotal}</Text>
+          </View>
+        ) : null}
         {task.comments > 0 ? (
           <View style={styles.badge}>
             <Feather name="message-square" size={12} color={colors.text.tertiary} />

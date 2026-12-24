@@ -8,6 +8,14 @@ import { supabase } from '@/lib/supabase/browser';
 import OfferLogisticsEstimateEditor from '@/components/crm/offers/OfferLogisticsEstimateEditor';
 import { emptyLogisticsEstimate, summarizeLogisticsEstimate, type LogisticsEstimate } from '@/lib/CRM/Offers/logisticsEstimate';
 import { useSnackbar } from '@/contexts/SnackbarContext';
+import {
+  LOGISTICS_VEHICLES_SELECT,
+  logisticsEstimateRows,
+  logisticsVehicleHasCost,
+  logisticsVehicles,
+  type LogisticsVehicle,
+  type LogisticsVehicleRow,
+} from '@/lib/CRM/events/logisticsTransport';
 
 type Position = { id: string; product_id: string; product_variant_id: string | null; name: string; quantity: number; unit: string; unit_price: number; days: number };
 type PackageItem = { offer_item_id: string; product_id: string; product_variant_id: string | null; quantity: number };
@@ -32,6 +40,31 @@ export default function OfferPackagesEditor({ offer, canEdit, onSaved, preparedP
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [routeBusy, setRouteBusy] = useState(false);
+  // Auta z logistyki eventu oferty (u544) — do wstawienia w kalkulator logistyki oferty, jeśli chcesz je ująć.
+  const [fleet, setFleet] = useState<LogisticsVehicle[]>([]);
+  useEffect(() => {
+    if (!offer?.event_id) { setFleet([]); return; }
+    let active = true;
+    void (async () => {
+      const { data } = await supabase.from('event_vehicles').select(LOGISTICS_VEHICLES_SELECT).eq('event_id', offer.event_id).neq('status', 'cancelled');
+      if (active) setFleet(logisticsVehicles((data ?? []) as unknown as LogisticsVehicleRow[]).filter(logisticsVehicleHasCost));
+    })();
+    return () => { active = false; };
+  }, [offer?.event_id]);
+  /** Wiersze z logistyki eventu w kalkulatorze logistyki oferty (bez powtórzeń po nazwie). */
+  const applyFleet = (current: Logistics) => {
+    const base = current.estimate ?? emptyLogisticsEstimate();
+    const names = new Set(base.rows.map(row => row.name));
+    const rows = fleet.flatMap(logisticsEstimateRows).filter(row => !names.has(row.name))
+      .map(row => ({ ...row, id: crypto.randomUUID() }));
+    const estimate: LogisticsEstimate = { ...base, rows: [...base.rows, ...rows].slice(0, 30) };
+    const total = summarizeLogisticsEstimate(estimate).total;
+    patchLogistics({ estimate, cost: total == null ? current.cost : String(total) });
+  };
+  const fleetMissing = (current: Logistics) => {
+    const names = new Set((current.estimate?.rows ?? []).map(row => row.name));
+    return fleet.filter(v => logisticsEstimateRows(v).some(row => !names.has(row.name)));
+  };
   const [packages, setPackages] = useState<Package[]>([]);
   const [enabled, setEnabled] = useState(Boolean(offer.package_mode));
   const [revision, setRevision] = useState<number>(offer.content_revision ?? 0);
@@ -169,6 +202,11 @@ export default function OfferPackagesEditor({ offer, canEdit, onSaved, preparedP
           {modal.kind==='logistics' && <>
             <p className="text-sm text-[#e5e4e2]/60">Koszt wspólny dla całej realizacji. Nie powtarzaj tutaj kosztów już zapisanych w produktach lub ich pakietach.</p>
             {modal.editing ? <>
+              {fleetMissing(modal.value).length > 0 && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#d3bb73]/25 bg-[#d3bb73]/[0.06] p-3">
+                <Truck className="h-5 w-5 shrink-0 text-[#d3bb73]" />
+                <p className="min-w-0 flex-1 text-sm text-[#e5e4e2]/80">W logistyce eventu {fleetMissing(modal.value).length === 1 ? 'jest auto' : 'są auta'}: {fleetMissing(modal.value).map(v => v.km ? `${v.label} (${v.km.toLocaleString('pl-PL')} km)` : v.label).join(', ')}. Wstawić je do kalkulatora (paliwo, opłaty, wynajem)?</p>
+                <button type="button" disabled={saving} onClick={()=>applyFleet(modal.value)} className={button}>Wstaw z logistyki</button>
+              </div>}
               <OfferLogisticsEstimateEditor offerId={offer.id} onBusyChange={setRouteBusy} value={modal.value.estimate} cost={modal.value.cost} disabled={saving} onChange={(estimate,cost)=>patchLogistics({estimate,cost})} />
               <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={modal.value.enabled} disabled={saving} onChange={e=>patchLogistics({enabled:e.target.checked})} className="mt-1 accent-[#d3bb73]" />Dolicz logistykę jako osobną pozycję dla klienta</label>
               {modal.value.enabled ? <><label className="block text-sm">Cena logistyki dla klienta netto (zł)<input type="number" min="0" step="0.01" value={modal.value.price} disabled={saving} onChange={e=>patchLogistics({price:e.target.value})} className={field} /></label><label className="block text-sm">Opis widoczny w ofercie<textarea rows={2} maxLength={1000} value={modal.value.description} disabled={saving} onChange={e=>patchLogistics({description:e.target.value})} className={field} /></label></> : <p className="rounded-lg bg-[#d3bb73]/10 p-3 text-sm text-[#d3bb73]">Klient zobaczy wyłącznie ceny pozycji lub pakietów. Uwzględnij w nich logistykę samodzielnie — system nie podniesie ich automatycznie.</p>}

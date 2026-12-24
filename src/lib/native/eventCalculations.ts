@@ -13,6 +13,12 @@ import { mailRelayAttachments } from '@/lib/CRM/messages/mailAttachments';
 import { fuelPriceQuote, vehicleConsumption } from './eventLogistics';
 import { inquiryCalculationContext } from './inquiryWorkspace';
 import { activeEquipmentItems, availableUnitCounts } from '@/lib/CRM/equipment/availableUnitCounts';
+import { pickVisualizationSources, visualizationEquipmentSources } from './visualizations';
+import { calculationQuantity, mergeVisualizationEquipment } from '@/lib/CRM/visualizations/visualizationEquipment';
+import {
+  LOGISTICS_VEHICLES_SELECT, logisticsCalcItems, logisticsVehicleHasCost, logisticsVehicleInCalculation, logisticsVehicles,
+  type LogisticsVehicleRow,
+} from '@/lib/CRM/events/logisticsTransport';
 
 /**
  * Zakładka „Kalkulacje” (`EventCalculationsTab` + `CalculationEditor` + `AddCalculationItemModal`): lista z sumą netto,
@@ -416,7 +422,58 @@ async function emailSetup(ctx: NativeContext, scope: CalcScope, params: URLSearc
 }
 
 type ScopedQuery = (ctx: NativeContext, scope: CalcScope, params: URLSearchParams) => Promise<unknown>;
-const SCOPED_QUERIES: Record<string, ScopedQuery> = { editor, catalog, pdf, pdfPayload, travel, importSources, emailSetup };
+/** Wizualizacje eventu / zapytania z listą sprzętu z ostatniego przeliczenia (u538) — okno „Dodaj z wizualizacji”. */
+async function visualizations(ctx: NativeContext, scope: CalcScope) {
+  return { visualizations: await visualizationEquipmentSources(ctx, scope) };
+}
+
+/** Auta z logistyki eventu z kosztami (u544) i pozycje, które trafią do kalkulacji; `inCalculation` — już są w tej kalkulacji. */
+async function logisticsFleet(ctx: NativeContext, scope: CalcScope, calculationId: string | null) {
+  if (!scope.eventId) return { vehicles: [], refs: new Set<string>() };
+  const s = ctx.supabase;
+  const { data, error } = await s.from('event_vehicles').select(LOGISTICS_VEHICLES_SELECT).eq('event_id', scope.eventId).neq('status', 'cancelled');
+  if (error) fail('Nie udało się wczytać logistyki eventu.');
+  const refs = new Set<string>();
+  if (calculationId) {
+    const calc = await ownCalculation(ctx, scope, calculationId);
+    const { data: items } = await s.from('event_calculation_items').select('source_ref').eq('calculation_id', calc.id);
+    for (const item of (items || []) as Row[]) if (item.source_ref) refs.add(String(item.source_ref));
+  }
+  return { vehicles: logisticsVehicles((data || []) as unknown as LogisticsVehicleRow[]).filter(logisticsVehicleHasCost), refs };
+}
+
+async function logistics(ctx: NativeContext, scope: CalcScope, params: URLSearchParams) {
+  const { vehicles, refs } = await logisticsFleet(ctx, scope, params.get('calculationId'));
+  return {
+    vehicles: vehicles.map((v) => ({
+      id: v.id, label: v.label, roleLabel: v.roleLabel, driver: v.driver, km: v.km, inCalculation: logisticsVehicleInCalculation(v, refs),
+      items: logisticsCalcItems(v).map((it) => ({ name: it.name, description: it.description, unit: it.unit, quantity: it.quantity, days: it.days, unitPrice: it.unit_price, vat: it.vat_rate })),
+    })),
+  };
+}
+
+/** Wybrane auta z logistyki jako pozycje „Transport” na końcu kalkulacji (kwoty liczone od nowa z bazy). */
+async function importLogistics(ctx: NativeContext, scope: CalcScope, body: Row) {
+  const calc = await ownCalculation(ctx, scope, String(body.calculationId || ''));
+  const ids = new Set((Array.isArray(body.vehicleIds) ? body.vehicleIds : []).map(String));
+  if (!ids.size) fail('Zaznacz auta do dodania.');
+  const { vehicles } = await logisticsFleet(ctx, scope, null);
+  const items = vehicles.filter((v) => ids.has(v.id)).flatMap((v) => logisticsCalcItems(v));
+  if (!items.length) fail('Wybrane auta nie mają kosztów w logistyce.');
+  const s = ctx.supabase;
+  const { data: last } = await s.from('event_calculation_items').select('position').eq('calculation_id', calc.id).order('position', { ascending: false }).limit(1).maybeSingle();
+  const start = last ? Number((last as Row).position) + 1 : 0;
+  const rows = items.map((it, index) => serialize(calc.id, {
+    category: 'transport', name: it.name, description: it.description, unit: it.unit, quantity: it.quantity, days: it.days,
+    unitPrice: it.unit_price, vat: it.vat_rate, source: it.source, sourceRef: it.source_ref,
+  }, start + index));
+  const { data, error } = await s.from('event_calculation_items').insert(rows).select('id');
+  if (error || (data || []).length !== rows.length) fail('Błąd dodawania pozycji');
+  await s.from('event_calculations').update({ updated_at: new Date().toISOString() }).eq('id', calc.id);
+  return { ok: true, count: rows.length, message: `Dodano transport z logistyki: ${rows.length} ${rows.length === 1 ? 'pozycja' : 'pozycji'}.` };
+}
+
+const SCOPED_QUERIES: Record<string, ScopedQuery> = { editor, catalog, pdf, pdfPayload, travel, importSources, emailSetup, visualizations, logistics };
 registerEventQueries('calculations', Object.fromEntries(Object.entries(SCOPED_QUERIES).map(([name, query]) => [
   name, (ctx: NativeContext, eventId: string, params: URLSearchParams) => query(ctx, eventScope(eventId), params),
 ])));
@@ -700,8 +757,79 @@ async function select(ctx: NativeContext, scope: CalcScope, body: Row) {
   return { ok: true };
 }
 
+/**
+ * „Dodaj z wizualizacji” (u538): sprzęt z list przeliczonych wizualizacji (wybranych w `visualizationIds`) jako pozycje z magazynu
+ * z ceną wynajmu za dzień, poborem i wagą z karty sprzętu. Pozycja, która już jest w kalkulacji, dostaje tyle sztuk, ile wymaga
+ * wizualizacja (nie mniej niż ma) — ponowne dodanie nie dubluje; nowe pozycje mają tyle dni, ile większość sprzętu w kalkulacji.
+ */
+async function importVisualization(ctx: NativeContext, scope: CalcScope, body: Row) {
+  const calc = await ownCalculation(ctx, scope, String(body.calculationId || ''));
+  const picked = pickVisualizationSources(await visualizationEquipmentSources(ctx, scope), body.visualizationIds);
+  const lines = mergeVisualizationEquipment(picked);
+  const s = ctx.supabase;
+  const ids = lines.map((line) => line.equipmentId);
+  const [{ data: cards, error: cardError }, { data: current, error: readError }] = await Promise.all([
+    s.from('equipment_items').select('id,name,brand,model,rental_price_per_day,power_specs,weight_kg').in('id', ids).is('deleted_at', null),
+    s.from('event_calculation_items').select('id,category,source,source_ref,quantity,days,position').eq('calculation_id', calc.id),
+  ]);
+  if (cardError || readError) fail('Nie udało się odczytać kalkulacji albo magazynu.');
+  const byId = new Map(((cards || []) as Row[]).map((row) => [String(row.id), row]));
+  const rows = (current || []) as Row[];
+  const existing = new Map<string, Row>();
+  for (const row of rows) {
+    if (row.category === 'equipment' && row.source === 'warehouse' && row.source_ref && !existing.has(String(row.source_ref))) existing.set(String(row.source_ref), row);
+  }
+  // Dni nowych pozycji: najczęstsze wśród sprzętu w kalkulacji (wielodniowy event), bez sprzętu — 1.
+  const dayCounts = new Map<number, number>();
+  for (const row of rows) if (row.category === 'equipment') dayCounts.set(Number(row.days) || 1, (dayCounts.get(Number(row.days) || 1) ?? 0) + 1);
+  const days = [...dayCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 1;
+  const fresh: Row[] = [];
+  let raised = 0;
+  let same = 0;
+  const missing: string[] = [];
+  for (const line of lines) {
+    const card = byId.get(line.equipmentId);
+    if (!card) { missing.push(line.name); continue; }
+    const row = existing.get(line.equipmentId);
+    if (row) {
+      const next = calculationQuantity(Number(row.quantity) || 0, line.count);
+      if (next === Number(row.quantity)) { same++; continue; }
+      const { data: updated, error } = await s.from('event_calculation_items').update({ quantity: next })
+        .eq('id', row.id).eq('calculation_id', calc.id).eq('quantity', row.quantity).select('id');
+      if (error || (updated || []).length !== 1) fail('Kalkulacja zmieniła się w międzyczasie. Odśwież ją i dodaj sprzęt ponownie.');
+      raised++;
+      continue;
+    }
+    fresh.push({
+      category: 'equipment', name: [card.brand, card.model, card.name].filter(Boolean).join(' ') || card.name || line.name,
+      description: `Z wizualizacji: ${line.from.join(', ')}`, unit: 'szt.', quantity: line.count, unitPrice: Number(card.rental_price_per_day ?? 0),
+      days, vat: 23, source: 'warehouse', sourceRef: line.equipmentId, power: watts(card.power_specs?.power_watts),
+      weight: card.weight_kg != null ? Number(card.weight_kg) : null,
+    });
+  }
+  if (fresh.length) {
+    const start = rows.length ? Math.max(...rows.map((row) => Number(row.position) || 0)) + 1 : 0;
+    const insert = fresh.map((item, index) => serialize(calc.id, item, start + index));
+    const { data, error } = await s.from('event_calculation_items').insert(insert).select('id');
+    if (error || (data || []).length !== insert.length) fail(raised ? 'Zwiększono ilość części sprzętu, ale nie dodano nowych pozycji. Spróbuj ponownie.' : 'Błąd dodawania pozycji');
+  }
+  if (fresh.length || raised) await s.from('event_calculations').update({ updated_at: new Date().toISOString() }).eq('id', calc.id);
+  const parts = [
+    fresh.length ? `${fresh.length} dodano` : '', raised ? `${raised} zwiększono ilość` : '', same ? `${same} bez zmian` : '',
+    missing.length ? `${missing.length} poza magazynem` : '',
+  ].filter(Boolean);
+  const stale = picked.filter((source) => !source.fresh).map((source) => source.name);
+  return {
+    ok: true, added: fresh.length, raised, unchanged: same, missing,
+    message: `Sprzęt z wizualizacji: ${parts.join(', ') || 'bez zmian'}.${stale.length ? ` Uwaga: ${stale.join(', ')} — scena zmieniona po ostatnim „Przelicz”.` : ''}`,
+    level: stale.length || missing.length ? 'warning' : 'success',
+  };
+}
+
 type ScopedAction = (ctx: NativeContext, scope: CalcScope, body: Row) => Promise<unknown>;
-const EVENT_ACTIONS: Record<string, ScopedAction> = { create, remove, duplicate, accept, saveItem, addItems, removeItem, save, importItems, emailPreview };
+const EVENT_ACTIONS: Record<string, ScopedAction> = {
+  create, remove, duplicate, accept, saveItem, addItems, removeItem, save, importItems, emailPreview, importVisualization, importLogistics,
+};
 registerEventActions('calculations', Object.fromEntries(Object.entries(EVENT_ACTIONS).map(([name, action]) => [
   name, (ctx: NativeContext, eventId: string, body: Row) => action(ctx, eventScope(eventId), body),
 ])));
@@ -721,7 +849,9 @@ const INQUIRY_QUERIES: Record<string, ScopedQuery> = {
   fuel: () => fuelPriceQuote(),
 };
 /** Czynności kalkulacji zapytania (nową tworzy `createInquiryCalculation`; akceptację zastępuje „Wybierz kalkulację”). */
-const INQUIRY_ACTIONS: Record<string, ScopedAction> = { remove, duplicate, select, saveItem, addItems, removeItem, save, importItems, emailPreview };
+const INQUIRY_ACTIONS: Record<string, ScopedAction> = {
+  remove, duplicate, select, saveItem, addItems, removeItem, save, importItems, emailPreview, importVisualization, importLogistics,
+};
 
 export async function inquiryCalculationQuery(ctx: NativeContext, inquiryId: string, query: string, params: URLSearchParams) {
   if (!Object.prototype.hasOwnProperty.call(INQUIRY_QUERIES, query)) fail('Niedozwolona operacja.');

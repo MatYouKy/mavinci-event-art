@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing, typography, ink } from '../../theme';
 import { DayField, Label, SelectField, SelectList, Sheet, SheetActions, TimeField, kit } from '../Inquiries/InquiryKit';
 import { TaskFilesField } from './TaskFilesField';
+import { ChecklistEditor } from './TaskChecklist';
 import type { PickedTaskFile } from '../../lib/taskFiles';
 import {
-  TASK_COLUMNS, TASK_PRIORITIES, newTaskId, saveBoardTask, taskColumnLabel, taskDueClock, taskDueDay, taskEmployees, uploadTaskAttachment,
-  type BoardTask, type TaskBoardKind, type TaskColumnId, type TaskEmployee, type TaskPriorityId,
+  TASK_COLUMNS, TASK_PRIORITIES, checklistDrafts, loadTaskChecklist, newTaskId, saveBoardTask, saveTaskChecklist, taskColumnLabel, taskDueClock,
+  taskDueDay, taskEmployees, uploadTaskAttachment,
+  type BoardTask, type ChecklistDraft, type TaskBoardKind, type TaskColumnId, type TaskEmployee, type TaskPriorityId,
 } from '../../lib/tasksBoard';
 
 /*
@@ -16,6 +18,7 @@ import {
  * (tablica firmowa). Najpierw zapis zadania, potem pliki
  * po kolei; plik, który się nie wysłał, zostaje w formularzu — „Wyślij pozostałe pliki” nie tworzy drugiego zadania (zadanie
  * prywatne ma identyfikator nadany raz na formularz).
+ * Lista do odhaczenia (u536): punkty i podpunkty zapisują się zaraz po zadaniu (`checklistSave`), przed plikami.
  */
 
 type Run = <T>(label: string, action: () => Promise<T>, success?: string) => Promise<T | null>;
@@ -47,6 +50,20 @@ export function TaskEditorSheet({ board, target, me, run, notify, onClose, onSav
   const [newId] = useState(() => newTaskId());
   const [saving, setSaving] = useState(false);
   const [employees, setEmployees] = useState<TaskEmployee[]>([]);
+  const [checklist, setChecklist] = useState<ChecklistDraft[]>([]);
+  const [checklistSaved, setChecklistSaved] = useState(false);
+  const [checklistLoaded, setChecklistLoaded] = useState(!editing);
+  const [checklistTouched, setChecklistTouched] = useState(false);
+
+  // Edycja: lista z serwera (bez niej zapis nie dotyka listy — `checklistLoaded`).
+  useEffect(() => {
+    if (!editing) return;
+    let alive = true;
+    loadTaskChecklist(editing.id)
+      .then((items) => { if (alive) { setChecklist(checklistDrafts(items)); setChecklistLoaded(true); } })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [editing]);
 
   useEffect(() => {
     if (!company) return;
@@ -88,6 +105,15 @@ export function TaskEditorSheet({ board, target, me, run, notify, onClose, onSav
         if (!id) return;
         setSavedId(id);
       }
+      const hasItems = checklist.some((item) => item.content.trim());
+      if (!checklistSaved && checklistLoaded && (hasItems || (editing && (editing.checklistTotal > 0 || checklist.length > 0)))) {
+        const listed = await run('Zapisuję listę do odhaczenia…', async () => { await saveTaskChecklist(id as string, checklist); return true; });
+        if (!listed) {
+          notify('Zadanie jest zapisane, ale lista do odhaczenia nie — spróbuj ponownie.', true);
+          return;
+        }
+        setChecklistSaved(true);
+      }
       let pending = files;
       for (let index = 0; index < files.length; index += 1) {
         const file = files[index];
@@ -108,14 +134,29 @@ export function TaskEditorSheet({ board, target, me, run, notify, onClose, onSav
 
   const confirmLabel = locked ? 'Wyślij pozostałe pliki' : editing ? 'Zapisz' : 'Utwórz zadanie';
 
+  // Zamknięcie z wpisanymi danymi pyta o potwierdzenie (krzyżyk, „Anuluj”, przycisk Wstecz na Androidzie).
+  const dirty = !locked && (
+    title !== (editing?.title ?? '') || description !== (editing?.description ?? '') || files.length > 0
+    || (!editing && checklist.some((item) => item.content.trim())) || (Boolean(editing) && checklistLoaded && !checklistSaved && checklistTouched)
+  );
+  const close = () => {
+    if (saving) return;
+    if (!dirty) { onClose(locked); return; }
+    Alert.alert(editing ? 'Odrzucić zmiany?' : 'Odrzucić nowe zadanie?', 'Wpisane dane nie zostaną zapisane.', [
+      { text: 'Wróć do edycji', style: 'cancel' },
+      { text: 'Odrzuć', style: 'destructive', onPress: () => onClose(locked) },
+    ]);
+  };
+
   return (
     <Sheet
       visible
       title={editing ? 'Edytuj zadanie' : 'Nowe zadanie'}
       subtitle={company ? 'Zadania firmowe' : 'Moja tablica zadań'}
-      onClose={() => { if (!saving) onClose(locked); }}
+      onClose={close}
       width={640}
-      footer={<SheetActions onCancel={() => onClose(locked)} onConfirm={() => void save()} label={confirmLabel} disabled={!valid} saving={saving}
+      page
+      footer={<SheetActions onCancel={close} onConfirm={() => void save()} label={confirmLabel} disabled={!valid} saving={saving}
         cancelLabel={locked ? 'Zamknij' : 'Anuluj'} />}
     >
       {locked ? (
@@ -132,6 +173,13 @@ export function TaskEditorSheet({ board, target, me, run, notify, onClose, onSav
       <Label>Opis</Label>
       <TextInput value={description} onChangeText={setDescription} editable={!locked} placeholder="Szczegóły (opcjonalnie)" placeholderTextColor={ink(0.35)}
         style={[styles.input, styles.multiline]} multiline textAlignVertical="top" accessibilityLabel="Opis zadania" />
+
+      <Label>Do odhaczenia</Label>
+      {checklistLoaded ? (
+        <ChecklistEditor value={checklist} onChange={(next) => { setChecklist(next); setChecklistSaved(false); setChecklistTouched(true); }} disabled={saving || checklistSaved} />
+      ) : (
+        <Text style={kit.muted}>Wczytuję listę…</Text>
+      )}
 
       <Label>Załączniki</Label>
       <TaskFilesField files={files} onChange={setFiles} onError={(message) => notify(message, true)} disabled={saving} />

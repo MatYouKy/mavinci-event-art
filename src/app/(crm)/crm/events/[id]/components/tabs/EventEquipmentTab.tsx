@@ -19,6 +19,7 @@ import {
   Printer,
   AlertTriangle,
   Calculator,
+  Boxes,
   Search,
   Download,
   ArrowRightLeft,
@@ -26,6 +27,7 @@ import {
   Check,
   X,
 } from 'lucide-react';
+import VisualizationEquipmentModal, { type VisualizationImportResult } from '@/components/crm/visualizations/VisualizationEquipmentModal';
 import { AddEquipmentModal } from '../Modals/AddEquipmentModal';
 import { ChevronDown, Package as PackageIcon, Trash2 } from 'lucide-react';
 import { useEventEquipment } from '../../../hooks';
@@ -385,6 +387,8 @@ export const EventEquipmentTab: React.FC<{
   >([]);
   const [resolvedExternalIndices, setResolvedExternalIndices] = useState<Set<number>>(new Set());
   const [importingFromCalc, setImportingFromCalc] = useState(false);
+  // „Pobierz z wizualizacji” (u538): lista sprzętu z przeliczonych wizualizacji eventu.
+  const [showVisualizationImport, setShowVisualizationImport] = useState(false);
   const [replacingExternalIdx, setReplacingExternalIdx] = useState<number | null>(null);
 
   const [importConflicts, setImportConflicts] = useState<
@@ -1993,6 +1997,15 @@ export const EventEquipmentTab: React.FC<{
           },
         ];
 
+    if (!checklistLocked) {
+      result.push({
+        label: 'Pobierz z wizualizacji',
+        onClick: () => setShowVisualizationImport(true),
+        icon: <Boxes className="h-4 w-4" />,
+        variant: 'default',
+      });
+    }
+
     if (acceptedCalcId && !checklistLocked) {
       result.push({
         label: importingFromCalc ? 'Importowanie...' : 'Importuj z kalkulacji',
@@ -2500,6 +2513,25 @@ export const EventEquipmentTab: React.FC<{
       <EquipmentChecklistNotes key={eventId} eventId={eventId} onDirtyChange={setChecklistNotesDirty}
         onSaved={() => { setLocalChecklistModified(true); void refetchEvent(); showSnackbar('Notatki do checklisty zapisane', 'success'); }} />
       </div>
+
+      {showVisualizationImport && eventId && (
+        <VisualizationEquipmentModal
+          target={{ kind: 'equipment', eventId }}
+          onClose={() => setShowVisualizationImport(false)}
+          onDone={async (result: VisualizationImportResult) => {
+            setShowVisualizationImport(false);
+            await refetch();
+            await fetchAvailableEquipment();
+            await markChecklistAsModified();
+            await fetchComponentReviewQueue();
+            if (result.conflicts?.length) {
+              setImportConflicts(result.conflicts as typeof importConflicts);
+              setResolvedConflictIndices(new Set());
+            }
+            showSnackbar(result.message, result.level === 'error' ? 'error' : result.level);
+          }}
+        />
+      )}
 
       {showAddEquipmentModal && (
         <AddEquipmentModal

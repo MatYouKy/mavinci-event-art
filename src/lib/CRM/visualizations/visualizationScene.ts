@@ -16,7 +16,7 @@ import { checkDecorConfig, decorBom, decorInfo, decorKey, type DecorConfig } fro
 import { LIBRARY_MODELS, libraryModel } from './visualizationLibrary';
 import { QSC_KS_SIDE } from './visualizationQsc';
 import { LFC_STACK, formatSplays, meyerHardware, meyerModel, meyerRig } from './visualizationMeyer';
-import { checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
+import { BUFFET_WARE, buffetLayout, buffetTop, checkTableDressing, tableDressingCad, tableWarehouse } from './visualizationTableware';
 import {
   FURNITURE, FURNITURE_PRESETS, FURNITURE_TYPES, SCREEN_STYLES, furnitureCardType, furnitureFootprint, furnitureOf, screenCardStyle,
 } from './visualizationFurniture';
@@ -885,6 +885,9 @@ export const SCENE_NUMBER_PARAMS: Partial<Record<SceneKind, SceneNumberParam[]>>
     { key: 'width', label: 'Szerokość', min: 0.4, max: 2, step: 0.1, unit: 'm' },
     { key: 'height', label: 'Wysokość', min: 0.6, max: 1.2, step: 0.05, unit: 'm' },
     { key: 'dishes', label: 'Bemary', min: 0, max: 16, step: 1 },
+    // Szklanki i patery z ciastem (u540); ekspres do kawy — pole wyboru przy kształcie bemarów.
+    { key: 'glasses', label: 'Szklanki', min: 0, max: BUFFET_WARE.maxGlasses, step: 1 },
+    { key: 'cakes', label: 'Patery z ciastem', min: 0, max: BUFFET_WARE.maxCakes, step: 1 },
   ],
   seating: [
     { key: 'rows', label: 'Rzędy', min: 1, max: 60, step: 1 },
@@ -2523,6 +2526,73 @@ export function referenceFromWalls(walls: number[], x: number, y: number, inside
   return flip ? { x1: r3(best.x2), y1: r3(best.y2), x2: r3(best.x1), y2: r3(best.y1) } : { x1: r3(best.x1), y1: r3(best.y1), x2: r3(best.x2), y2: r3(best.y2) };
 }
 
+// Zmiany linii odniesienia na widoku i w panelu (u541; te same w `SceneReferenceLine` na Macu).
+
+const r3ref = (v: number) => Math.round(v * 1000) / 1000;
+
+/** Kierunek linii od punktu 1 do 2 [°] (0 — wzdłuż +x rzutu). */
+export const referenceAngle = (ref: SceneReference) => (Math.atan2(ref.y2 - ref.y1, ref.x2 - ref.x1) * 180) / Math.PI;
+export const referenceLength = (ref: SceneReference) => Math.hypot(ref.x2 - ref.x1, ref.y2 - ref.y1);
+
+/** Przesunięta równolegle o `d` m (dodatnie — w stronę sali). */
+export function referenceShifted(ref: SceneReference, d: number): SceneReference {
+  const [nx, ny] = referenceNormal(ref);
+  return { x1: r3ref(ref.x1 + nx * d), y1: r3ref(ref.y1 + ny * d), x2: r3ref(ref.x2 + nx * d), y2: r3ref(ref.y2 + ny * d) };
+}
+
+/** Z końcem `end` (1 albo 2) w (x, y); `snap` — kierunek co tyle stopni (np. 15 przy Shift). Krótsza niż 0,2 m — bez zmiany. */
+export function referenceWithEnd(ref: SceneReference, end: 1 | 2, x: number, y: number, snap: number | null = null): SceneReference {
+  const [fx, fy] = end === 1 ? [ref.x2, ref.y2] : [ref.x1, ref.y1];
+  let px = x;
+  let py = y;
+  if (snap && snap > 0) {
+    const len = Math.hypot(px - fx, py - fy);
+    const a = ((Math.round((Math.atan2(py - fy, px - fx) * 180) / Math.PI / snap) * snap) * Math.PI) / 180;
+    px = fx + Math.cos(a) * len;
+    py = fy + Math.sin(a) * len;
+  }
+  if (Math.hypot(px - fx, py - fy) < 0.2) return ref;
+  return end === 1 ? { ...ref, x1: r3ref(px), y1: r3ref(py) } : { ...ref, x2: r3ref(px), y2: r3ref(py) };
+}
+
+/** Obrócona wokół środka do kierunku `degrees` (długość bez zmian). */
+export function referenceRotated(ref: SceneReference, degrees: number): SceneReference {
+  const mx = (ref.x1 + ref.x2) / 2;
+  const my = (ref.y1 + ref.y2) / 2;
+  const half = referenceLength(ref) / 2;
+  const a = (degrees * Math.PI) / 180;
+  return { x1: r3ref(mx - Math.cos(a) * half), y1: r3ref(my - Math.sin(a) * half), x2: r3ref(mx + Math.cos(a) * half), y2: r3ref(my + Math.sin(a) * half) };
+}
+
+/** Ta sama linia (środek i kierunek) o długości `length`. */
+export function referenceScaled(ref: SceneReference, length: number): SceneReference {
+  const mx = (ref.x1 + ref.x2) / 2;
+  const my = (ref.y1 + ref.y2) / 2;
+  const k = length / 2 / Math.max(1e-9, referenceLength(ref));
+  return {
+    x1: r3ref(mx - (ref.x2 - ref.x1) * k), y1: r3ref(my - (ref.y2 - ref.y1) * k), x2: r3ref(mx + (ref.x2 - ref.x1) * k), y2: r3ref(my + (ref.y2 - ref.y1) * k),
+  };
+}
+
+/** Strona sali na drugą stronę (końce zamienione). */
+export const referenceFlipped = (ref: SceneReference): SceneReference => ({ x1: ref.x2, y1: ref.y2, x2: ref.x1, y2: ref.y1 });
+
+/**
+ * Nowa linia przez punkt, gdy w pobliżu nie ma ściany: równoległa do frontu sceny (prostopadła do osi symetrii o kierunku
+ * `axisRotation`), 4 m, sala (strona dodatnia) — w kierunku widowni.
+ */
+export const referenceThrough = (x: number, y: number, axisRotation: number, length = 4): SceneReference =>
+  referenceScaled(referenceRotated({ x1: x - 0.5, y1: y, x2: x + 0.5, y2: y }, axisRotation - 90), length);
+
+/** Odległość punktu od odcinka linii [m] i parametr wzdłuż (0 — punkt 1, 1 — punkt 2). */
+export function referenceSegmentDistance(ref: SceneReference, x: number, y: number): { distance: number; t: number } {
+  const dx = ref.x2 - ref.x1;
+  const dy = ref.y2 - ref.y1;
+  const t = ((x - ref.x1) * dx + (y - ref.y1) * dy) / Math.max(1e-9, dx * dx + dy * dy);
+  const c = Math.max(0, Math.min(1, t));
+  return { distance: Math.hypot(ref.x1 + dx * c - x, ref.y1 + dy * c - y), t };
+}
+
 /** Głowa ruchoma Claypaky A.leda B-EYE K10 (u470) — bryła, obrys i wysokość z rysunku producenta. */
 export const isBeeEye = (item: Pick<SceneItem, 'kind' | 'params'>, entry: SceneCatalogEntry | null | undefined) =>
   item.kind === 'fixture' && fixtureKind(item.params.type) === 'moving_head' && beeEyeModel(entry) !== null;
@@ -2971,7 +3041,7 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     }
     case 'table_round': case 'table_rect': return 0.76;
     case 'dance_floor': return 0.01;
-    case 'buffet': return num(p.height, 0.9) + (num(p.dishes, 0) > 0 ? 0.3 : 0);
+    case 'buffet': return num(p.height, 0.9) + buffetTop(p);
     case 'seating': return 0.9;
     case 'decor': return item.z + num(p.height, 1);
     case 'composition': return item.z + (item.decor ? decorInfo(item.decor).height : 0.5);
@@ -3544,7 +3614,11 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       decor = check.config;
       if (typeof source.library === 'string' && UUID.test(source.library)) params.library = source.library;
     }
-    if (kind === 'buffet') params.dish_shape = source.dish_shape === 'round' ? 'round' : 'rect';
+    if (kind === 'buffet') {
+      params.dish_shape = source.dish_shape === 'round' ? 'round' : 'rect';
+      // Ekspres do kawy na bufecie (u540).
+      if (source.coffee === true) params.coffee = true;
+    }
     // Nawierzchnia parkietu (u407): jak podłoga sali — wzór albo próbka ze zdjęcia.
     if (kind === 'dance_floor' && source.floor_kind !== undefined) {
       const surface = checkSceneFloor({
@@ -3794,12 +3868,22 @@ export function cadScene(
       const length = num(p0.length, 2.4);
       const height = num(p0.height, 0.9);
       prop(item, 0, item.name, 0, 0, 0, 0, { w: length, d: num(p0.width, 0.8), h: height });
-      const dishes = Math.max(0, Math.round(num(p0.dishes, 0)));
-      const round_ = p0.dish_shape === 'round';
-      for (let k = 0; k < dishes; k++) {
-        const w = Math.min(round_ ? 0.45 : 0.55, (length / dishes) * 0.9);
-        prop(item, k + 1, 'Bemar', 0, -length / 2 + ((k + 0.5) * length) / dishes, height, 0, { w, d: round_ ? w : 0.35, h: 0.3 });
-      }
+      // Bemary, ekspres, szklanki i patery (u540): `prop` z `ware` — wizualizator buduje bryłę jak edytor (`tableware.py`).
+      const names: Record<string, string> = {
+        'chafer-rect': 'Bemar', 'chafer-round': 'Bemar okrągły', coffee: 'Ekspres do kawy', glasses: 'Szklanki', cake: 'Patera z ciastem',
+      };
+      buffetLayout(p0).forEach((slot, k) => {
+        // Wymiary w układzie bufetu: `d` — w poprzek blatu (x), `w` — wzdłuż (y), jak prostopadłościan `prop` w wizualizatorze.
+        const W = BUFFET_WARE;
+        const across = slot.ware === 'glasses' ? slot.cols * W.glassPitch : slot.ware === 'chafer-rect' ? W.chaferRect.width
+          : slot.ware === 'coffee' ? W.coffee.depth : slot.ware === 'cake' ? W.cake.diameter : W.chaferRound.diameter;
+        const along = slot.ware === 'glasses' ? Math.ceil(slot.count / slot.cols) * W.glassPitch : slot.ware === 'chafer-rect' ? W.chaferRect.length
+          : slot.ware === 'coffee' ? W.coffee.width : slot.ware === 'cake' ? W.cake.diameter : W.chaferRound.diameter;
+        const h = slot.ware === 'coffee' ? W.coffee.height : slot.ware === 'glasses' ? 0.095 : slot.ware === 'cake' ? W.cake.height : 0.31;
+        prop(item, k + 1, names[slot.ware], 0, slot.ly, height, 0, { w: along * slot.scale, d: across * slot.scale, h: h * slot.scale });
+        const last = items[items.length - 1];
+        last.params = { ...(last.params as Record<string, unknown>), ware: slot.ware, scale: slot.scale, ...(slot.ware === 'glasses' ? { count: slot.count, cols: slot.cols } : {}) };
+      });
       continue;
     }
     if (item.kind === 'seating') {

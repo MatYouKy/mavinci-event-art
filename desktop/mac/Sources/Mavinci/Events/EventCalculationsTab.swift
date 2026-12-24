@@ -447,11 +447,20 @@ struct CalculationItemRequest: Identifiable {
     @State private var pdfAction: String?
     @State private var request: CalculationItemRequest?
     @State private var showImport = false
+    /// „Z wizualizacji” (u538).
+    @State private var visualizationImport = false
+    /// Transport z logistyki eventu (u544): auta z kosztami i okno wyboru (`fromAdd` — otwarte przez „Dodaj” w sekcji Transport).
+    @State private var logisticsFleet: [LogisticsTransportVehicle] = []
+    @State private var logisticsSheet: LogisticsSheetRequest?
+    private struct LogisticsSheetRequest: Identifiable { let id = UUID(); var fromAdd: Bool }
+    private var logisticsPending: [LogisticsTransportVehicle] { logisticsFleet.filter { !$0.inCalculation } }
     @State private var deleting = false
     @State private var preview: NativePreview?
     @State private var emailOpen = false
     /// Wiersz, nad którym jest przeciągana pozycja (linia wstawienia).
     @State private var dropTarget: String?
+    /// Kliknięty wiersz pozycji (u542): wyróżniony złotą ramką i cieniem; drugie kliknięcie albo Esc — bez wyróżnienia.
+    @State private var focusedLine: String?
     /// Treść przeciąganej pozycji — tylko pozycje tej kalkulacji (nie dowolny tekst upuszczony z innej aplikacji).
     private static let dragPrefix = "mavinci-calculation-line:"
 
@@ -489,6 +498,44 @@ struct CalculationItemRequest: Identifiable {
                 await importItems(picked)
             }
         }
+        .sheet(isPresented: $visualizationImport) {
+            VisualizationEquipmentSheet(
+                forEquipment: false,
+                load: { try await backend.query("visualizations", as: VisualizationEquipmentList.self).visualizations },
+                add: { ids in
+                    let reply = try await backend.action("importVisualization",
+                                                         ["calculationId": .string(calculationID), "visualizationIds": .array(ids.map { .string($0) })],
+                                                         reload: ["calculations"], success: nil, pending: "Dodawanie sprzętu z wizualizacji…")
+                    return try JSONDecoder().decode(VisualizationImportReply.self, from: reply)
+                },
+                done: { reply in
+                    pdfReady = false
+                    Task { await load(initial: false) }
+                    let text = reply.message ?? "Dodano sprzęt z wizualizacji"
+                    if reply.level == "success" { state.succeed(text) } else { state.snack = Snack(kind: .info, text: text) }
+                },
+                describe: { backend.failureText($0, "Nie udało się dodać sprzętu z wizualizacji.") }
+            )
+        }
+        .sheet(item: $logisticsSheet) { sheet in
+            LogisticsTransportSheet(
+                vehicles: logisticsFleet,
+                add: { ids in
+                    if dirty { guard await save() else { throw CancellationError() } }
+                    let reply = try await backend.action("importLogistics",
+                                                         ["calculationId": .string(calculationID), "vehicleIds": .array(ids.map { .string($0) })],
+                                                         reload: ["calculations"], success: nil, pending: "Dodawanie transportu z logistyki…")
+                    return try JSONDecoder().decode(LogisticsTransportReply.self, from: reply)
+                },
+                done: { reply in
+                    pdfReady = false
+                    Task { await load(initial: false) }
+                    state.succeed(reply.message ?? "Dodano transport z logistyki")
+                },
+                manual: sheet.fromAdd ? ({ request = CalculationItemRequest(category: .transport, editing: nil) } as () -> Void) : nil,
+                describe: { backend.failureText($0, "Nie udało się dodać transportu z logistyki.") }
+            )
+        }
         .sheet(item: $preview) { NativeDocumentPreview(preview: $0) }
         .sheet(isPresented: $emailOpen) { CalculationEmailSheet(backend: backend, calculationID: calculationID, name: name) }
         .confirmationDialog("Usunąć kalkulację?", isPresented: $deleting, titleVisibility: .visible) {
@@ -511,6 +558,20 @@ struct CalculationItemRequest: Identifiable {
                         }
                     }
                     .font(.caption).foregroundStyle(.secondary)
+                }
+                if !readOnly && !logisticsPending.isEmpty {
+                    // Podpowiedź (u544): auta z logistyki eventu, których nie ma w kalkulacji.
+                    Section {
+                        HStack(spacing: 10) {
+                            Image(systemName: "truck.box").foregroundStyle(theme.accent)
+                            Text("W logistyce eventu \(logisticsPending.count == 1 ? "jest auto" : "są auta"): " + logisticsPending.map(\.label).joined(separator: ", ") + " — dodać transport do kalkulacji?")
+                                .font(.callout)
+                            Spacer()
+                            Button("Wybierz auta") { logisticsSheet = LogisticsSheetRequest(fromAdd: false) }.disabled(working)
+                        }
+                        .padding(8)
+                        .background(theme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+                    }
                 }
                 ForEach(CalculationCategory.allCases) { category in
                     section(category)
@@ -543,6 +604,20 @@ struct CalculationItemRequest: Identifiable {
             Spacer()
             if !readOnly {
                 Button { showImport = true } label: { Label("Importuj z oferty", systemImage: "square.and.arrow.down") }.disabled(working)
+                Button {
+                    Task {
+                        // Serwer dopisuje pozycje w bazie — najpierw zapis nazwy, notatek i kolejności.
+                        if dirty { guard await save() else { return } }
+                        visualizationImport = true
+                    }
+                } label: { Label("Z wizualizacji", systemImage: "shippingbox") }
+                    .disabled(working)
+                    .help("Sprzęt z listy zapisanej przy „Przelicz” w wizualizacjach przypiętych do eventu / zapytania — z ceną wynajmu")
+                if !logisticsFleet.isEmpty {
+                    Button { logisticsSheet = LogisticsSheetRequest(fromAdd: false) } label: { Label("Z logistyki", systemImage: "truck.box") }
+                        .disabled(working)
+                        .help("Auta z zakładki Logistyka: km, paliwo, opłaty i wynajem jako pozycje transportu")
+                }
                 Button { Task { await generate() } } label: {
                     Label(generating ? "Generuję..." : "Generuj PDF", systemImage: "doc.text")
                 }
@@ -677,7 +752,11 @@ struct CalculationItemRequest: Identifiable {
                 Text("(\(group.count))").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if !readOnly {
-                    Button { request = CalculationItemRequest(category: category, editing: nil) } label: { Label("Dodaj", systemImage: "plus") }
+                    Button {
+                        // „Dodaj” w Transporcie: najpierw auta z logistyki eventu, których nie ma w kalkulacji (z „Dodaj ręcznie”).
+                        if category == .transport && !logisticsPending.isEmpty { logisticsSheet = LogisticsSheetRequest(fromAdd: true) }
+                        else { request = CalculationItemRequest(category: category, editing: nil) }
+                    } label: { Label("Dodaj", systemImage: "plus") }
                         .controlSize(.small).disabled(working)
                 }
             }
@@ -726,8 +805,14 @@ struct CalculationItemRequest: Identifiable {
         rowCells(line, transport: transport)
             .font(.callout)
             .padding(.vertical, 2)
+            .background { focusMarker(line) }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { if !locked { request = CalculationItemRequest(category: CalculationCategory(rawValue: line.category) ?? .other, editing: line) } }
+            // Pojedyncze kliknięcie równolegle z dwuklikiem — wyróżnienie bez opóźnienia edycji.
+            .simultaneousGesture(TapGesture().onEnded {
+                withAnimation(.easeOut(duration: 0.15)) { focusedLine = focusedLine == line.id ? nil : line.id }
+            })
+            .onExitCommand { if focusedLine != nil { withAnimation(.easeOut(duration: 0.15)) { focusedLine = nil } } }
             .contextMenu { lineActions(line) }
             .overlay(alignment: .top) { dropMarker(line) }
             .dropDestination(for: String.self) { values, _ in
@@ -736,6 +821,20 @@ struct CalculationItemRequest: Identifiable {
             } isTargeted: { hovering in
                 if hovering { dropTarget = line.id } else if dropTarget == line.id { dropTarget = nil }
             }
+    }
+
+    /// Wyróżnienie klikniętego wiersza (u542): lekko rozjaśnione tło, złota ramka i pasek z lewej, ciemny cień pod wierszem.
+    @ViewBuilder private func focusMarker(_ line: CalculationLine) -> some View {
+        if focusedLine == line.id {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(theme.accent.opacity(0.09))
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(theme.accent.opacity(0.45), lineWidth: 1) }
+                .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(theme.accent).frame(width: 3).padding(.vertical, 6) }
+                .shadow(color: .black.opacity(0.55), radius: 9, x: 0, y: 4)
+                .padding(.horizontal, -6)
+                .padding(.vertical, -1)
+                .transition(.opacity)
+        }
     }
 
     @ViewBuilder private func dropMarker(_ line: CalculationLine) -> some View {
@@ -861,6 +960,10 @@ struct CalculationItemRequest: Identifiable {
             }
             loaded = true
             loadError = nil
+            // Auta z logistyki eventu (zapytanie bez eventu — pusta lista; błąd nie blokuje edytora).
+            if !readOnly, let fleet = try? await backend.query("logistics", ["calculationId": calculationID], as: LogisticsTransportList.self) {
+                logisticsFleet = fleet.vehicles
+            }
         } catch {
             if loaded { state.error = backend.failureText(error, "Nie udało się odświeżyć kalkulacji") }
             else { loadError = backend.failureText(error, "Nie udało się wczytać kalkulacji") }

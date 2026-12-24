@@ -66,6 +66,10 @@ export type FunnelInquiry = {
   sourceName: string;
   member: boolean;
   createdAt: string;
+  /** Kiedy wpłynęło i jak trafiło do lejka (serwer: `src/lib/CRM/inquiries/inquiryIntake.ts`). */
+  receivedAt?: string | null;
+  addedBy?: string;
+  showAdded?: boolean;
   termin?: string | null;
   dueDate?: string | null;
   clientLabel?: string;

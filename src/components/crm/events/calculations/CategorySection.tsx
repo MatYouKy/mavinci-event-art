@@ -146,6 +146,8 @@ export function CategorySection({
 
   const [warehouseList, setWarehouseList] = useState<WarehouseEquipment[]>([]);
   const [warehouseLoaded, setWarehouseLoaded] = useState(false);
+  /** Kliknięty wiersz pozycji (u542): złota ramka, pasek z lewej i cień; drugie kliknięcie albo Esc — bez wyróżnienia. */
+  const [focusedRow, setFocusedRow] = useState<string | null>(null);
 
   const ensureWarehouseLoaded = useCallback(async () => {
     if (warehouseLoaded) return;
@@ -264,6 +266,14 @@ export function CategorySection({
                                   {...dragProvided.draggableProps}
                                   style={{
                                     ...dragProvided.draggableProps.style,
+                                    ...(focusedRow === (it.id ?? `${category}-${idx}`) && !snapshot.isDragging
+                                      ? {
+                                          background: 'rgba(211, 187, 115, 0.09)',
+                                          boxShadow: 'inset 3px 0 0 #d3bb73, inset 0 0 0 1px rgba(211, 187, 115, 0.45), 0 6px 18px rgba(0, 0, 0, 0.55)',
+                                          position: 'relative',
+                                          zIndex: 1,
+                                        }
+                                      : {}),
                                     ...(snapshot.isDragging
                                       ? {
                                           background: 'var(--brand-burgundy-800)',
@@ -271,7 +281,13 @@ export function CategorySection({
                                         }
                                       : {}),
                                   }}
-                                  className="cursor-pointer hover:bg-[#0a0d1a]/40"
+                                  className="cursor-pointer outline-none transition-[background-color,box-shadow] duration-150 hover:bg-[#0a0d1a]/40"
+                                  tabIndex={-1}
+                                  onClick={() => {
+                                    const key = it.id ?? `${category}-${idx}`;
+                                    setFocusedRow((current) => (current === key ? null : key));
+                                  }}
+                                  onKeyDown={(event) => { if (event.key === 'Escape') setFocusedRow(null); }}
                                   onDoubleClick={() => onToggleEdit(idx, true)}
                                 >
                                   {dragHandle}

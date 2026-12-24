@@ -506,3 +506,27 @@ tylko wyjaśnienia zamknięte.
   wystawcy, rodzaje, limity), `GET op=duplicates&companyId&sellerNip&sellerName&number&date&gross&currency`, `POST
   multipart op=upload` (pola `company`, `files`), `POST op=read | discard | save {data, path, allowDuplicate}`.
 - **Bez migracji** i bez nowych funkcji bazy; odczyt AI — istniejąca funkcja `extract-external-invoice`.
+
+## Powiązania: rodzaj i uzasadnienie, numer konta u sprzedawcy (u545)
+
+Migracja `20261224150000_bank_manual_paid_account_ref.sql`.
+
+- **Ręczne „opłacony” ustępuje przelewowi (dokumenty spoza KSeF).** Wcześniej dokument oznaczony ręcznie jako opłacony był dla
+  wyciągu „już rozliczony” — nie dało się dopiąć przelewu, a „Dlaczego bez dokumentu” pisało, że wszystkie dokumenty są rozliczone.
+  Teraz saldo do powiązania = kwota − przelewy z wyciągu; przy powiązaniu kwota oznaczona ręcznie zmniejsza się o nadwyżkę
+  (jak przy fakturach KSeF), powód „Zastąpiono ręczne oznaczenie…” trafia do podstawy dopasowania.
+- **Numer konta u sprzedawcy** (`external_invoices.seller_account_ref`): pole „Numer konta u sprzedawcy” w dokumencie spoza
+  KSeF (CRM, Mac). Uzupełnia się samo przy powiązaniu płatności Google Ads („GOOGLE *ADS 9701871913” → 970-187-1913,
+  `private.bank_account_ref_from_text`); migracja uzupełnia dokumenty już powiązane. Dokument z numerem z tytułu płatności jest
+  na górze kandydatów (`get_bank_match_candidates`), a „Dlaczego bez dokumentu” go wskazuje (`account_doc`) — także fakturę
+  zbiorczą za miesiąc, którą rozlicza kilka płatności.
+- **„Dlaczego bez dokumentu”**: nowe fakty `party_manual` (dokument kontrahenta oznaczony ręcznie bez przelewu — „to pewnie ta
+  płatność”) i `account_doc`; zdania w `bankUnmatchedReasons.ts` (CRM, Mac, PDF).
+- **Rodzaj powiązania** (`bankLinkKind.ts`): 1 do 1, dokument zbiorczy (np. faktura Google Ads 51,07 = 35,00 + 16,07),
+  płatność zbiorcza (np. Allegro 179,85 = 109,90 + 69,95), rozliczenie mieszane, częściowe — z rozbiciem kwot, brakami,
+  kwotą oznaczoną ręcznie i sposobem powiązania. CRM: dopisek przy dokumencie w „Rozliczeniu” (podpowiedź z rozbiciem i podstawą
+  dopasowania), sekcja „Rodzaj powiązania” w „Szczegółach płatności”; Mac: „Powiązanie: …” z rozwinięciem w inspektorze.
+- **Okno „Dopasuj dokument do płatności”**: przy płatności dopasowanej częściowo nagłówek „dopasowana częściowo: X z Y,
+  zostało Z”, lista dokumentów już przypisanych do tej płatności i stan „Dopasowana do tej płatności” przy dokumencie.
+
+Testy: `tests/bank-link-kind.test.mts`, `tests/bank-unmatched-account.test.mts`.

@@ -543,7 +543,7 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **Sztyca w subwooferze** — głośnik stojący w stosie na podłodze ma w panelu „Sztyca w gnieździe na wierzchu (M20 / 35 mm)”: włącznik i długość sztycy nad wierzchem górnej skrzyni (`params.pole`, m). Bryła to sztyca Gravity z magazynu: do 1,40 m SP 2332 B (z nakrętką M20), dłuższa TLS P 431 (z tuleją) — te same bryły co w statywie Gravity (u416); od 1,40 do 1,43 m i poza 0,82–2,40 m panel ostrzega, że takiej długości nie ustawi żadna sztyca Gravity. Gniazdo na środku wierzchu (900-LFC: Ø 35 mm z gwintem M20 w wersji europejskiej, karta Meyer Sound; RCF SUB 8004-AS: M20). Wierzch stosu: 900-LFC z olinowania (też na wózku MCF-900), gotowy model (n − 1) × wysokość z karty + model, inne — n × karta.
 - **Głośnik na końcu sztycy** — postaw go przy subwooferze, zaznacz oba i kliknij ikonę łączenia (szybkie łączenie, u425): głośnik staje spodem na wierzchu sztycy, w jej osi, i oba są w jednej grupie. Przy zmianie długości sztycy, liczby skrzyń albo położenia subwoofera głośnik na sztycy idzie razem z nią (`poleRiders` / `movePoleRiders`; ta sama grupa, ±2 cm od osi i od wierzchu).
 - **LINA na jarzmie MYA-MINA/LINA** (`params.hardware = "mya"`) — podwieszone do trzech LINA (wysokość elementu — wierzch płytki jarzma z otworem ½″ na zacisk, sworzeń 412,4 mm niżej) albo na sztycy do dwóch (jarzmo odwrócone na adapterze 35 mm, sworzeń 505,2 mm nad wierzchem sztycy). Sworzeń 10,6 mm przed środkiem LINA: przy jednej skrzyni w jej środku, przy dwóch 107,7 mm nad środkiem dolnej (płytka MPA-2), przy trzech w środkowej (MPA-3). „Pochylenie” obraca skrzynie wokół sworznia, jarzmo zostaje pionowo; Meyer Sound: podwieszone — uptilt do 30°, downtilt do 90°, na sztycy — downtilt do 30°, uptilt do 90° (poza zakresem ostrzeżenie).
-- **LINA na uchwycie U MUB-MINA/LINA** (`params.hardware = "mub"`, tylko na podłożu i na statywie) — do dwóch LINA; „Na sztycy (adapter 35 mm pod uchwytem)” (`pole_mount`, domyślnie tak) — wysokość elementu to wierzch sztycy, bez adaptera — spód uchwytu na podłożu. Spód LINA 18,5 mm nad spodem płyty uchwytu, oś sztycy 14,2 mm przed środkiem LINA; pochylenie wokół tylnej śruby uchwytu, uchwyt zostaje poziomo. Meyer Sound: jedna LINA od −10° do +20°, kilka — tylko 0°, +5° albo +10° (uptilt; w panelu wybór z otworów uchwytu).
+- **LINA na uchwycie U MUB-MINA/LINA** (`params.hardware = "mub"`, na podłożu i na statywie; od u537 także podwieszony — niżej) — do dwóch LINA; „Na sztycy (adapter 35 mm pod uchwytem)” (`pole_mount`, domyślnie tak) — wysokość elementu to wierzch sztycy, bez adaptera — spód uchwytu na podłożu. Spód LINA 18,5 mm nad spodem płyty uchwytu, oś sztycy 14,2 mm przed środkiem LINA; pochylenie wokół tylnej śruby uchwytu, uchwyt zostaje poziomo. Meyer Sound: jedna LINA od −10° do +20°, kilka — tylko 0°, +5° albo +10° (uptilt; w panelu wybór z otworów uchwytu).
 - **Wymiary** — z rysunku Meyer Sound „LINA 2D” (lina_2d.dwg, cale, przeczytany LibreDWG): jarzmo 572 × 444 mm z rury 25,4 × 50,8 mm, płytka górna 158,75 × 101,6 × 4,75 mm, płytki ramion 63,5 mm z dołem po łuku, płytki MPA-2 (146 × 88 mm) i MPA-3 (151 × 172 mm), uchwyt U 480,5 × 152,4 mm z bokami do 108,7 mm, adapter na sztycę 179 × 110 × 92,8 mm; położenie sworznia, osi sztycy i skrzyń — ze złożeń na tym rysunku (x1, x2, x3 podwieszone, x1 i x2 na sztycy, uchwyt U x2 na sztycy). Limity i masy (jarzmo 5,85 kg, uchwyt 2,63 kg) — „QuickFly Rigging” (docs.meyersound.com). Skrzynie na GuideALinks przy 0° (kątów między skrzyniami na jarzmie i uchwycie Meyer Sound nie podaje).
 - **Pliki wizualizatora i MAPP 3D** — części „Jarzmo MYA-MINA/LINA”, „Płytki MPA-2/MPA-3-MINA/LINA”, „Uchwyt MUB-MINA/LINA”, „Adapter na sztycę 35 mm” i „Sztyca Gravity SP 2332 B / TLS P 431” (GLB, widoki, USDZ, MVR — bez pozycji magazynu). W MAPP 3D skrzynie na uchwycie idą osobno (Individual Loudspeaker): punkt odniesienia — przód skrzyni po obrocie wokół osi uchwytu, pochylenie = pochylenie elementu; uchwytu w MAPP 3D nie sprawdzono (nie ma go w żadnym projekcie MAPP 3D z wizualizatora).
 - **Pliki** — CRM: `visualizationMeyer.ts` (`MEYER_HARDWARE`, `meyerHardware`, `hardwareRig`, `meyerHardwareMeshes`), `visualizationScene.ts` (`speakerStackTop`, `speakerPole`, `poleRiders`, `movePoleRiders`, `linkAnchor`, sprawdzenie, `cadScene`), `visualizationStructures.ts` (`poleMeshes`, `gravityPoleFor`), `visualizationSolids.ts`, `VisualizationEditor.tsx` (`MeyerHardwareFields`, `SpeakerPolePanel`, `update`); Mac: `VisualizationMeyer.swift`, `VisualizationSpeakerStack.swift` (`ScenePole`), `VisualizationStructures.swift`, `VisualizationModels.swift`, `VisualizationEditorView.swift`, `VisualizationsStore.swift`; wizualizator: `meyer.py`, `geometry.py` (`speaker_pole`), `structures.py` (`pole_parts`), `export_mapp.py`, test `test_lina_hardware_and_sub_pole`.
@@ -1145,3 +1145,77 @@ strumień `light-live`, temat `light-desk`), `VisualizationLivePanel.swift`, nak
 - Capture nie wczytuje plików GDTF i nie pozwala budować własnych urządzeń. Typ, którego nie ma w bibliotece, trzeba przy imporcie zastąpić urządzeniem z biblioteki (także ogólnym, z biblioteki generycznej) albo zgłosić brak na library@capture.se. Wybrany zamiennik zapisujemy w katalogu (`capture.gdtf_manufacturer` / `capture.gdtf_name`, tryb: `capture.dmx_mode` / `capture.dmx_channels` — Capture czyta nazwę trybu i liczbę kanałów z GDTF w MVR).
 - „Anuluj” w oknie „Identyfikuj urządzenia” przerywa import — Capture pokazuje wtedy „Wczytywanie nie powiodło się”.
 - Od Capture 2025 ręczne identyfikacje z importu MVR są zapamiętywane, więc typ wskazany raz (np. K10) przy kolejnych importach dopasowuje się sam. Mavinci ma licencję Capture 2026 Solo (odblokowana 2026-12-05 na MacBooku; aplikacja to Capture 2026.1.8, choć w systemie nazywa się „Capture 2024”). Bez licencji Capture działa jako Demo (bez zapisu, sesja do 90 minut).
+
+## Uchwyt U MUB-MINA/LINA podwieszony (u537)
+
+LINA w ustawieniu „Podwieszony” ma teraz w „Uchwyt LINA” oprócz jarzma MYA także uchwyt U MUB-MINA/LINA (CRM, Mac, `meyer.py`). Uchwyt odwrócony —
+płyta na górze w punkcie elementu (wysokość = spód sufitu / konstrukcji), boki w dół, skrzynie pod nim; śruby w punktach górnej skrzyni (od jej
+wierzchu). Geometria to układ z podłoża odbity w pionie (`hardwareRig`: z → −z, pochylenie → −pochylenie), bryły `ubracket-hung`
+i `ubracket-hung-back`, rysunek z boku — uchwyt nad skrzynią, wiersz „Uchwyt U (podwieszony)”.
+
+Meyer Sound „QuickFly Rigging”: podwieszony uchwyt unosi do pięciu LINA, z kratownicy na obejmie (C-clamp) — do dwóch (powyżej dwóch
+ostrzeżenie, powyżej pięciu — drugie). Jedna LINA: szczelina z przodu (maksymalny downtilt) płynnie od 0° do −20°, szczelina z tyłu (obrócony,
+maksymalny uptilt) od +10° do −10° — razem od +10° do −20° (obrót uchwytu automatycznie przy pochyleniu w górę). Kilka LINA — tylko
++10°, 0°, −5°, −10° i −20° (otwory; szczeliny Meyer Sound nie zaleca przy kilku skrzyniach). Testy: `tests/meyer-mub-hung.test.mts`,
+`cad-service/tests/test_cad.py::test_mub_hung`.
+
+
+## Lista sprzętu z „Przelicz” → checklista eventu i kalkulacja (u538)
+
+- **Zapis przy „Przelicz”** — przeliczenie zapisuje w `visualizations.build.equipment` listę użytego sprzętu z magazynu (karta, nazwa,
+  sztuki, stan w magazynie w chwili przeliczenia — `sceneEquipmentCounts`, te same sztuki co „W scenie”: skrzynie, kabinety LED, odcinki
+  kratownicy, podesty, statywy, nakrycia, kompozycje) z zakresem: nazwa wizualizacji, obiekt i części sali. Panel wizualizacji
+  (CRM) pokazuje „Lista sprzętu (z „Przelicz”)” z datą i ostrzeżeniem, gdy scena zmieniła się od zapisu. Starsze przeliczenia —
+  lista z tabeli „Magazyn” wizualizatora (`build.summary.magazyn`). Logika: `src/lib/CRM/visualizations/visualizationEquipment.ts`.
+- **Event → Sprzęt → „Pobierz z wizualizacji”** (CRM i Mac) — okno z wizualizacjami eventu (przypiętymi wprost, przez ofertę eventu albo
+  zapytanie, z którego powstał), ich listami i ostrzeżeniem „scena zmieniona po ostatnim Przelicz”. Zaznaczone trafiają do sprzętu
+  eventu, czyli do checklisty: brakujące pozycje dochodzą, istniejące dostają co najmniej tyle sztuk, ile wymaga wizualizacja,
+  w granicach dostępności (braki — jak przy imporcie z kalkulacji, do rozwiązania na liście). Kilka wizualizacji (kilka sal) — sztuki się
+  sumują. Serwer: `eventEquipment.ts` (`visualizations`, `importVisualization`, wspólne `syncSelections` z importem z kalkulacji).
+- **Kalkulacja → „Z wizualizacji”** (CRM i Mac, kalkulacje eventu i zapytania) — ten sam wybór; sprzęt wchodzi jako pozycje z magazynu
+  (kategoria Sprzęt, źródło „warehouse”) z ceną wynajmu za dzień, poborem i wagą z karty, opisem „Z wizualizacji: …” i liczbą dni jak
+  większość sprzętu w kalkulacji. Pozycja, która już jest, dostaje tyle sztuk, ile wymaga wizualizacja (nie mniej niż ma) — ponowne
+  dodanie nie dubluje. Przed dodaniem edytor zapisuje zmiany. Serwer: `eventCalculations.ts` (`visualizations`, `importVisualization`).
+  Zaakceptowana kalkulacja i tak trafia do sprzętu eventu przez „Importuj z kalkulacji”.
+- Testy: `tests/visualization-equipment.test.mts`.
+
+## Podkładka transparentna i kolor kulek (u539)
+
+W nakryciu stołu podkładka pod talerz ma dwa nowe ustawienia (CRM, Mac, wizualizator `tableware.py`):
+- **Transparentna** (`charger_clear`) — półprzezroczyste szkło akrylowe (`#e3ecf0`, krycie 35%); kolor podkładki wtedy znika z panelu.
+- **Kolor kulek** (`charger_bead_color`) przy wyglądzie „Z kulkami na rancie” — kulki są osobną częścią (rola `bead`); domyślnie czarne.
+
+Wybór karty z magazynu ustawia to z nazwy (`chargerFromCard`):
+- kolor tuż przy słowie „kulki” / „perły” to kolor kulek („Podstawka plastikowa pod talerz – czarne kulki” → złota z czarnymi kulkami);
+- „transparentna”, „przezroczysta”, „akryl” → podkładka transparentna („… transparentna – złote kulki” → transparentna ze złotymi kulkami).
+
+Zapis w MVR / GLB — kulki osobnym kolorem, podkładka transparentna z kanałem alfa. Test `test_charger_beads_and_clear`.
+
+## Bufet: bemary jak bemary, ekspres do kawy, szklanki, patery z ciastem (u540)
+
+Stół bufetowy (CRM, Mac, wizualizator, Mavinci LIVE) ma bryły z wymiarów typowych wyrobów HoReCa zamiast prostopadłościanów:
+- **bemar prostokątny GN 1/1**: 630 × 360 mm, wys. 310 mm — stelaż na nóżkach, wanna, pojemnik GN z rantem, pokrywa łukowa
+  z czarnym uchwytem, dwa palniki;
+- **bemar okrągły**: Ø 460 mm, wys. 310 mm — trzy nóżki, wanna, pokrywa kopułowa z gałką, palnik;
+- **ekspres do kawy** (pole „Ekspres do kawy”, `coffee`): ekspres automatyczny jak Jura GIGA X8 Professional, 320 × 420 × 600 mm —
+  obudowa, ekran, wylewka, ociekacz, pojemnik na ziarna i dwie filiżanki; przodem w +x elementu;
+- **szklanki** (`glasses`, 0–60): szklanka Krosno Pure 300 ml, rzędy co 85 mm w poprzek blatu;
+- **patery z ciastem** (`cakes`, 0–8): patera Ø 320 mm na nóżce z ciastem Ø 220 mm (biszkopt i polewa).
+
+Układ wzdłuż blatu (`buffetLayout`): ekspres, szklanki, bemary, patery — w równych odstępach. Gdy się nie mieszczą
+(94% długości), wszystkie bryły maleją jednakowo, jak wcześniej bemary przy krótkim bufecie. Do wizualizatora wyposażenie idzie jako
+`prop` z `params.ware` (`tableware.buffet_ware_mesh`). Testy: `test_buffet_ware`.
+
+## Linia odniesienia: warstwa „Linia”, widoczna i przeciągana na widoku (u541)
+
+- **Warstwa „Linia”** na pasku widoku (obok „Prąd”, „Światła”, „Predykcja”) — włącza i wyłącza linię odniesienia (zapamiętane w przeglądarce
+  / na Macu). Włączona bez linii — od razu wskazanie miejsca: kliknięcie przy ścianie (do 1,5 m) kładzie linię na ścianie, kliknięcie gdzie
+  indziej — linię 4 m równoległą do frontu sceny (prostopadłą do osi symetrii, sala w stronę widowni).
+- **Widoczna:** pas ok. 6 cm (turkusowy), strzałka w stronę sali i podpis „Linia odniesienia”. Zaznaczona — złota, z okręgami na końcach.
+- **Kliknięcie linii** zaznacza ją (zaznaczona linia ma pierwszeństwo przed elementami; niezaznaczona — gdy pod kursorem nie ma elementu).
+  Przeciągnięcie — przesunięcie równoległe co 5 cm (Alt / ⌥ — 1 mm); przeciągnięcie końca — obrót i długość (Shift — kierunek co 15°,
+  podpowiedź „Linia: X m, kierunek Y°”). Klawisze: Esc — odznacz, Delete / ⌫ — usuń, ↑ ↓ — przesuń o 5 cm (Shift — 1 cm).
+- **Panel linii** (nad widokiem w CRM, w inspektorze na Macu): kierunek [°], długość [m], „Przesuń w stronę sali” −5 / +5 / +50 cm,
+  „Odwróć stronę sali”, „Do ściany”, „Usuń linię”, „Gotowe”. W panelu „Sala” — „Edytuj na widoku”.
+- Kod: `referenceShifted`, `referenceWithEnd`, `referenceRotated`, `referenceScaled`, `referenceFlipped`, `referenceThrough`,
+  `referenceSegmentDistance` (`visualizationScene.ts`) = `SceneReferenceLine` (`VisualizationModels.swift`). Zapis bez zmian (`scene.reference`).

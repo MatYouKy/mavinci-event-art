@@ -106,6 +106,8 @@ struct MeyerHardwareRig {
     let adapter: Bool
     var reversed = false
     var bolts: [SIMD2<Double>] = []
+    /// Uchwyt U podwieszony (u537): płyta na górze w `item.z`, skrzynie pod nim — układ z podłoża odbity w pionie.
+    var hung = false
 }
 
 enum SceneMeyer {
@@ -176,7 +178,8 @@ enum SceneMeyer {
     // skrzyniach (na dolnej), MPA-3 przy jednej i trzech (na środkowej). Uchwyt U MUB-MINA/LINA (PN 40.207.030.01, 2,63 kg) — na
     // podłożu albo na sztycy do 2 LINA; jedna LINA w ustawieniu maksymalnego uptiltu (szczelina z przodu) płynnie od 0° do +20°,
     // w ustawieniu maksymalnego downtiltu (uchwyt obrócony o 180°, szczelina z tyłu) od +10° do −10°; dwie — tylko 0°, +5°, +10° w obu
-    // ustawieniach (u444). Na sztycę — adapter 35 mm.
+    // ustawieniach (u444). Na sztycę — adapter 35 mm. Od u537 uchwyt U także podwieszony (odbity w pionie, płyta na górze): do 5 LINA
+    // (z kratownicy na obejmie 2), jedna od +10° do −20°, kilka — +10°, 0°, −5°, −10°, −20°.
     // Źródła: Meyer Sound „QuickFly Rigging” i rysunek „LINA 2D” (lina_2d.dwg): wymiary, położenie osi obrotu względem skrzyń.
     static let hardwareKinds: [(value: String, label: String, weight: Double)] = [
         ("mya", "Jarzmo MYA-MINA/LINA", 5.85), ("mub", "Uchwyt MUB-MINA/LINA", 2.63),
@@ -185,6 +188,9 @@ enum SceneMeyer {
     static let myaFlownTilt = (-30.0, 90.0), myaPoleTilt = (-90.0, 30.0)
     static let mubSingleTilt = (-20.0, 10.0)
     static let mubMultiTilt: [Double] = [0, -5, -10]
+    static let mubFlownMax = 5, mubTrussMax = 2
+    static let mubFlownSingleTilt = (-10.0, 20.0)
+    static let mubFlownMultiTilt: [Double] = [-10, 0, 5, 10, 20]
     /// Adapter na sztycę 35 mm pod jarzmem albo uchwytem U (rysunek LINA 2D: 179 × 110 × 92,8 mm).
     static let poleAdapter = (label: "Adapter na sztycę 35 mm", height: 0.0928, halfX: 0.055, halfY: 0.0895)
     // Jarzmo (początek w osi obrotu, z w górę — podwieszone): rura 25,4 × 50,8 mm, płytka górna 158,75 × 101,6 × 4,75 mm (wierzch —
@@ -211,12 +217,10 @@ enum SceneMeyer {
     ]
     private static let mpaY = (0.2575, 0.2605)
 
-    /// Uchwyt LINA z parametrów (`hardware`); MUB tylko na podłożu i na sztycy (statywie), inne modele — `nil`.
+    /// Uchwyt LINA z parametrów (`hardware`): jarzmo MYA albo uchwyt U MUB (od u537 też podwieszony); inne modele — `nil`.
     static func hardware(_ item: SceneItem, _ model: MeyerModel?) -> String? {
         guard model == .lina, let value = item.params["hardware"]?.string else { return nil }
-        if value == "mya" { return "mya" }
-        if value == "mub" && (item.params["stack"]?.string ?? "ground") != "flown" { return "mub" }
-        return nil
+        return value == "mya" || value == "mub" ? value : nil
     }
 
     static func hardwareLabel(_ kind: String) -> String { hardwareKinds.first(where: { $0.value == kind })?.label ?? kind }
@@ -238,8 +242,9 @@ enum SceneMeyer {
         let flown = stack == "flown"
         let t = item.tilt
         var warnings: [String] = []
-        // Skrzynia na uchwycie: MUB — dolna, MYA — z płytką MPA (przy dwóch dolna, przy jednej i trzech środkowa).
-        let ref = hardwareRef(kind, count)
+        // Skrzynia na uchwycie: MUB — dolna (podwieszony, u537 — górna), MYA — z płytką MPA (przy dwóch dolna, przy jednej i trzech środkowa).
+        let hung = kind == "mub" && flown
+        let ref = hardwareRef(kind, count, flown: flown)
         // Kolumna od góry na GuideALinks z kątami między skrzyniami (u444, tylny łącznik); kąt ustawia wiersz skrzyni dalszej
         // od uchwytu. Potem obrót całej kolumny tak, żeby skrzynia na uchwycie stała przy 0°.
         var raw: [MeyerPose] = [MeyerPose(x: 0, z: 0, a: 0)]
@@ -286,25 +291,44 @@ enum SceneMeyer {
             // Śruby skrzyni: tylna w otworze osi szczeliny, przednia na dole szczeliny. W górę albo 0° — szczelina z przodu: jedna LINA
             // wokół tylnej śruby, dwie — wokół przedniej (otwory tylne 0°, +5°, +10°); w dół — uchwyt obrócony o 180°, przednia śruba
             // skrzyni w przednim otworze osi szczeliny, obrót wokół niej.
+            // Podwieszony (u537): ten sam układ odbity w pionie (z → −z, pochylenie → −pochylenie), wynik odbity z powrotem
+            // (obrót wokół odbitej osi o −kąt = obrót o kąt).
+            let m: Double = hung ? -1 : 1
             base = lift
-            let bottom = column[ref]
+            let bottom = MeyerPose(x: column[ref].x, z: m * column[ref].z, a: 0)
             let rear = SIMD2(uBoltX + uAxisX, uBoltZ - uLift), fore = SIMD2(uSlotX + uAxisX, uSlotZ - uLift)
-            reversed = t > 1e-9
+            reversed = m * t > 1e-9
             let zero: SIMD2<Double>
+            let axis: SIMD2<Double>
             if reversed {
-                pivot = SIMD2(-uBoltX, base + uBoltZ)
-                zero = pivot - fore
+                axis = SIMD2(-uBoltX, base + uBoltZ)
+                zero = axis - fore
             } else {
                 zero = SIMD2(-uAxisX, base + uLift)
-                pivot = zero + (count > 1 ? fore : rear)
+                axis = zero + (count > 1 ? fore : rear)
             }
-            shift = SIMD2(zero.x - bottom.x, zero.y + hh - bottom.z)
-            inserts = [rear, fore].map { SIMD2(bottom.x + $0.x, bottom.z - hh + $0.y) }
-            if count > mubMax { warnings.append("Na uchwycie MUB-MINA/LINA stoją najwyżej \(mubMax) LINA (Meyer Sound).") }
-            if count > 1 && !mubMultiTilt.contains(where: { abs($0 - t) < 1e-6 }) {
-                warnings.append("Dwie LINA na uchwycie MUB-MINA/LINA: Meyer Sound podaje tylko 0°, +5° i +10° (w obu ustawieniach uchwytu).")
-            } else if count == 1 && (t < mubSingleTilt.0 - 1e-9 || t > mubSingleTilt.1 + 1e-9) {
-                warnings.append("Jedna LINA na uchwycie MUB-MINA/LINA: od −10° do +20° (Meyer Sound).")
+            let flip = SIMD2<Double>(1, m)
+            pivot = axis * flip
+            shift = SIMD2(zero.x - bottom.x, zero.y + hh - bottom.z) * flip
+            inserts = [rear, fore].map { SIMD2(bottom.x + $0.x, bottom.z - hh + $0.y) * flip }
+            if hung {
+                if count > mubFlownMax {
+                    warnings.append("Podwieszony uchwyt MUB-MINA/LINA unosi najwyżej \(mubFlownMax) LINA (Meyer Sound).")
+                } else if count > mubTrussMax {
+                    warnings.append("Z kratownicy na obejmie uchwyt MUB-MINA/LINA unosi najwyżej \(mubTrussMax) LINA — więcej tylko przy mocowaniu do konstrukcji (Meyer Sound).")
+                }
+                if count > 1 && !mubFlownMultiTilt.contains(where: { abs($0 - t) < 1e-6 }) {
+                    warnings.append("Kilka LINA na podwieszonym uchwycie MUB-MINA/LINA: Meyer Sound podaje tylko +10°, 0°, −5°, −10° i −20°.")
+                } else if count == 1 && (t < mubFlownSingleTilt.0 - 1e-9 || t > mubFlownSingleTilt.1 + 1e-9) {
+                    warnings.append("Jedna LINA na podwieszonym uchwycie MUB-MINA/LINA: od +10° do −20° (Meyer Sound).")
+                }
+            } else {
+                if count > mubMax { warnings.append("Na uchwycie MUB-MINA/LINA stoją najwyżej \(mubMax) LINA (Meyer Sound).") }
+                if count > 1 && !mubMultiTilt.contains(where: { abs($0 - t) < 1e-6 }) {
+                    warnings.append("Dwie LINA na uchwycie MUB-MINA/LINA: Meyer Sound podaje tylko 0°, +5° i +10° (w obu ustawieniach uchwytu).")
+                } else if count == 1 && (t < mubSingleTilt.0 - 1e-9 || t > mubSingleTilt.1 + 1e-9) {
+                    warnings.append("Jedna LINA na uchwycie MUB-MINA/LINA: od −10° do +20° (Meyer Sound).")
+                }
             }
         }
         let center = pivot
@@ -333,7 +357,7 @@ enum SceneMeyer {
         if adapter { zs.append(0) }
         let plate: (kind: String, pose: MeyerPose)? = plateKind.map { (kind: $0, pose: MeyerPose(x: pivot.x, z: pivot.y, a: t)) }
         let hw = MeyerHardwareRig(kind: kind, label: hardwareLabel(kind), pivot: pivot, inverted: kind == "mya" && !flown, base: base,
-                                  plate: plate, adapter: adapter, reversed: reversed, bolts: inserts.map(move))
+                                  plate: plate, adapter: adapter, reversed: reversed, bolts: inserts.map(move), hung: hung)
         return MeyerRig(model: cabinet.model, cabinet: cabinet, array: false, flown: flown, params: params, cabinets: cabinets, grid: nil,
                         caster: nil, rigging: false, links: moved, x0: xs.min() ?? 0, x1: xs.max() ?? 0,
                         half: max(cabinet.overall / 2, kind == "mya" ? yOuter + yKnobOut : uHalfY), z0: zs.min() ?? 0, z1: zs.max() ?? 0,
@@ -343,7 +367,10 @@ enum SceneMeyer {
     /// Siatki uchwytów LINA (jak `meyerHardwareMeshes` w CRM): `yoke` / `yoke-down` (jarzmo, początek w osi obrotu), `mpa2` / `mpa3`
     /// (płytki w osi obrotu, w układzie skrzyni), `ubracket` / `ubracket-back` (u444 — obrócony o 180°) i `adapter` (początek na spodzie
     /// w osi sztycy), `ubolt` (u444 — śruby uchwytu U, w osi śruby).
-    static let hardwareMeshKinds: Set<String> = ["yoke", "yoke-down", "mpa2", "mpa3", "ubracket", "ubracket-back", "ubolt", "adapter"]
+    /// Od u537 uchwyt U podwieszony (`ubracket-hung`, `ubracket-hung-back`) — odbity w pionie, początek na wierzchu płyty.
+    static let hardwareMeshKinds: Set<String> = [
+        "yoke", "yoke-down", "mpa2", "mpa3", "ubracket", "ubracket-back", "ubracket-hung", "ubracket-hung-back", "ubolt", "adapter",
+    ]
 
     private static func hardwareMeshes(_ kind: String) -> [MeyerMesh] {
         let parts = Parts("meyer:\(kind)")
@@ -377,10 +404,12 @@ enum SceneMeyer {
                 parts.of(colors.rig).prism(mpaOutline[kind] ?? [], min(a, b), max(a, b))
             }
             parts.of(colors.pin).cylinder(SIMD3(0, -mpaY.1 - 0.004, 0), SIMD3(0, mpaY.1 + 0.004, 0), 0.006, 10)
-        } else if kind == "ubracket" || kind == "ubracket-back" {
-            // Obrócony o 180° wokół osi sztycy (u444) — lustro w x (płyta symetryczna).
-            let outline = kind == "ubracket" ? uSide : uSide.reversed().map { SIMD2(-$0.x, $0.y) }
-            steel.box(-uHalf, uHalf, -uHalfY, uHalfY, 0, uPlate)
+        } else if kind.hasPrefix("ubracket") {
+            // Obrócony o 180° wokół osi sztycy (u444) — lustro w x (płyta symetryczna); podwieszony (u537) — dodatkowo lustro w z.
+            let back = kind.hasSuffix("-back"), hung = kind.hasPrefix("ubracket-hung")
+            var outline = back ? uSide.reversed().map { SIMD2(-$0.x, $0.y) } : uSide
+            if hung { outline = outline.reversed().map { SIMD2($0.x, -$0.y) } }
+            if hung { steel.box(-uHalf, uHalf, -uHalfY, uHalfY, -uPlate, 0) } else { steel.box(-uHalf, uHalf, -uHalfY, uHalfY, 0, uPlate) }
             for side in [1.0, -1.0] {
                 let a = side * uInner, b = side * uHalfY
                 steel.prism(outline, min(a, b), max(a, b))
@@ -411,7 +440,11 @@ enum SceneMeyer {
 
     /// Skrzynia na uchwycie (u444, jak `meyerHardwareRef` w CRM): MUB — dolna, MYA — z płytką MPA (przy dwóch dolna, przy jednej
     /// i trzech środkowa); od góry.
-    static func hardwareRef(_ kind: String, _ count: Int) -> Int { kind == "mub" ? count - 1 : count == 2 ? 1 : (count - 1) / 2 }
+    /// Podwieszony uchwyt U (u537) — górna.
+    static func hardwareRef(_ kind: String, _ count: Int, flown: Bool = false) -> Int {
+        if kind == "mub" { return flown ? 0 : count - 1 }
+        return count == 2 ? 1 : (count - 1) / 2
+    }
 
     /// Pochylenia do wyboru przy skrzyni na uchwycie (u444, jak `meyerHardwareTilts`) [°, + przód w dół], od uptiltu do downtiltu:
     /// MUB — dwie LINA 0°, +5°, +10°, jedna od +20° do −10° co 1°; MYA podwieszone od +30° do −90°, na sztycy od +90° do −30° — co 5°.
@@ -420,7 +453,11 @@ enum SceneMeyer {
         func range(_ lo: Double, _ hi: Double, _ step: Double) -> [Double] {
             (0...Int(((hi - lo) / step).rounded())).map { lo + Double($0) * step }
         }
-        if hw.kind == "mub" { return rig.cabinets.count > 1 ? mubMultiTilt.sorted() : range(mubSingleTilt.0, mubSingleTilt.1, 1) }
+        if hw.kind == "mub" {
+            if rig.cabinets.count > 1 { return (hw.hung ? mubFlownMultiTilt : mubMultiTilt).sorted() }
+            let span = hw.hung ? mubFlownSingleTilt : mubSingleTilt
+            return range(span.0, span.1, 1)
+        }
         let span = rig.flown ? myaFlownTilt : myaPoleTilt
         return range(span.0, span.1, 5)
     }
@@ -437,7 +474,8 @@ enum SceneMeyer {
         var out: [[SIMD2<Double>]] = []
         if hw.kind == "mub" {
             let outline = hw.reversed ? uSide.reversed().map { SIMD2(-$0.x, $0.y) } : uSide
-            out.append(outline.map { SIMD2($0.x, hw.base + $0.y) })
+            // Podwieszony (u537) — odbity w pionie: płyta na górze w zerze.
+            out.append(outline.map { SIMD2($0.x, hw.hung ? -$0.y : hw.base + $0.y) })
             for b in hw.bolts {
                 out.append((0..<8).map { i -> SIMD2<Double> in
                     let a = Double(i) * .pi / 4

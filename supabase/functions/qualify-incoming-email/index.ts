@@ -525,6 +525,8 @@ Deno.serve(async (req: Request) => {
               p_details: {
                 source_kind: "email_ai",
                 received_email_id: email.id,
+                // Kiedy klient wysłał wiadomość — „Wpłynęło” w lejku (`src/lib/CRM/inquiries/inquiryIntake.ts`).
+                source_message_date: email.received_date || null,
                 conversation_id: conversation.id,
                 contact_id: contact?.id || null,
                 organization_id: organization?.id || null,

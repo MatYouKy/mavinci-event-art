@@ -3,6 +3,8 @@ import {
   ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTabletLayout } from '../../hooks/useTabletLayout';
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing, borderRadius, typography, glow, ink, shade, tone } from '../../theme';
 import { inquiryEmployees, type InquiryUpdate } from '../../lib/inquiriesApi';
@@ -70,15 +72,53 @@ const NoticeContext = createContext<NoticeState>({ busy: null, toast: null });
  */
 export const NoticeScope = NoticeContext.Provider;
 
-/** Okno na środku ekranu (tablet) albo na całą szerokość (telefon). */
-export function Sheet({ visible, title, subtitle, onClose, children, footer, width = 600 }: {
-  visible: boolean; title: string; subtitle?: string; onClose: () => void; children: ReactNode; footer: ReactNode; width?: number;
+/**
+ * Okno na środku ekranu (tablet) albo na całą szerokość (telefon).
+ * `page` — formularz, którego nie zamyka przypadkowe stuknięcie obok (np. nowe zadanie): na telefonie osobny ekran na całą
+ * wysokość (wysuwa się od dołu, zamyka tylko „Anuluj” / krzyżyk / przycisk Wstecz), na tablecie okno bez zamykania tłem.
+ */
+export function Sheet({ visible, title, subtitle, onClose, children, footer, width = 600, page = false }: {
+  visible: boolean; title: string; subtitle?: string; onClose: () => void; children: ReactNode; footer: ReactNode; width?: number; page?: boolean;
 }) {
   const notice = useContext(NoticeContext);
+  const { tablet } = useTabletLayout();
+  const insets = useSafeAreaInsets();
+  if (page && !tablet) {
+    return (
+      <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose} supportedOrientations={['portrait', 'landscape']}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[kit.page, { paddingTop: insets.top + spacing.sm }]}>
+          <View style={kit.pageHeader}>
+            <View style={kit.flex}>
+              <Text style={kit.sheetTitle}>{title}</Text>
+              {subtitle ? <Text style={kit.muted} numberOfLines={2}>{subtitle}</Text> : null}
+            </View>
+            <TouchableOpacity onPress={onClose} hitSlop={10} style={kit.pageClose} accessibilityRole="button" accessibilityLabel="Zamknij">
+              <Feather name="x" size={22} color={colors.text.secondary} />
+            </TouchableOpacity>
+          </View>
+          <ScrollView style={kit.flex} contentContainerStyle={kit.pageBody} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+            {children}
+          </ScrollView>
+          {notice.toast?.error ? (
+            <View style={[kit.sheetError, kit.pageError]} accessibilityLiveRegion="polite">
+              <Feather name="alert-circle" size={16} color={colors.status.error} />
+              <Text style={[kit.text, kit.flex]}>{notice.toast.text}</Text>
+            </View>
+          ) : null}
+          <View style={[kit.sheetFooter, kit.pageFooter, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>{footer}</View>
+        </KeyboardAvoidingView>
+        {notice.busy ? (
+          <View style={kit.busy} pointerEvents="auto" accessibilityViewIsModal accessibilityLiveRegion="polite">
+            <View style={kit.busyCard}><ActivityIndicator color={colors.primary.gold} /><Text style={kit.text}>{notice.busy}</Text></View>
+          </View>
+        ) : null}
+      </Modal>
+    );
+  }
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} supportedOrientations={['portrait', 'landscape']}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={kit.sheetBackdrop}>
-        <TouchableOpacity style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Zamknij" />
+        {page ? null : <TouchableOpacity style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Zamknij" />}
         <View style={[kit.sheet, { maxWidth: width }]}>
           <Text style={kit.sheetTitle}>{title}</Text>
           {subtitle ? <Text style={kit.muted} numberOfLines={2}>{subtitle}</Text> : null}
@@ -504,6 +544,15 @@ export const kit = StyleSheet.create({
     width: '100%', maxHeight: '90%', gap: spacing.sm, padding: spacing.lg, borderRadius: borderRadius.xl, borderWidth: 1, borderColor: glow(0.1),
     backgroundColor: colors.background.elevated,
   },
+  page: { flex: 1, backgroundColor: colors.background.primary },
+  pageHeader: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: spacing.sm,
+    borderBottomWidth: 1, borderBottomColor: glow(0.08),
+  },
+  pageClose: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  pageBody: { gap: spacing.sm, padding: spacing.lg, paddingBottom: spacing.xl },
+  pageError: { marginHorizontal: spacing.lg },
+  pageFooter: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: glow(0.08), backgroundColor: colors.background.secondary },
   sheetTitle: { color: colors.text.primary, fontSize: typography.fontSizes.xl, fontWeight: typography.fontWeights.semibold },
   sheetScroll: { flexGrow: 0 },
   sheetBody: { gap: spacing.sm, paddingVertical: spacing.xs },

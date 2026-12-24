@@ -94,7 +94,10 @@ struct BankTx: Decodable, Identifiable {
         var open: Double
         var facts: String?
         var previewable: Bool
+        /// Rodzaj powiązania (u545, `bankLinkKind.ts`): 1 do 1, dokument zbiorczy, płatność zbiorcza, częściowe — z uzasadnieniem.
+        var link: Link?
         var id: String { matchId }
+        struct Link: Decodable { var kind: String; var label: String; var summary: String; var lines: [String] }
     }
     struct Personnel: Decodable, Identifiable {
         var id: String
@@ -437,6 +440,8 @@ struct BankPicker: Decodable {
         var counterparty: String?
         var title: String?
         var remaining: Double
+        /// Kwota już dopasowana do dokumentów (u545; `nil` — starszy serwer).
+        var allocated: Double?
     }
     struct Document: Decodable, Identifiable {
         var source: String
@@ -464,6 +469,9 @@ struct BankPicker: Decodable {
         var bankMatched: Double?
         var manualPaid: Double?
         var bankOpen: Double?
+        /// Ile tej płatności jest już przypisane do dokumentu (u545; 0 / `nil` — nie jest dopasowany do tej płatności).
+        var linkedHere: Double?
+        var isLinkedHere: Bool { (linkedHere ?? 0) > 0.009 }
         var key: String { "\(source):\(id)" }
         /// Kwota, do której porównujemy płatność: brakująca część, do zapłaty albo całość.
         var amountToMatch: Double { bankOpen ?? (outstanding != 0 ? outstanding : gross) }

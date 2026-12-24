@@ -34,7 +34,8 @@ import { sceneryMeshes, sceneryOf } from './visualizationScenery';
 import { personMeshes, personOf } from './visualizationPeople';
 import { rollScreenImage, rollScreenMeshes, rollScreenOf } from './visualizationRollScreen';
 import {
-  TABLE_WARE, chairMeshes, drapeMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, wreathMeshes, wreathSpots, type TableDressing,
+  TABLE_WARE, buffetLayout, buffetWareMeshes, chairMeshes, drapeMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, wreathMeshes,
+  wreathSpots, type TableDressing,
 } from './visualizationTableware';
 
 // Wysokość stołu, powierzchnia pod punktem i spód statywu (u445) — w `visualizationScene.ts` (paczka do wizualizatora), tu dla zgodności.
@@ -75,7 +76,6 @@ const num = (value: unknown, fallback: number) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
-const DISH = '#b8bec6';
 /** Podest jak w magazynie (jak `deck_mesh` w wizualizatorze): rama aluminiowa, w niej sklejka antypoślizgowa, nogi pod narożnikami. */
 export const DECK_FRAME = '#a7abb1';
 export const DECK_TOP = '#3b2f27';
@@ -366,13 +366,9 @@ export function sceneItemSolids(
       const width = num(p.width, 0.8);
       const height = num(p.height, 0.9);
       add('box', 0, 0, height / 2, width, length, height, CLOTH);
-      const dishes = Math.max(0, Math.round(num(p.dishes, 0)));
-      const round = p.dish_shape === 'round';
-      for (let k = 0; k < dishes; k++) {
-        const w = Math.min(round ? 0.45 : 0.55, (length / dishes) * 0.9);
-        const ly = -length / 2 + ((k + 0.5) * length) / dishes;
-        add(round ? 'cylinder' : 'box', 0, ly, height + 0.15, round ? w : 0.35, w, 0.3, DISH);
-      }
+      // Bemary, ekspres do kawy, szklanki i patery z ciastem (u540) — bryły z `visualizationTableware.ts`, kolory z ról.
+      const dress = tableDressing({});
+      for (const slot of buffetLayout(p)) tableware(buffetWareMeshes(slot.ware, slot.scale, slot.count, slot.cols), dress, 0, slot.ly, height, 0);
       break;
     }
     case 'seating': {
@@ -580,7 +576,7 @@ function meyerSolids(item: SceneItem, rig: MeyerRig, out: SceneSolid[], cabinets
       }
     };
     if (hw.kind === 'mya') piece(hw.inverted ? 'yoke-down' : 'yoke', hw.pivot[0], hw.pivot[1], 0);
-    else piece(hw.reversed ? 'ubracket-back' : 'ubracket', 0, hw.base, 0);
+    else piece(`ubracket${hw.hung ? '-hung' : ''}${hw.reversed ? '-back' : ''}` as MeyerHardwareMesh, 0, hw.base, 0);
     // Śruby uchwytu U w punktach dolnej skrzyni (u444).
     for (const [x, z] of hw.bolts) piece('ubolt', x, z, 0);
     if (hw.plate) piece(hw.plate.kind, hw.plate.pose.x, hw.plate.pose.z, hw.plate.pose.a);

@@ -1322,6 +1322,21 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         part(item.name, np.eye(4), key, color=COLORS["dance_floor"])
         return out
 
+    # Wyposażenie bufetu z CRM (u540, ``tableware.py``): bemar prostokątny / okrągły, ekspres do kawy, szklanki, patera z ciastem —
+    # bryła jak w edytorze, dołem na blacie (wysokość elementu), w skali z CRM (przepełniony bufet — mniejsze naczynia).
+    ware = p.get("ware")
+    if ware is not None:
+        if ware not in tableware.BUFFET_WARES:
+            raise ValueError(f"{item.name}: wyposażenie bufetu musi być jednym z {', '.join(tableware.BUFFET_WARES)}.")
+        scale = _num(p.get("scale", 1.0), "scale")
+        count = int(_num(p.get("count", 0), "count"))
+        cols = int(_num(p.get("cols", 1), "cols"))
+        if not 0.05 <= scale <= 1.0 or not 0 <= count <= 60 or not 1 <= cols <= 6:
+            raise ValueError(f"{item.name}: nieprawidłowe wyposażenie bufetu (skala 0,05–1, szklanki 0–60, kolumny 1–6).")
+        key = geo.register(_key("ware", ware, scale, count, cols), lambda: tableware.buffet_ware_mesh(ware, scale, count, cols))
+        part(item.name, np.eye(4), key, color=COLORS["prop"])
+        return out
+
     # prop: wymiary z katalogu albo z params["size"] (element bez powiązania z magazynem); model z karty, gotowy model z pliku
     # CAD producenta (telewizor Sony FW-85BZ40L, u417 — dołem na wysokości elementu) albo prostopadłościan
     s = entry.size_m if entry else p.get("size", {"w": 0.5, "d": 0.5, "h": 0.5})

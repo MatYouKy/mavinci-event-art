@@ -26,6 +26,11 @@ export type UnmatchedDocumentFact = {
   settled?: boolean | null;
   /** Oznaczony ręcznie jako opłacony, bez potwierdzenia w wyciągu. */
   manual?: boolean | null;
+  /** Kwota oznaczona ręcznie jako zapłacona i kwota potwierdzona przelewami (u545). */
+  manual_paid?: number | string | null;
+  bank_paid?: number | string | null;
+  /** Numer konta u sprzedawcy (np. Google Ads 970-187-1913), który jest w tytule płatności (u545). */
+  ref?: string | null;
 };
 
 /** Wiersz `get_bank_unmatched_reasons`. */
@@ -43,6 +48,10 @@ export type UnmatchedReasonFacts = {
   same_amount?: UnmatchedDocumentFact | null;
   same_amount_count?: number | string | null;
   needs_review?: UnmatchedDocumentFact | null;
+  /** Dokument tego kontrahenta oznaczony ręcznie jako opłacony, bez przelewu z wyciągu (u545). */
+  party_manual?: UnmatchedDocumentFact | null;
+  /** Dokument spoza KSeF z numerem konta u sprzedawcy z tytułu płatności — np. faktura zbiorcza za miesiąc (u545). */
+  account_doc?: UnmatchedDocumentFact | null;
 };
 
 /** Płatność z uzgodnienia miesiąca (pola wspólne dla `ReconciliationTransaction` i wiersza bazy). */
@@ -187,7 +196,22 @@ export function unmatchedReasons(tx: UnmatchedTransaction, facts: UnmatchedReaso
     lines.push(`${capitalize(documentLabel(review))} od ${unmatchedPartyName(review.party) || name} (${money(review.due, review.currency)}) ma stan „częściowo opłacony” bez kwoty zapłaty — uzgodnienie go pomija. Uzupełnij kwotę zapłaconą w dokumentach spoza KSeF.`);
   }
 
+  // Numer konta u sprzedawcy z tytułu płatności (u545) — najpewniejsza wskazówka, także dla faktury zbiorczej za miesiąc.
+  const account = facts.account_doc;
+  if (account) {
+    const open = number(account.open ?? account.due);
+    const paid = number(account.bank_paid);
+    const fits = Math.abs(open - remaining) <= 0.01 ? 'pokrywa resztę dokumentu' : open > remaining + 0.01
+      ? `to część dokumentu (po niej zostanie ${money(open - remaining, account.currency)})`
+      : `dokument ma do rozliczenia tylko ${money(open, account.currency)}`;
+    lines.push(`Numer konta u sprzedawcy ${account.ref || ''} z tytułu płatności ma ${documentLabel(account)} od ${unmatchedPartyName(account.party) || name || 'sprzedawcy'} (${money(account.due, account.currency)}${paid > 0.009 ? `, już rozliczone przelewami ${money(paid, account.currency)}` : ''}). Ta płatność ${fits} — przypisz ${pick(account, 'ją', 'go')} („Wybierz dokument”)${open > remaining + 0.01 ? '; dokument zbiorczy za miesiąc rozlicza się kilkoma płatnościami' : ''}.`.replace(/ {2,}/g, ' '));
+  }
+
   const exact = facts.party_exact;
+  const manualDoc = !exact ? facts.party_manual : null;
+  if (manualDoc && (!account || account.id !== manualDoc.id)) {
+    lines.push(`${capitalize(documentLabel(manualDoc))} od ${unmatchedPartyName(manualDoc.party) || name} (${money(manualDoc.due, manualDoc.currency)}) jest ${pick(manualDoc, 'oznaczona', 'oznaczony')} ręcznie jako ${pick(manualDoc, 'opłacona', 'opłacony')}, ale bez przelewu z wyciągu — to pewnie ta płatność (albo jej część). Przypisz ${pick(manualDoc, 'ją', 'go')} („Wybierz dokument”): przelew zastąpi ręczne oznaczenie.`);
+  }
   if (exact) {
     const label = documentLabel(exact);
     const party = unmatchedPartyName(exact.party) || name;
@@ -214,6 +238,8 @@ export function unmatchedReasons(tx: UnmatchedTransaction, facts: UnmatchedReaso
     } else {
       lines.push(`Od ${from} ${open === 1 ? 'jest jeden otwarty dokument, ale na inną kwotę' : `są otwarte dokumenty (${open}), ale żaden na tę kwotę`}.`);
     }
+  } else if (manualDoc || account) {
+    // Dokument opisany wyżej (numer konta albo ręczne „opłacony”).
   } else if (total > 0) {
     lines.push(total === 1
       ? `Jedyny dokument od ${name || 'tego kontrahenta'} w systemie jest już rozliczony — dokumentu za tę płatność jeszcze nie ma.`
@@ -225,7 +251,7 @@ export function unmatchedReasons(tx: UnmatchedTransaction, facts: UnmatchedReaso
   } else if (!review) {
     lines.push('Nie rozpoznano kontrahenta w opisie płatności — w systemie nie ma dokumentu, który by do niej pasował.');
   }
-  if (!credit && !exact && open === 0 && !review) {
+  if (!credit && !exact && open === 0 && !review && !manualDoc && !account) {
     lines.push('Jeśli sprzedawca nie wysyła faktur do KSeF (np. zagraniczny serwis), pobierz fakturę z konta u sprzedawcy i dodaj ją jako dokument spoza KSeF; faktura krajowa pojawi się po synchronizacji z KSeF.');
   }
 

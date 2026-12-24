@@ -126,6 +126,8 @@ export default function BankTransactionDocumentPickerModal({
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [sortOrder, setSortOrder] = useState<PickerSort>('match');
+  /** Dokumenty już dopasowane do tej płatności i kwota z tej płatności (u545) — płatność zbiorcza / częściowo dopasowana. */
+  const [linkedHere, setLinkedHere] = useState<Map<string, number>>(new Map());
   const remainingAmount = Math.max(
     Math.abs(Number(transaction.amount || 0)) - Number(transaction.allocated_amount || 0),
     0,
@@ -166,6 +168,14 @@ export default function BankTransactionDocumentPickerModal({
           if (page.length < pageSize) break;
         }
         if (cancelled) return;
+        const { data: linkedRows } = await supabase.from('bank_transaction_invoice_matches')
+          .select('document_source,invoice_id,ksef_invoice_id,external_invoice_id,amount').eq('bank_transaction_id', transaction.id);
+        const linked = new Map<string, number>();
+        for (const m of (linkedRows || []) as Array<Record<string, string | number | null>>) {
+          const key = `${m.document_source}:${m.invoice_id || m.ksef_invoice_id || m.external_invoice_id}`;
+          linked.set(key, (linked.get(key) || 0) + Number(m.amount || 0));
+        }
+        if (!cancelled) setLinkedHere(linked);
         const [kinds, payroll] = await Promise.all([
           loadExternalDocumentKinds(
             supabase,
@@ -213,6 +223,10 @@ export default function BankTransactionDocumentPickerModal({
     if (exceptionDocument) exceptionNoteRef.current?.focus();
   }, [exceptionDocument]);
 
+  const linkedDocuments = useMemo(
+    () => documents.filter((document) => (linkedHere.get(`${document.document_source}:${document.document_id}`) || 0) > 0.009),
+    [documents, linkedHere],
+  );
   const visibleDocuments = useMemo(() => {
     const normalizedSearch = search.trim().toLocaleLowerCase('pl-PL');
     const numericSearch = Number(normalizedSearch.replace(/\s/g, '').replace(',', '.'));
@@ -403,7 +417,9 @@ export default function BankTransactionDocumentPickerModal({
           <div>
             <h3 className="text-lg font-medium text-[#e5e4e2]">Dopasuj dokument do płatności</h3>
             <p className="mt-1 text-xs text-[#e5e4e2]/50">
-              {new Date(transaction.transaction_date).toLocaleDateString('pl-PL')} · {money(remainingAmount, transaction.currency)} do rozliczenia · {repairBrokenBankText(transaction.counterparty_name) || 'bez kontrahenta'}
+              {new Date(transaction.transaction_date).toLocaleDateString('pl-PL')} · {Number(transaction.allocated_amount || 0) > 0.009
+                ? `dopasowana częściowo: ${money(Number(transaction.allocated_amount), transaction.currency)} z ${money(Math.abs(Number(transaction.amount || 0)), transaction.currency)}, zostało ${money(remainingAmount, transaction.currency)}`
+                : `${money(remainingAmount, transaction.currency)} do rozliczenia`} · {repairBrokenBankText(transaction.counterparty_name) || 'bez kontrahenta'}
             </p>
           </div>
           <button type="button" onClick={onClose} disabled={Boolean(matchingId)} aria-label="Zamknij wybór dokumentu" className="rounded p-2 text-[#e5e4e2]/55 hover:bg-white/5 disabled:opacity-40">
@@ -493,6 +509,27 @@ export default function BankTransactionDocumentPickerModal({
               )}
             </div>
           ) : (
+            <>
+            {linkedDocuments.length > 0 && (
+              // Płatność zbiorcza (u545): już przypisane dokumenty i ile zostało do przypisania.
+              <div className="m-3 rounded-lg border border-sky-400/20 bg-sky-400/[0.06] px-3 py-2 text-xs text-sky-100">
+                <p className="font-medium">
+                  {remainingAmount > 0.009
+                    ? `Płatność dopasowana częściowo — ${money(Math.abs(Number(transaction.amount || 0)) - remainingAmount, transaction.currency)} z ${money(Math.abs(Number(transaction.amount || 0)), transaction.currency)}, zostało ${money(remainingAmount, transaction.currency)}`
+                    : 'Płatność dopasowana w całości'}
+                </p>
+                <ul className="mt-1 space-y-0.5 text-[#e5e4e2]/65">
+                  {linkedDocuments.map((document) => (
+                    <li key={`${document.document_source}:${document.document_id}`}>
+                      • {document.document_number || 'bez numeru'} · {repairBrokenBankText(document.counterparty_name) || '—'} · {money(linkedHere.get(`${document.document_source}:${document.document_id}`) || 0, transaction.currency)} z tej płatności
+                    </li>
+                  ))}
+                </ul>
+                {remainingAmount > 0.009 && (
+                  <p className="mt-1 text-[#e5e4e2]/55">Wybierz kolejny dokument na {money(remainingAmount, transaction.currency)} — jedna płatność może rozliczyć kilka dokumentów (płatność zbiorcza, np. zakupy od kilku sprzedawców na Allegro).</p>
+                )}
+              </div>
+            )}
             <table className="w-full min-w-[820px] table-fixed">
               <thead className="sticky top-0 z-10 bg-[#1c1f33] text-[10px] uppercase tracking-wide text-[#e5e4e2]/45">
                 <tr className="border-b border-white/10">
@@ -508,6 +545,7 @@ export default function BankTransactionDocumentPickerModal({
               <tbody>
                 {visibleDocuments.map((document) => {
                   const reason = blockingReason(document);
+                  const linkedAmount = linkedHere.get(`${document.document_source}:${document.document_id}`) || 0;
                   const cashReviewAvailable = canConfirmCashException(document);
                   const matchable = reason === null || cashReviewAvailable;
                   const paid = isPaid(document);
@@ -550,6 +588,9 @@ export default function BankTransactionDocumentPickerModal({
                         )}
                       </td>
                       <td className="px-3 py-2">
+                        {linkedAmount > 0.009 && (
+                          <span className="block text-green-300">Dopasowana do tej płatności<span className="block text-[10px] text-green-200/70">{money(linkedAmount, document.currency)} z tej płatności</span></span>
+                        )}
                         <span className={paid ? 'text-green-300' : 'text-amber-200'}>{paid ? 'Opłacona' : partiallyPaid ? 'Częściowo opłacona' : 'Nieopłacona'}</span>
                         {partiallyPaid && <span className="block text-[10px] text-[#e5e4e2]/55">pozostało {money(document.outstanding_amount, document.currency)}</span>}
                         {document.is_matched && !document.is_matchable && <span className="block text-[10px] text-[#e5e4e2]/35">już dopasowana</span>}
@@ -590,6 +631,7 @@ export default function BankTransactionDocumentPickerModal({
                 })}
               </tbody>
             </table>
+            </>
           )}
         </div>
       </div>

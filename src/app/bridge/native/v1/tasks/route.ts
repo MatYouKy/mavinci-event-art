@@ -3,6 +3,9 @@ import { nativeContext, nativeJson, nativeUnauthorized, readJson, type NativeCon
 import { activeTimer, canManageEventTasks, invalidateTasks, taskAccess, tasksItems, tasksState, tasksWidget, type TaskBoard } from '@/lib/native/tasks';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
 import { taskDueFromInput, taskDueParts } from '@/lib/CRM/tasks/taskDue';
+import {
+  addChecklistItem, deleteChecklistItem, loadChecklist, renameChecklistItem, saveChecklist, setChecklistItemDone,
+} from '@/lib/CRM/tasks/taskChecklist';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -20,6 +23,9 @@ export const maxDuration = 60;
  * (powiadomienie tylko dla dodanej osoby, nie dla siebie), `deleteAttachment` — usuń plik albo odlinkuj plik wydarzenia.
  * Wypisanie innej osoby: autor zadania, administrator, „Zadania — zarządzanie” albo zarządzający zadaniami wydarzenia (RLS
  * pozwala usunąć tylko własne przypisanie, więc zapis po sprawdzeniu uprawnień idzie kluczem serwera).
+ * Lista kontrolna (u536, `taskChecklist.ts`): `detail` zwraca `checklist`; `checklistSave` — cała lista z formularza zadania,
+ * `checklistAdd` / `checklistDone` / `checklistRename` / `checklistDelete` — pojedyncze zmiany na karcie zadania. Tokenem
+ * pracownika — punkt widzi i zmienia każdy, kto widzi zadanie (RLS).
  */
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -100,10 +106,11 @@ export async function GET(request: Request) {
       case 'detail': {
         const id = q('id');
         if (!uuid.test(id)) return failure('Nieprawidłowe zadanie.');
-        const [task, comments, attachments] = await Promise.all([
+        const [task, comments, attachments, checklist] = await Promise.all([
           ctx.supabase.from('tasks').select('id,created_by').eq('id', id).maybeSingle(),
           ctx.supabase.from('task_comments').select('id,employee_id,content,created_at,employees(name,surname)').eq('task_id', id).order('created_at'),
           ctx.supabase.from('task_attachments').select('id,file_name,file_url,file_type,file_size,created_at,is_linked,uploaded_by,employees(name,surname)').eq('task_id', id).order('created_at', { ascending: false }),
+          loadChecklist(ctx.supabase as any, id),
         ]);
         if (!task.data) return failure('Nie znaleziono zadania lub nie masz do niego dostępu.', 404);
         const createdBy = task.data.created_by ? String(task.data.created_by) : null;
@@ -114,6 +121,7 @@ export async function GET(request: Request) {
         return nativeJson({
           creatorName: person(creator),
           createdBy,
+          checklist,
           comments: (comments.data || []).map((c: any) => ({ id: c.id, employeeId: c.employee_id, name: person(c.employees), content: c.content, createdAt: c.created_at })),
           attachments: (attachments.data || []).map((a: any) => ({
             id: a.id, fileName: a.file_name, fileUrl: a.file_url, fileType: a.file_type, fileSize: Number(a.file_size || 0),
@@ -412,6 +420,22 @@ export async function POST(request: Request) {
         }
         return done();
       }
+      case 'checklistSave': {
+        if (!uuid.test(id)) return failure('Nieprawidłowe zadanie.');
+        if (!(await taskRow(ctx, id))) return failure('Nie znaleziono zadania lub nie masz do niego dostępu.', 404);
+        return done({ checklist: await saveChecklist(ctx.supabase as any, id, body.items) });
+      }
+      case 'checklistAdd': {
+        if (!uuid.test(id)) return failure('Nieprawidłowe zadanie.');
+        if (!(await taskRow(ctx, id))) return failure('Nie znaleziono zadania lub nie masz do niego dostępu.', 404);
+        return done({ checklist: await addChecklistItem(ctx.supabase as any, id, body.content, body.parentId ? String(body.parentId) : null) });
+      }
+      case 'checklistDone':
+        return done({ checklist: await setChecklistItemDone(ctx.supabase as any, id, String(body.itemId || ''), body.done === true) });
+      case 'checklistRename':
+        return done({ checklist: await renameChecklistItem(ctx.supabase as any, id, String(body.itemId || ''), body.content) });
+      case 'checklistDelete':
+        return done({ checklist: await deleteChecklistItem(ctx.supabase as any, id, String(body.itemId || '')) });
       case 'deleteComment': {
         const commentId = String(body.commentId || '');
         if (!uuid.test(commentId)) return failure('Nieprawidłowy komentarz.');

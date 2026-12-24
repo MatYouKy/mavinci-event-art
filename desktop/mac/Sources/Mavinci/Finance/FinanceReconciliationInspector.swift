@@ -96,7 +96,7 @@ struct ReconciliationInspector: View {
                     linkRow(symbol: "doc.text", title: "\(a.sourceLabel) \(a.number ?? "dokument")",
                             detail: [a.party, "\(FinFormat.money(a.amount, tx.currency))\(BankFormat.foreign(a.documentAmount, a.documentCurrency, a.rate))", a.method].compactMap { $0 }.joined(separator: " · "),
                             warning: a.open > 0.009 ? "Faktura częściowo opłacona, pozostało \(FinFormat.money(a.open, tx.currency))" : nil,
-                            facts: a.facts, reasons: a.reasons,
+                            facts: a.facts, reasons: a.reasons, link: a.link,
                             preview: previewAction(a.previewable ? a.source : nil, a.documentId),
                             undo: undoAction("Cofnij dopasowanie", kind: "match", id: a.matchId))
                 }
@@ -146,6 +146,7 @@ struct ReconciliationInspector: View {
     }
 
     private func linkRow(symbol: String, title: String, detail: String, warning: String?, facts: String?, reasons: [String],
+                         link: BankTx.Allocation.Link? = nil,
                          preview: (() -> Void)?, details: (() -> Void)? = nil, undo: (String, () -> Void)?) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: symbol).foregroundStyle(CrmTheme.rgb(0x86efac)).frame(width: 18)
@@ -154,6 +155,18 @@ struct ReconciliationInspector: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 if let warning { Text(warning).font(.caption).foregroundStyle(CrmTheme.rgb(0xfcd34d)) }
                 if let facts { Text(facts).font(.caption2).foregroundStyle(.secondary) }
+                // Dlaczego powiązane (u545): rodzaj powiązania, rozbicie kwot i podstawa dopasowania.
+                if let link {
+                    DisclosureGroup {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array((link.lines + reasons.map { "• " + $0 }).enumerated()), id: \.offset) { _, line in
+                                Text(line).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    } label: {
+                        Text("Powiązanie: " + link.summary).font(.caption).foregroundStyle(CrmTheme.rgb(0x86efac))
+                    }
+                }
             }
             Spacer(minLength: 4)
             if let preview {

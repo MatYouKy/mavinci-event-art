@@ -140,6 +140,10 @@ struct TableDressing: Equatable {
     var plates: PlateSet
     var charger: ChargerLook
     var chargerColor: String
+    /// Podkładka transparentna (u539) — kolor podkładki wtedy nie gra roli.
+    var chargerClear = false
+    /// Kolor kulek na rancie (u539).
+    var beadColor = SceneTableware.beadColor
     /// Średnica podkładki [m].
     var chargerSize: Double
     /// Podkładka z magazynu — `nil`: tylko w widoku.
@@ -169,6 +173,8 @@ struct TableDressing: Equatable {
 enum SceneTableware {
     static let clothColor = "#f4f1ea", chairColor = "#3d3f4a", chargerColor = "#c9a227", napkinColor = "#f4f1ea"
     static let chargerSize = 0.32, chargerMin = 0.24, chargerMax = 0.4, plateSize = 0.27
+    /// Kulki na rancie (u539) — domyślnie czarne; podkładka transparentna — półprzezroczyste szkło akrylowe.
+    static let beadColor = "#1f1f22", clearCharger = "#e3ecf0", clearOpacity = 0.35
     static let plate = "#f7f6f2", glass = "#dde8ee", glassOpacity = 0.45, frame = "#b9bdc2", cushion = "#f4f1ea"
     /// Blat stołu bez obrusa i nogi stołu.
     static let top = "#a47d55", legs = "#3a3b3f"
@@ -180,7 +186,7 @@ enum SceneTableware {
     static let wickColor = "#2b2b2b", flameColor = "#ffb347", metalColor = "#c9cdd2"
     /// Parametry nakrycia w `SceneItem.params` stołu (kopiowane przez „Na wszystkie stoły”).
     static let keys = ["cloth", "cloth_color", "chair", "chair_color", "sash_color", "plates", "charger", "charger_color", "charger_size",
-                       "charger_id", "napkin", "napkin_color", "cutlery", "glass_wine", "glass_water", "glass_flute", "flute_id",
+                       "charger_id", "charger_clear", "charger_bead_color", "napkin", "napkin_color", "cutlery", "glass_wine", "glass_water", "glass_flute", "flute_id",
                        "drape_color", "wreath", "wreath_color", "wreath_candles", "wreath_size"]
     /// Wyszukiwanie sprzętu do nakrycia w magazynie (nazwy kart).
     static let chargerSearch = "pod talerz", fluteSearch = "szampan"
@@ -212,6 +218,8 @@ enum SceneTableware {
             plates: p["plates"]?.string.flatMap(PlateSet.init(rawValue:)) ?? .bare,
             charger: p["charger"]?.string.flatMap(ChargerLook.init(rawValue:)) ?? .bare,
             chargerColor: color(p["charger_color"], chargerColor),
+            chargerClear: p["charger_clear"]?.bool == true,
+            beadColor: color(p["charger_bead_color"], beadColor),
             chargerSize: size,
             chargerId: uuid(p["charger_id"]),
             napkin: p["napkin"]?.string.flatMap(NapkinFold.init(rawValue:)) ?? .bare,
@@ -251,16 +259,34 @@ enum SceneTableware {
     static func isCharger(_ name: String) -> Bool { name.range(of: "podstawk|podkładk|podkladk|charger", options: [.regularExpression, .caseInsensitive]) != nil }
     static func isFlute(_ name: String) -> Bool { name.range(of: "kielisz|flet|flute", options: [.regularExpression, .caseInsensitive]) != nil }
 
-    /// Podkładka z karty sprzętu: wygląd i kolor z nazwy, średnica z wymiarów karty (jak `chargerFromCard` w CRM).
+    /// Podkładka z karty sprzętu (jak `chargerFromCard` w CRM): wygląd i kolory z nazwy, średnica z wymiarów karty. Kolor przy
+    /// słowie „kulki” to kolor kulek („… — czarne kulki”, „… transparentna, złote kulki”), pozostały — kolor podkładki; „transparentna”,
+    /// „przezroczysta”, „akryl” — podkładka transparentna (u539).
     static func chargerFromCard(_ entry: SceneCatalogEntry) -> [String: SceneParam] {
         let name = entry.name.lowercased()
         let tints: [(String, String)] = [("czarn|black", "#1f1f22"), ("złot|zlot|gold", "#c9a227"), ("srebr|silver", "#c0c4c8"),
-                                         ("biał|bial|white", "#f4f4f2"), ("przezrocz|transparent|kryszt", "#e3ecf0")]
-        let tint = tints.first { name.range(of: $0.0, options: .regularExpression) != nil }?.1 ?? chargerColor
-        let size = entry.size.map { max($0.w, $0.d) } ?? 0
+                                         ("biał|bial|white", "#f4f4f2")]
         let beads = name.range(of: "kulk|kulec|perł|perel|pearl|bead", options: .regularExpression) != nil
+        let clear = name.range(of: "przezrocz|transparent|akryl|acryl|kryszt|clear", options: .regularExpression) != nil
+        // Kolor kulek: słowo koloru tuż przed albo po „kulki” / „perły”.
+        let beadWord = "(?:kulk\\w*|kulecz\\w*|perł\\w*|perel\\w*|pearl\\w*|bead\\w*)"
+        var bead: String?
+        var rest = name
+        if beads {
+            for (pattern, hex) in tints {
+                let near = "(?:\\b(?:\(pattern))\\S*\\s+\(beadWord))|(?:\(beadWord)\\s+(?:w\\s+kolorze\\s+)?(?:\(pattern))\\S*)"
+                if let range = name.range(of: near, options: .regularExpression) {
+                    bead = hex
+                    rest = name.replacingCharacters(in: range, with: " ")
+                    break
+                }
+            }
+        }
+        let tint = tints.first { rest.range(of: $0.0, options: .regularExpression) != nil }?.1 ?? chargerColor
+        let size = entry.size.map { max($0.w, $0.d) } ?? 0
         return ["charger": .text(beads ? ChargerLook.beads.rawValue : ChargerLook.rim.rawValue), "charger_color": .text(tint),
-                "charger_size": .number(size > 0 ? clampSize(size) : chargerSize)]
+                "charger_size": .number(size > 0 ? clampSize(size) : chargerSize), "charger_clear": .flag(clear),
+                "charger_bead_color": .text(bead ?? beadColor)]
     }
 
     /// Rola części z klucza siatki (`prop:…:<rola>`).
@@ -276,7 +302,8 @@ enum SceneTableware {
                 return (sash, 1)
             }
             return (d.chair == .chiavari ? cushion : frame, 1)
-        case "charger": return (d.chargerColor, 1)
+        case "charger": return d.chargerClear ? (clearCharger, clearOpacity) : (d.chargerColor, 1)
+        case "bead": return (d.beadColor, 1)
         case "plate": return (plate, 1)
         case "napkin": return (d.napkinColor, 1)
         case "cutlery":
@@ -294,6 +321,7 @@ enum SceneTableware {
         case "wick": return (wickColor, 1)
         case "flame": return (flameColor, 1)
         case "metal": return (metalColor, 1)
+        case "steel", "handle", "machine", "screen", "cup", "stand", "cake", "icing": return buffetColors[role].map { ($0, 1) }
         default: return nil
         }
     }
@@ -310,6 +338,11 @@ enum SceneTableware {
             pieces[role] = piece
             order.append(role)
             return piece
+        }
+        /// Całość w skali `k` (bufet przepełniony — mniejsze naczynia, u540); normalne bez zmian (skala jednakowa).
+        func scale(_ k: Double) {
+            guard k != 1 else { return }
+            for piece in pieces.values { piece.positions = piece.positions.map { $0 * k } }
         }
         func done(_ id: String, _ colors: [String: String]) -> [StructureMesh] {
             order.compactMap { role -> StructureMesh? in
@@ -672,12 +705,14 @@ enum SceneTableware {
                 let R = s / 2
                 lathe(charger, chargerProfile(d.charger, R), cx, 0, 0, segs: 48)
                 if d.charger == .beads {
+                    // Kulki osobno (u539) — własny kolor (czarne na złotej, złote na transparentnej).
+                    let bead = parts.of("bead")
                     let r = R - beadInset
                     let n = max(12, Int(((Double.pi * 2 * r) / beadPitch).rounded(.toNearestOrAwayFromZero)))
                     let ball: Curve = (0..<5).map { i in (beadR * sin((Double(i) * Double.pi) / 4), -beadR * cos((Double(i) * Double.pi) / 4)) }
                     for k in 0..<n {
                         let t = (Double(k) / Double(n)) * Double.pi * 2
-                        lathe(charger, ball, cx + r * cos(t), r * sin(t), beadZ, segs: 6)
+                        lathe(bead, ball, cx + r * cos(t), r * sin(t), beadZ, segs: 6)
                     }
                 }
                 base = chargerFloor
@@ -721,7 +756,7 @@ enum SceneTableware {
                 if d.wine { lathe(cups, wineProfile, xg - 0.045, -s / 2 - 0.06, 0, segs: 32) }
                 if d.flute { lathe(cups, fluteProfile, xg + 0.03, -s / 2 + 0.1, 0, segs: 32) }
             }
-            return parts.done(id, ["charger": chargerColor, "plate": plate, "napkin": napkinColor, "cutlery": CutlerySet.silver.color ?? plate,
+            return parts.done(id, ["charger": chargerColor, "bead": beadColor, "plate": plate, "napkin": napkinColor, "cutlery": CutlerySet.silver.color ?? plate,
                                    "glass": glass])
         }
     }
@@ -996,5 +1031,140 @@ enum SceneTableware {
         if round { return [SIMD2(0, 0)] }
         let n = max(1, Int((length / 2).rounded(.toNearestOrAwayFromZero)))
         return (0..<n).map { SIMD2(0, -length / 2 + ((Double($0) + 0.5) * length) / Double(n)) }
+    }
+
+    // MARK: Bufet: bemary, ekspres do kawy, szklanki, patery z ciastem (u540)
+
+    /// Wyposażenie stołu bufetowego (jak `buffetWareMeshes` w CRM i `tableware.py`): bemar prostokątny GN 1/1 630 × 360 × 310 mm,
+    /// okrągły Ø 460 × 310 mm, ekspres automatyczny 320 × 420 × 600 mm (przodem w +x), szklanki co 85 mm, patera Ø 320 mm z ciastem.
+    /// Układ bufetu: x w poprzek blatu, y wzdłuż, z = 0 na blacie.
+    enum BuffetWare: String { case chaferRect = "chafer-rect", chaferRound = "chafer-round", coffee, glasses, cake }
+    static let buffetColors: [String: String] = [
+        "steel": "#c9cdd2", "handle": "#2b2c30", "machine": "#26272b", "screen": "#24384d", "cup": "#f7f6f2", "stand": "#f7f6f2",
+        "cake": "#c98f5a", "icing": "#f4ead8",
+    ]
+    static let glassPitch = 0.085, maxGlasses = 60, maxCakes = 8
+    struct BuffetSlot { let ware: BuffetWare; let ly: Double; let scale: Double; let count: Int; let cols: Int }
+
+    /// Wyposażenie wzdłuż blatu (jak `buffetLayout`): ekspres, szklanki, bemary, patery — w równych odstępach; gdy się nie mieści
+    /// (94% długości), bryły maleją jednakowo.
+    static func buffetLayout(_ p: [String: SceneParam]) -> [BuffetSlot] {
+        func number(_ key: String, _ fallback: Double) -> Double { p[key]?.number.flatMap { $0.isFinite ? $0 : nil } ?? fallback }
+        func count(_ key: String, _ hi: Int) -> Int { min(hi, max(0, Int(number(key, 0).rounded(.toNearestOrAwayFromZero)))) }
+        let length = number("length", 2.4), width = number("width", 0.8)
+        let cols = max(1, min(6, Int(((width - 0.12) / glassPitch).rounded(.down))))
+        let glasses = count("glasses", maxGlasses), dishes = count("dishes", 16), cakes = count("cakes", maxCakes)
+        let round = p["dish_shape"]?.string == "round"
+        var list: [(ware: BuffetWare, foot: Double, count: Int)] = []
+        if p["coffee"]?.bool == true { list.append((.coffee, 0.32, 0)) }
+        if glasses > 0 { list.append((.glasses, Double((glasses + cols - 1) / cols) * glassPitch, glasses)) }
+        for _ in 0..<dishes {
+            if round { list.append((BuffetWare.chaferRound, 0.46, 0)) } else { list.append((BuffetWare.chaferRect, 0.63, 0)) }
+        }
+        for _ in 0..<cakes { list.append((.cake, 0.32, 0)) }
+        guard !list.isEmpty, length > 0 else { return [] }
+        let total = list.reduce(0) { $0 + $1.foot }
+        let scale = (min(1, length * 0.94 / total) * 1000).rounded(.toNearestOrAwayFromZero) / 1000
+        let gap = (length - total * scale) / Double(list.count + 1)
+        var y = -length / 2 + gap
+        return list.map { slot in
+            let ly = y + slot.foot * scale / 2
+            y += slot.foot * scale + gap
+            return BuffetSlot(ware: slot.ware, ly: ly, scale: scale, count: slot.count, cols: slot.ware == .glasses ? cols : 1)
+        }
+    }
+
+    /// Najwyższe wyposażenie bufetu nad blatem [m].
+    static func buffetTop(_ p: [String: SceneParam]) -> Double {
+        buffetLayout(p).reduce(0) { top, slot in
+            let h: Double
+            switch slot.ware {
+            case .chaferRect, .chaferRound: h = 0.31
+            case .coffee: h = 0.6
+            case .glasses: h = 0.095
+            case .cake: h = 0.205
+            }
+            return max(top, h * slot.scale)
+        }
+    }
+
+    /// Łuk pokrywy bemara prostokątnego: półelipsa w poprzek (x), wzdłuż y od y0 do y1, z dnami na końcach.
+    private static func lidArch(_ piece: SceneStructures.Piece, _ hw: Double, _ h: Double, _ y0: Double, _ y1: Double, _ z0: Double, _ segs: Int) {
+        var pts: [(x: Double, z: Double, n: V3)] = []
+        for i in 0...segs {
+            let t = Double.pi - Double(i) / Double(segs) * Double.pi
+            pts.append((hw * cos(t), z0 + h * sin(t), unit3(V3(cos(t) / hw, 0, sin(t) / h))))
+        }
+        for i in 0..<segs {
+            let a = pts[i], b = pts[i + 1]
+            face(piece, V3(a.x, y0, a.z), V3(a.x, y1, a.z), V3(b.x, y1, b.z), a.n, a.n, b.n)
+            face(piece, V3(a.x, y0, a.z), V3(b.x, y1, b.z), V3(b.x, y0, b.z), a.n, b.n, b.n)
+        }
+        piece.flat(pts.map { V3($0.x, y0, $0.z) }, V3(0, -1, 0))
+        piece.flat(pts.map { V3($0.x, y1, $0.z) }, V3(0, 1, 0))
+    }
+
+    /// Bryły wyposażenia bufetu w skali `scale`; szklanki — `count` sztuk w `cols` kolumnach.
+    static func buffetWareMeshes(_ ware: BuffetWare, scale: Double = 1, count: Int = 0, cols: Int = 1) -> [StructureMesh] {
+        let id = "buffet:\(ware.rawValue):\(SceneStructures.mm(scale)):\(count):\(cols)"
+        return SceneStructures.cached(id) {
+            let parts = Roles()
+            switch ware {
+            case .chaferRect:
+                let steel = parts.of("steel"), dark = parts.of("handle")
+                for (sx, sy) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                    steel.box(sx * 0.165 - 0.008, sx * 0.165 + 0.008, sy * 0.29 - 0.008, sy * 0.29 + 0.008, 0, 0.1)
+                }
+                for sx in [1.0, -1.0] { steel.box(sx * 0.172 - 0.006, sx * 0.172 + 0.006, -0.3, 0.3, 0.085, 0.1) }
+                for sy in [1.0, -1.0] { steel.box(-0.178, 0.178, sy * 0.3 - 0.006, sy * 0.3 + 0.006, 0.085, 0.1) }
+                steel.box(-0.16, 0.16, -0.285, 0.285, 0.1, 0.17)
+                steel.box(-0.172, 0.172, -0.297, 0.297, 0.17, 0.178)
+                lidArch(steel, 0.165, 0.11, -0.283, 0.283, 0.178, 12)
+                dark.box(-0.0125, 0.0125, -0.07, 0.07, 0.288, 0.31)
+                for y in [-0.14, 0.14] { dark.frustum(V3(0, y, 0.02), V3(0, y, 0.07), 0.033, 0.033, 16) }
+            case .chaferRound:
+                let steel = parts.of("steel"), dark = parts.of("handle")
+                for k in 0..<3 {
+                    let a = Double(k) / 3 * Double.pi * 2 + Double.pi / 6
+                    let x = 0.2 * cos(a), y = 0.2 * sin(a)
+                    steel.box(x - 0.008, x + 0.008, y - 0.008, y + 0.008, 0, 0.1)
+                }
+                steel.frustum(V3(0, 0, 0.085), V3(0, 0, 0.1), 0.23, 0.23, 40)
+                steel.frustum(V3(0, 0, 0.1), V3(0, 0, 0.17), 0.2, 0.205, 40)
+                lathe(steel, [(0, 0.17), (0.215, 0.17), (0.215, 0.178), (0.2, 0.18), (0.19, 0.215), (0.165, 0.245), (0.12, 0.272), (0.06, 0.286),
+                              (0, 0.288)], 0, 0, 0, segs: 40)
+                lathe(dark, [(0, 0.286), (0.012, 0.286), (0.022, 0.296), (0.02, 0.306), (0.01, 0.31), (0, 0.31)], 0, 0, 0, segs: 16)
+                dark.frustum(V3(0, 0, 0.02), V3(0, 0, 0.07), 0.033, 0.033, 16)
+            case .coffee:
+                let body = parts.of("machine"), steel = parts.of("steel")
+                body.box(-0.21, 0.17, -0.16, 0.16, 0.035, 0.56)
+                body.box(-0.21, 0.21, -0.16, 0.16, 0.34, 0.56)
+                body.box(-0.21, 0.1, -0.16, 0.16, 0, 0.035)
+                parts.of("screen").box(0.21, 0.214, -0.07, 0.07, 0.43, 0.52)
+                steel.box(0.12, 0.2, -0.045, 0.045, 0.3, 0.34)
+                steel.box(0.1, 0.25, -0.14, 0.14, 0, 0.025)
+                body.frustum(V3(-0.07, 0, 0.56), V3(-0.07, 0, 0.6), 0.075, 0.07, 24)
+                let cup = parts.of("cup")
+                let cupProfile: Curve = [(0, 0), (0.028, 0), (0.034, 0.01), (0.037, 0.055), (0.034, 0.057), (0.031, 0.012), (0, 0.008)]
+                for y in [-0.04, 0.04] { lathe(cup, cupProfile, 0.17, y, 0.025, segs: 16) }
+            case .glasses:
+                let glass = parts.of("glass")
+                let rows = max(1, (count + cols - 1) / cols)
+                for k in 0..<count {
+                    let r = k / cols, c = k % cols
+                    lathe(glass, waterProfile, (Double(c) - Double(cols - 1) / 2) * glassPitch, (Double(r) - Double(rows - 1) / 2) * glassPitch,
+                          0, segs: 12)
+                }
+            case .cake:
+                lathe(parts.of("stand"), [(0, 0), (0.085, 0), (0.085, 0.006), (0.03, 0.02), (0.016, 0.05), (0.016, 0.1), (0.03, 0.11),
+                                          (0.16, 0.112), (0.162, 0.12), (0.15, 0.12), (0, 0.118)], 0, 0, 0, segs: 40)
+                lathe(parts.of("cake"), [(0, 0.118), (0.11, 0.118), (0.11, 0.188), (0, 0.188)], 0, 0, 0, segs: 40)
+                lathe(parts.of("icing"), [(0, 0.186), (0.112, 0.186), (0.113, 0.194), (0.108, 0.2), (0.07, 0.204), (0, 0.205)], 0, 0, 0, segs: 40)
+            }
+            parts.scale(scale)
+            var colors = buffetColors
+            colors["glass"] = glass
+            return parts.done(id, colors)
+        }
     }
 }

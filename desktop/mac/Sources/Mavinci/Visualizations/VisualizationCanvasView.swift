@@ -167,6 +167,8 @@ struct SceneQuickLink: Equatable {
     /// Predykcja ciśnienia (u451): mapa barw na wysokości uszu.
     @Published var showSpl: Bool { didSet { UserDefaults.standard.set(showSpl, forKey: "visualizations.layer.spl") } }
     @Published var showPower: Bool { didSet { UserDefaults.standard.set(showPower, forKey: "visualizations.layer.power") } }
+    /// Linia odniesienia (u541): widoczna i klikalna — kliknięcie zaznacza ją, przeciąganie przesuwa, końce obracają.
+    @Published var showReference: Bool { didSet { UserDefaults.standard.set(showReference, forKey: "visualizations.layer.reference") } }
     /// Wskazanie na widoku (punkt osi, miejsce źródła prądu): następne kliknięcie w podłogę.
     @Published var pick: ScenePick?
     /// Przyciągnięte kąty ścian przy przesuwaniu narożnika sali (podpowiedź pod widokiem).
@@ -203,6 +205,7 @@ struct SceneQuickLink: Equatable {
         showCoverage = defaults.bool(forKey: "visualizations.layer.coverage")
         showSpl = defaults.bool(forKey: "visualizations.layer.spl")
         showPower = defaults.object(forKey: "visualizations.layer.power") as? Bool ?? true
+        showReference = defaults.object(forKey: "visualizations.layer.reference") as? Bool ?? true
     }
 
     /// Środek widoku w układzie rzutu — tam pojawia się nowy element.
@@ -407,6 +410,11 @@ extension VisualizationCanvasView {
                           isOn: controller.showSpl) { controller.showSpl.toggle() },
             SceneToolItem(id: "power", title: "Prąd", icon: "powerplug", hintTitle: "Prąd",
                           hint: "Źródła prądu z lokalizacji i linie od sprzętu do najbliższego źródła.", isOn: controller.showPower) { controller.showPower.toggle() },
+            SceneToolItem(id: "reference", title: "Linia", icon: "ruler", hintTitle: "Linia odniesienia",
+                          hint: store.referenceSetting == nil
+                            ? "Linia, od której liczą się odległości (np. ściana przy ekranie). Włącz i kliknij przy ścianie albo w dowolnym miejscu podłogi."
+                            : "Linia, od której liczą się odległości. Kliknij ją: przeciągnij — przesunięcie równoległe, końce — obrót i długość (⇧ — co 15°).",
+                          isOn: controller.showReference) { toggleReference() },
         ]
         let camera: [SceneToolItem] = [
             SceneToolItem(id: "fit", title: "Cała sala", icon: "arrow.up.left.and.arrow.down.right", hintTitle: "Cała sala",
@@ -414,6 +422,17 @@ extension VisualizationCanvasView {
                           isOn: nil) { controller.fit() },
         ]
         return [room, layers, camera]
+    }
+
+    /// Warstwa „Linia” (u541): włączona bez linii — od razu wskazanie miejsca (ściana albo podłoga); wyłączona — bez zaznaczenia.
+    func toggleReference() {
+        controller.showReference.toggle()
+        if controller.showReference {
+            if store.referenceSetting == nil && store.canEdit { controller.pick = .reference }
+        } else {
+            store.referenceSelected = false
+            if controller.pick == .reference { controller.pick = nil }
+        }
     }
 
     /// Suwak ustawień świateł (światło sali, dym 0–100 %).
@@ -456,10 +475,14 @@ extension VisualizationCanvasView {
     /// Podpowiedź chwilowa na widoku (kąty ścian, wskazywanie punktu, rysowanie obszaru); skróty widoku — pod przyciskiem „Skróty”
     /// (u440, `SceneShortcuts`).
     var notice: String? {
+        if controller.pick == nil, store.referenceSelected, controller.showReference, store.canEdit {
+            if let line = controller.angleHint { return line + " · ⇧ — co 15°, ⌥ — co 1 mm." }
+            return "Linia odniesienia: przeciągnij — przesuwa się równolegle (co 5 cm), końce — obrót i długość (⇧ — co 15°). Esc — odznacz, ⌫ — usuń."
+        }
         if let angles = controller.angleHint { return angles + " · ⇧ — co 45°, ⌥ — bez przyciągania kątów." }
         switch controller.pick {
         case .axis?: return "Kliknij na podłodze punkt osi symetrii (kierunek osi — w panelu „Sala”). Esc — anuluj."
-        case .reference?: return "Kliknij przy ścianie, od której mają się liczyć odległości (np. ściana przy ekranie). Esc — anuluj."
+        case .reference?: return "Kliknij przy ścianie, od której mają się liczyć odległości (np. ściana przy ekranie), albo w dowolnym miejscu podłogi — linia równoległa do sceny. Esc — anuluj."
         case .place?: return "Kliknij na podłodze miejsce tego źródła prądu (zapis w lokalizacji). Esc — anuluj."
         case .add(let voltage, let rating)?:
             let what = voltage == 230 ? "gniazda 230 V" : "przyłącza 400 V \(rating) A"
@@ -598,6 +621,9 @@ final class VisualizationSCNView: SCNView {
         /// Kształt sali: przesuwanie za środek (`offset` — środek minus punkt chwycenia) albo rozmiar za narożnik.
         case shape(index: Int, offset: CGPoint, moved: Bool, targets: SceneRoomShapes.SnapTargets)
         case shapeSize(index: Int, moved: Bool, targets: SceneRoomShapes.SnapTargets)
+        /// Linia odniesienia (u541): przesuwanie równoległe od położenia `start` (punkt chwycenia `from`) albo koniec `end`.
+        case reference(start: SceneReference, from: CGPoint, moved: Bool)
+        case referenceEnd(end: Int, moved: Bool)
         /// Rysowanie nowego obszaru od punktu `start` (tryb „Sala”).
         case draw(start: CGPoint, kind: SceneRoomShape.Kind, op: SceneRoomShape.Op, id: String, moved: Bool, targets: SceneRoomShapes.SnapTargets)
     }
@@ -655,8 +681,9 @@ final class VisualizationSCNView: SCNView {
     private struct OverlayKey: Equatable {
         let items: [SceneItem]
         let axis: SceneAxis?
-        /// Linia odniesienia i zaznaczony element (wymiar od linii).
+        /// Linia odniesienia (gdy warstwa „Linia” włączona), czy zaznaczona (u541) i zaznaczony element (wymiar od linii).
         let reference: SceneReference?
+        let referenceSelected: Bool
         let selected: String?
         let passage: Double
         let walls: [Double]
@@ -1293,6 +1320,62 @@ final class VisualizationSCNView: SCNView {
 
     // MARK: Warstwy pomocnicze
 
+    /// Linia odniesienia jako pas na podłodze (u541) między jej końcami, podpis „Linia odniesienia” i strzałka w stronę sali;
+    /// zaznaczona — uchwyty końców (krążki). Bez zaznaczania brył (warstwa pomocnicza) — trafienie liczy `hitReference`.
+    private func addReferenceBand(_ ref: SceneReference, selected: Bool, color: NSColor) {
+        let length = SceneReferenceLine.length(ref)
+        guard length > 1e-3 else { return }
+        let mx = (ref.x1 + ref.x2) / 2, my = (ref.y1 + ref.y2) / 2
+        let angle = SceneReferenceLine.angle(ref) * .pi / 180
+        func flat(_ geometry: SCNGeometry, _ x: Double, _ y: Double, _ z: Double, yaw: Double) -> SCNNode {
+            geometry.materials = [material(color, opacity: 0.95, constant: true)]
+            let node = SCNNode(geometry: geometry)
+            node.position = Self.scn(x, y, z)
+            node.eulerAngles = SCNVector3(x: 0, y: CGFloat(yaw), z: 0)
+            node.categoryBitMask = Self.venueMask
+            node.renderingOrder = 32
+            return node
+        }
+        overlayRoot.addChildNode(flat(SCNBox(width: CGFloat(length), height: 0.008, length: selected ? 0.09 : 0.06, chamferRadius: 0), mx, my, 0.03, yaw: angle))
+        let n = SceneReferenceLine.normal(ref)
+        // Strzałka (trójkąt z trzech pasów) 35 cm od środka w stronę sali.
+        let tipX = mx + n.x * 0.45, tipY = my + n.y * 0.45
+        let baseX = mx + n.x * 0.15, baseY = my + n.y * 0.15
+        let ux = cos(angle) * 0.12, uy = sin(angle) * 0.12
+        if let arrow = overlayLines([
+            LayoutPoint3(baseX - ux, baseY - uy, 0.035), LayoutPoint3(tipX, tipY, 0.035),
+            LayoutPoint3(baseX + ux, baseY + uy, 0.035), LayoutPoint3(tipX, tipY, 0.035),
+            LayoutPoint3(mx, my, 0.035), LayoutPoint3(tipX, tipY, 0.035),
+        ], color: color, opacity: 1) { overlayRoot.addChildNode(arrow) }
+        // Podpis wzdłuż linii, po stronie przeciwnej do sali (płasko na podłodze — obrót wokół pionu w węźle nadrzędnym).
+        let label = textNode("Linia odniesienia", color: color, height: 0.22)
+        label.categoryBitMask = Self.venueMask
+        label.renderingOrder = 33
+        let holder = SCNNode()
+        holder.position = Self.scn(mx - n.x * 0.3, my - n.y * 0.3, 0.06)
+        holder.eulerAngles = SCNVector3(x: 0, y: CGFloat(angle), z: 0)
+        holder.addChildNode(label)
+        overlayRoot.addChildNode(holder)
+        guard selected else { return }
+        for (x, y) in [(ref.x1, ref.y1), (ref.x2, ref.y2)] {
+            overlayRoot.addChildNode(flat(SCNCylinder(radius: 0.12, height: 0.012), x, y, 0.035, yaw: 0))
+        }
+    }
+
+    /// Linia odniesienia pod kursorem (u541): `end` 1 / 2 — koniec (tylko zaznaczonej), 0 — sama linia; tolerancja ok. 10 pt widoku.
+    private func hitReference(_ p: CGPoint) -> Int? {
+        guard controller.showReference, controller.mode != .walk, let ref = store.referenceSetting,
+              let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)),
+              let near = onPlane(CGPoint(x: p.x + 10, y: p.y), point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return nil }
+        let tolerance = max(0.08, hypot(near.x - at.x, near.y - at.y))
+        if store.referenceSelected {
+            if hypot(at.x - ref.x1, at.y - ref.y1) <= tolerance + 0.12 { return 1 }
+            if hypot(at.x - ref.x2, at.y - ref.y2) <= tolerance + 0.12 { return 2 }
+        }
+        let d = SceneReferenceLine.segmentDistance(ref, at.x, at.y)
+        return d.distance <= tolerance + 0.045 ? 0 : nil
+    }
+
     /// Linie w przestrzeni (pary punktów w układzie rzutu) jednym węzłem, w stałym kolorze, rysowane na końcu.
     private func overlayLines(_ points: [LayoutPoint3], color: NSColor, opacity: Double) -> SCNNode? {
         guard points.count >= 2 else { return nil }
@@ -1349,7 +1432,9 @@ final class VisualizationSCNView: SCNView {
 
     private func syncOverlay() {
         let key = OverlayKey(items: store.items, axis: controller.showAxis ? store.axis.axis : nil,
-                             reference: store.referenceSetting, selected: store.selectedID, passage: store.passage, walls: store.wallSegments,
+                             reference: controller.showReference ? store.referenceSetting : nil,
+                             referenceSelected: controller.showReference && store.referenceSelected, selected: store.selectedID,
+                             passage: store.passage, walls: store.wallSegments,
                              layers: [controller.showAxis, controller.showRings, controller.showCoverage, controller.showPower, controller.showSpl],
                              bounds: bounds,
                              power: controller.showPower ? store.power?.points ?? [] : [], ringOf: selectedRing)
@@ -1376,6 +1461,8 @@ final class VisualizationSCNView: SCNView {
                                        color: teal, opacity: 0.95) {
                 overlayRoot.addChildNode(node)
             }
+            // Widoczna linia (u541): pas 6 cm między końcami, podpis, strzałka w stronę sali; zaznaczona — złota z uchwytami końców.
+            addReferenceBand(ref, selected: key.referenceSelected, color: key.referenceSelected ? Self.gold : teal)
             if let id = key.selected, let item = store.items.first(where: { $0.id == id }) {
                 let d = SceneReferenceLine.distance(item, entry(item), ref)
                 let n = SceneReferenceLine.normal(ref)
@@ -2364,6 +2451,19 @@ final class VisualizationSCNView: SCNView {
 
     // MARK: Mysz i gładzik
 
+    /// Naciśnięcie na linii odniesienia (u541): zaznacza ją; bez prawa zmian — tylko zaznaczenie.
+    private func referenceDown(_ hit: Int, _ ref: SceneReference, at p: CGPoint) {
+        store.selectReference()
+        guard store.canEdit else { drag = nil; return }
+        if hit == 0, let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) {
+            drag = .reference(start: ref, from: CGPoint(x: at.x, y: at.y), moved: false)
+        } else if hit > 0 {
+            drag = .referenceEnd(end: hit, moved: false)
+        } else {
+            drag = nil
+        }
+    }
+
     func pointerDown(_ event: NSEvent, secondary: Bool) {
         guard let view else { return }
         lockedTouch = nil
@@ -2374,6 +2474,13 @@ final class VisualizationSCNView: SCNView {
             drag = nil
             return
         }
+        // Linia odniesienia (u541): zaznaczona — przed elementami (uchwyty końców i sama linia), niezaznaczona — gdy pod kursorem
+        // nie ma elementu (niżej).
+        if !secondary, store.referenceSelected, let hit = hitReference(p), let ref = store.referenceSetting {
+            referenceDown(hit, ref, at: p)
+            return
+        }
+        if !secondary, store.referenceSelected { store.referenceSelected = false }
         if editingRoom && !secondary {
             // Tryb „Sala”: obszar (narożnik — rozmiar, środek — przesuwanie, ⌥ — usuń), narożnik sali bez rzutu (przeciąganie,
             // ⌥ — usuń), środek ściany (nowy narożnik), rysowanie obszaru; reszta — elementy sali i widok.
@@ -2428,6 +2535,10 @@ final class VisualizationSCNView: SCNView {
                 drag = .draw(start: start, kind: kind, op: store.drawOp, id: store.newShapeID(), moved: false, targets: targets)
                 return
             }
+        }
+        if !secondary, hitItem(p) == nil, let hit = hitReference(p), let ref = store.referenceSetting {
+            referenceDown(hit, ref, at: p)
+            return
         }
         if !secondary, let hit = hitItem(p), let item = store.items.first(where: { $0.id == hit.id }) {
             // Skrzynia stosu głośników pod kursorem (u437) — jej wiersz w panelu elementu.
@@ -2647,6 +2758,24 @@ final class VisualizationSCNView: SCNView {
                 return next
             }, finished: false)
             drag = .move(m, moved: true)
+        case .reference(let start, let from, _):
+            // Przesunięcie równoległe: składowa ruchu kursora w poprzek linii, co 5 cm (⌥ — co 1 mm).
+            guard let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
+            let n = SceneReferenceLine.normal(start)
+            let step = event.modifierFlags.contains(.option) ? 0.001 : 0.05
+            let d = (((at.x - Double(from.x)) * n.x + (at.y - Double(from.y)) * n.y) / step).rounded() * step
+            store.setReference(SceneReferenceLine.shifted(start, by: d))
+            controller.angleHint = nil
+            drag = .reference(start: start, from: from, moved: true)
+        case .referenceEnd(let end, _):
+            guard let ref = store.referenceSetting, let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
+            let step = event.modifierFlags.contains(.option) ? 0.001 : 0.05
+            let x = (at.x / step).rounded() * step, y = (at.y / step).rounded() * step
+            let next = SceneReferenceLine.withEnd(ref, end, x: x, y: y, snap: event.modifierFlags.contains(.shift) ? 15 : nil)
+            store.setReference(next)
+            let deg = SceneGeometry.normalize(SceneReferenceLine.angle(next))
+            controller.angleHint = String(format: "Linia: %.1f m, kierunek %.0f°", SceneReferenceLine.length(next), deg).replacingOccurrences(of: ".", with: ",")
+            drag = .referenceEnd(end: end, moved: true)
         case .vertex(let index, _):
             guard let room = store.room, let at = onPlane(p, point: SIMD3(0, 0, 0), normal: SIMD3(0, 0, 1)) else { return }
             let step = event.modifierFlags.contains(.option) ? 0.001 : 0.05
@@ -2856,6 +2985,8 @@ final class VisualizationSCNView: SCNView {
             } else if r.toggle {
                 store.toggleUnit(r.id)
             }
+        case .reference, .referenceEnd:
+            controller.angleHint = nil
         case .vertex(_, let moved):
             controller.angleHint = nil
             if moved, let room = store.room { store.setRoomShape(room, commit: true) }
@@ -3006,7 +3137,22 @@ final class VisualizationSCNView: SCNView {
             if controller.pick != nil { controller.pick = nil; return true }
             if store.drawKind != nil { store.drawKind = nil; return true }
             if !store.selection.isEmpty { store.selection = []; return true }
+            if store.referenceSelected { store.referenceSelected = false; return true }
             return false
+        }
+        // Zaznaczona linia odniesienia (u541): ⌫ — usuń, strzałki ↑ ↓ — przesuń równolegle o 5 cm (⇧ — 1 cm).
+        if store.referenceSelected, store.canEdit, store.selection.isEmpty, let ref = store.referenceSetting {
+            switch event.keyCode {
+            case 51, 117:
+                store.setReference(nil)
+                return true
+            case 125, 126:
+                let step = event.modifierFlags.contains(.shift) ? 0.01 : 0.05
+                store.setReference(SceneReferenceLine.shifted(ref, by: event.keyCode == 126 ? step : -step))
+                return true
+            default:
+                break
+            }
         }
         let shift = event.modifierFlags.contains(.shift)
         let command = event.modifierFlags.contains(.command)

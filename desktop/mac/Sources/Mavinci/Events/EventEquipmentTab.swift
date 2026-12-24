@@ -49,6 +49,8 @@ private struct ComponentsRequest: Identifiable {
     @State private var importConflicts: [EquipmentImportResult.Conflict] = []
     @State private var resolvedConflicts: Set<Int> = []
     @State private var importing = false
+    /// „Pobierz z wizualizacji” (u538).
+    @State private var visualizationImport = false
     @State private var generating = false
     @State private var notesDirty = false
     @State private var localModified = false
@@ -88,6 +90,29 @@ private struct ComponentsRequest: Identifiable {
                 if added, let index = replacingExternal { resolvedExternal.insert(index) }
                 replacingExternal = nil
             }
+            .warehouseSheetStyle(state)
+        }
+        .sheet(isPresented: $visualizationImport) {
+            VisualizationEquipmentSheet(
+                forEquipment: true,
+                load: { try await store.tabQuery(eventID, "equipment", "visualizations", as: VisualizationEquipmentList.self).visualizations },
+                add: { ids in
+                    let reply = try await store.tabAction(eventID, "equipment", "importVisualization",
+                                                          ["visualizationIds": .array(ids.map { .string($0) })],
+                                                          reload: ["equipment", "equipment-checklist"], success: nil, pending: "Pobieranie z wizualizacji…")
+                    return try JSONDecoder().decode(VisualizationImportReply.self, from: reply)
+                },
+                done: { reply in
+                    localModified = true
+                    if let conflicts = reply.conflicts, !conflicts.isEmpty {
+                        importConflicts = conflicts
+                        resolvedConflicts = []
+                    }
+                    let text = reply.message ?? "Dodano sprzęt z wizualizacji"
+                    if reply.level == "success" { state.succeed(text) } else { state.snack = Snack(kind: .info, text: text) }
+                },
+                describe: { store.failureText($0, "Nie udało się pobrać sprzętu z wizualizacji.") }
+            )
             .warehouseSheetStyle(state)
         }
         .sheet(item: $alternatives) { request in
@@ -209,6 +234,10 @@ private struct ComponentsRequest: Identifiable {
                 Button { addOpen = true } label: { Label("Zarządzaj sprzętem", systemImage: "plus.forwardslash.minus") }
                     .buttonStyle(.borderedProminent)
                     .help("Dodawanie, zmiana ilości i usuwanie sprzętu w jednym oknie (z dostępnością w terminie)")
+            }
+            if !checklistLocked {
+                Button { visualizationImport = true } label: { Label("Pobierz z wizualizacji", systemImage: "shippingbox") }
+                    .help("Sprzęt z listy zapisanej przy „Przelicz” w wizualizacjach przypiętych do eventu — do sprzętu i checklisty")
             }
             if data.calculationId != nil && !checklistLocked {
                 Button { Task { await importCalculation() } } label: { Label(importing ? "Importowanie..." : "Importuj z kalkulacji", systemImage: "function") }

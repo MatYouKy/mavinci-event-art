@@ -3066,3 +3066,68 @@ def test_structures_in_scene():
     assert bounds["Wisząca"][0][0][2] == pytest.approx(3.35 - bee_eye_height(45), abs=0.005)
     assert bounds["Stojąca"][0][0][2] == pytest.approx(0.4)
     assert 0.4 + bee_eye_height(45) - 0.005 < bounds["Stojąca"][0][1][2] <= 0.4 + bee_eye_height(45) + 1e-9
+
+
+def test_mub_hung():
+    """u537 (jak `hardwareRig` w CRM): uchwyt U podwieszony — płyta na górze w punkcie elementu, skrzynie pod nią (układ z podłoża
+    odbity w pionie), śruby w punktach górnej skrzyni; szczelina z przodu przy pochyleniu w dół, z tyłu (obrócony) — w górę;
+    do 5 LINA (z kratownicy 2), jedna od +10° do −20°, kilka — +10°, 0°, −5°, −10°, −20°."""
+    lina = CatalogEntry(key="lina", name="LINA", brand="Meyer Sound", model="LINA", size_m={"w": 0.515, "d": 0.389, "h": 0.213},
+                        mapp={"model": "LINA", "array_frame": "MG-MINA forward"})
+
+    def rig(params, tilt=0.0):
+        return meyer.rig(Item("speaker", "x", catalog="lina", tilt=tilt, params=params), lina)
+
+    flat = rig({"count": 1, "stack": "flown", "hardware": "mub"})
+    assert flat.hardware and flat.hardware.kind == "mub" and not flat.hardware.adapter and not flat.hardware.reversed
+    assert (flat.cabinets[0].x, flat.cabinets[0].z) == pytest.approx((-0.0142, -(0.0185 + 0.1065)))
+    assert flat.hardware.pivot == pytest.approx((-0.0635, -0.0635)) and not flat.warnings
+    assert [k for k, _ in flat.hardware.parts] == ["ubracket-hung", "ubolt", "ubolt"]
+    # Odbicie układu z podłoża: podwieszony w dół o 15° = na podłożu w górę o 15° z z → −z.
+    down = rig({"count": 1, "stack": "flown", "hardware": "mub"}, 15.0)
+    ground = rig({"count": 1, "stack": "ground", "hardware": "mub", "pole_mount": False}, -15.0)
+    assert not down.hardware.reversed and not down.warnings
+    assert (down.cabinets[0].x, down.cabinets[0].z) == pytest.approx((ground.cabinets[0].x, -ground.cabinets[0].z))
+    up = rig({"count": 1, "stack": "flown", "hardware": "mub"}, -8.0)
+    assert up.hardware.reversed and [k for k, _ in up.hardware.parts][0] == "ubracket-hung-back" and not up.warnings
+    assert rig({"count": 1, "stack": "flown", "hardware": "mub"}, -12.0).warnings
+    two = rig({"count": 2, "stack": "flown", "hardware": "mub"}, 20.0)
+    assert two.cabinets[0].z > two.cabinets[1].z and not two.warnings
+    assert rig({"count": 2, "stack": "flown", "hardware": "mub"}, 7.0).warnings
+    assert any("kratownicy" in w for w in rig({"count": 4, "stack": "flown", "hardware": "mub"}, 0.0).warnings)
+    assert any("najwyżej 5" in w for w in rig({"count": 6, "stack": "flown", "hardware": "mub"}, 0.0).warnings)
+    hb, hh = meyer.hardware_mesh("ubracket").bounds, meyer.hardware_mesh("ubracket-hung").bounds
+    assert float(hh[1][2]) == pytest.approx(0.0) and float(hh[0][2]) == pytest.approx(-float(hb[1][2]))
+
+
+def test_charger_beads_and_clear():
+    """u539 (jak `visualizationTableware.ts`): kulki na rancie podkładki osobną częścią z własnym kolorem (domyślnie czarne),
+    podkładka transparentna — półprzezroczysta (np. ze złotymi kulkami)."""
+    from mavinci_cad import tableware
+    clear = tableware.dressing({"charger": "beads", "charger_clear": True, "charger_bead_color": "#C9A227", "plates": "flat"})
+    assert tableware.look(clear, "charger") == "#e3ecf059" and tableware.look(clear, "bead") == "#c9a227"
+    assert [role for role, _, _ in tableware.place_parts(clear, fine=True)] == ["charger", "bead", "plate"]
+    plain = tableware.dressing({"charger": "beads"})
+    assert tableware.look(plain, "charger") == "#c9a227" and tableware.look(plain, "bead") == "#1f1f22"
+    assert tableware.place_key(clear) != tableware.place_key(tableware.dressing({"charger": "beads", "plates": "flat"}))
+
+
+def test_buffet_ware():
+    """u540 (jak `buffetWareMeshes` w CRM): bemar prostokątny GN 1/1 i okrągły, ekspres do kawy, szklanki, patera z ciastem — wymiary,
+    role części i skala (przepełniony bufet)."""
+    from mavinci_cad import tableware
+
+    def bounds(ware, scale=1.0, count=0, cols=1):
+        pos = np.concatenate([p for _, p, _ in tableware.buffet_ware_parts(ware, scale, count, cols)])
+        return pos.min(0), pos.max(0)
+
+    lo, hi = bounds("chafer-rect")
+    assert tuple(hi - lo) == pytest.approx((0.356, 0.612, 0.31), abs=1e-6)
+    assert [r for r, _, _ in tableware.buffet_ware_parts("chafer-rect")] == ["steel", "handle"]
+    assert float(bounds("chafer-round")[1][2]) == pytest.approx(0.31) and float(bounds("coffee")[1][2]) == pytest.approx(0.6)
+    assert [r for r, _, _ in tableware.buffet_ware_parts("cake")] == ["stand", "cake", "icing"]
+    glasses = tableware.buffet_ware_parts("glasses", 1.0, 14, 6)
+    assert len(glasses) == 1 and glasses[0][0] == "glass"
+    assert tuple(bounds("chafer-rect", 0.8)[1]) == pytest.approx(tuple(bounds("chafer-rect")[1] * 0.8))
+    with pytest.raises(ValueError):
+        tableware.buffet_ware_parts("tort")

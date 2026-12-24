@@ -42,6 +42,9 @@ export type BoardTask = {
   assignees: TaskPerson[];
   comments: number;
   attachments: number;
+  /** Lista kontrolna (u536): odhaczone i wszystkie punkty — postęp „3/5” na karcie. */
+  checklistDone: number;
+  checklistTotal: number;
 };
 
 export type TaskBoardAccess = {
@@ -219,6 +222,8 @@ function normalizeTask(raw: Record<string, unknown>): BoardTask | null {
     })).filter((person) => person.id),
     comments: Number(raw.comments) || 0,
     attachments: Number(raw.attachments) || 0,
+    checklistDone: Number(raw.checklistDone) || 0,
+    checklistTotal: Number(raw.checklistTotal) || 0,
   };
 }
 
@@ -388,4 +393,93 @@ export async function uploadTaskAttachment(taskId: string, file: TaskUploadFile)
   }
   await parse(response);
   forgetTaskBoards();
+}
+
+// MARK: Lista kontrolna (u536)
+
+/** Punkt listy kontrolnej zadania (jak `taskChecklist.ts` na serwerze): jeden poziom podpunktów. */
+export type ChecklistItem = {
+  id: string;
+  parentId: string | null;
+  content: string;
+  done: boolean;
+  doneBy: string | null;
+  doneByName: string;
+  doneAt: string | null;
+  position: number;
+  children: ChecklistItem[];
+};
+/** Punkt w formularzu zadania: `id` — istniejący punkt, `key` — klucz w formularzu (także dla nowych). */
+export type ChecklistDraft = { key: string; id: string | null; content: string; done: boolean; children: ChecklistDraft[] };
+
+const checklistOf = (value: unknown): ChecklistItem[] => {
+  if (!Array.isArray(value)) return [];
+  return (value as Record<string, unknown>[]).map((raw) => ({
+    id: text(raw.id),
+    parentId: textOrNull(raw.parentId),
+    content: text(raw.content),
+    done: raw.done === true,
+    doneBy: textOrNull(raw.doneBy),
+    doneByName: text(raw.doneByName),
+    doneAt: textOrNull(raw.doneAt),
+    position: Number(raw.position) || 0,
+    children: checklistOf(raw.children),
+  })).filter((item) => item.id);
+};
+
+/** Wszystkie punkty (z podpunktami) — postęp „3/5”. */
+export function checklistProgress(items: ChecklistItem[]) {
+  const all = items.flatMap((item) => [item, ...item.children]);
+  return { done: all.filter((item) => item.done).length, total: all.length };
+}
+
+/** Lista z serwera jako punkty formularza (edycja zadania). */
+export function checklistDrafts(items: ChecklistItem[]): ChecklistDraft[] {
+  return items.map((item) => ({
+    key: item.id, id: item.id, content: item.content, done: item.done,
+    children: item.children.map((child) => ({ key: child.id, id: child.id, content: child.content, done: child.done, children: [] })),
+  }));
+}
+
+const draftPayload = (drafts: ChecklistDraft[]) => drafts
+  .filter((draft) => draft.content.trim())
+  .map((draft) => ({
+    id: draft.id, content: draft.content.trim(), done: draft.done,
+    children: draft.children.filter((child) => child.content.trim()).map((child) => ({ id: child.id, content: child.content.trim(), done: child.done })),
+  }));
+
+export async function loadTaskChecklist(taskId: string): Promise<ChecklistItem[]> {
+  const reply = await tasksGet<{ checklist?: unknown }>('detail', { id: taskId });
+  return checklistOf(reply.checklist);
+}
+
+/** Cała lista z formularza zadania (nowe punkty, zmiany, usunięte, kolejność). */
+export async function saveTaskChecklist(taskId: string, drafts: ChecklistDraft[]): Promise<ChecklistItem[]> {
+  const reply = await tasksPost<{ checklist?: unknown }>('checklistSave', { id: taskId, items: draftPayload(drafts) });
+  forgetTaskBoards();
+  return checklistOf(reply.checklist);
+}
+
+export async function addChecklistItem(taskId: string, content: string, parentId: string | null = null): Promise<ChecklistItem[]> {
+  const reply = await tasksPost<{ checklist?: unknown }>('checklistAdd', { id: taskId, content, parentId });
+  forgetTaskBoards();
+  return checklistOf(reply.checklist);
+}
+
+/** Odhaczenie punktu (punkt główny odhacza też podpunkty, ostatni podpunkt — punkt główny). */
+export async function setChecklistItemDone(taskId: string, itemId: string, done: boolean): Promise<ChecklistItem[]> {
+  const reply = await tasksPost<{ checklist?: unknown }>('checklistDone', { id: taskId, itemId, done });
+  forgetTaskBoards();
+  return checklistOf(reply.checklist);
+}
+
+export async function renameChecklistItem(taskId: string, itemId: string, content: string): Promise<ChecklistItem[]> {
+  const reply = await tasksPost<{ checklist?: unknown }>('checklistRename', { id: taskId, itemId, content });
+  return checklistOf(reply.checklist);
+}
+
+export async function deleteChecklistItem(taskId: string, itemId: string): Promise<ChecklistItem[]> {
+  const reply = await tasksPost<{ checklist?: unknown }>('checklistDelete', { id: taskId, itemId });
+  forgetTaskBoards();
+  return checklistOf(reply.checklist);
 }

@@ -4,7 +4,9 @@ import {
   EXTERNAL_MAX_PAGE_BYTES,
   EXTERNAL_MAX_PAGES,
   ExternalDocumentError,
+  externalDocumentDelete,
   externalDocumentDiscard,
+  externalDocumentGet,
   externalDocumentDuplicates,
   externalDocumentRead,
   externalDocumentSave,
@@ -26,7 +28,8 @@ export const maxDuration = 300;
  *   i duplikaty odczytanego dokumentu.
  * POST JSON op=read {companyId, path} — ponowny odczyt | discard {path} — plik bez dokumentu | save {data, path?,
  *   allowDuplicate?} — `saved: false` z listą duplikatów, gdy dokument już jest (w KSeF albo ten sam numer i wystawca)
- *   i nie potwierdzono „Zapisz mimo to”.
+ *   i nie potwierdzono „Zapisz mimo to”; z `id` — zmiana istniejącego dokumentu (`removeFile` — bez pliku) | delete {id}.
+ * GET op=document&id — dokument do edycji albo jako wzór kopii (u546).
  */
 
 type Row = Record<string, unknown>;
@@ -45,6 +48,7 @@ export async function GET(request: Request) {
     const op = params.get('op') || 'setup';
     if (op === 'setup') return nativeJson(await externalDocumentSetup(ctx));
     if (op === 'duplicates') return nativeJson(await externalDocumentDuplicates(ctx, Object.fromEntries(params.entries())));
+    if (op === 'document') return nativeJson(await externalDocumentGet(ctx, params.get('id')));
     return nativeJson({ error: 'Nieznana operacja.' }, 400);
   } catch (error) {
     return failure(error, 'Nie udało się przygotować formularza dokumentu.');
@@ -90,6 +94,8 @@ export async function POST(request: Request) {
         return nativeJson(await externalDocumentDiscard(ctx, body));
       case 'save':
         return nativeJson(await externalDocumentSave(ctx, body));
+      case 'delete':
+        return nativeJson(await externalDocumentDelete(ctx, body));
       default:
         return nativeJson({ error: 'Nieznana operacja.' }, 400);
     }

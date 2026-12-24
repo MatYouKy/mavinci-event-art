@@ -995,7 +995,86 @@ export function settlementCrewLineNote(
       : hours != null && cost.hourly_cost != null
         ? `${formatSettlementQuantity(hours)} h × ${formatPln(cost.hourly_cost)}/h = ${formatPln(total)}`
         : '';
-  return [summary, math].filter(Boolean).join(' · ');
+  const note = [summary, math].filter(Boolean).join(' · ');
+  // Gotówka z zysku (u543): ile osoba dostaje na rękę za ten event — koszt firmy powyżej zawiera już CIT i podatek od dywidendy.
+  const payout = settlementCrewCashPayout(note);
+  return payout ? `${note} · na rękę gotówką: ${payout.math}` : note;
+}
+
+export type SettlementCrewCashPayout = {
+  /** Wypłata na rękę za event [zł]. */
+  total: number;
+  /** „20 h × 37,50 zł/h = 750,00 zł” / „ryczałt = 500,00 zł”. */
+  math: string;
+};
+
+const notePln = (value: string): number | null => {
+  const parsed = Number(value.replace(/[\s\u00a0]/g, '').replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : null;
+};
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * Wypłata gotówką na rękę z notatki pozycji „Ekipa” wyliczonej z wynagrodzenia „gotówka z zysku” (u543): zapisane
+ * „na rękę gotówką: … = 750,00 zł” albo (starsze pozycje) z zasady „Pensja 6 000,00 zł / mies. gotówką z zysku … ÷ 160 h …
+ * · 20 h × 57,16 zł/h …” — pensja ÷ wymiar godzin × godziny, stawka × godziny albo ryczałt. `null` — to nie gotówka z zysku.
+ */
+export function settlementCrewCashPayout(note: string | null | undefined): SettlementCrewCashPayout | null {
+  if (!note) return null;
+  const saved = /na rękę gotówką: ([^\n]*?=\s*([\d\s\u00a0]+,\d{2}) zł)/.exec(note);
+  if (saved) {
+    const total = notePln(saved[2]);
+    return total == null ? null : { total, math: saved[1].trim() };
+  }
+  if (!/gotówką z zysku|wypłata z zysku/.test(note)) return null;
+  const rule = /(Pensja|Stawka|Ryczałt) ([\d\s\u00a0]+,\d{2}) zł/.exec(note);
+  const amount = rule ? notePln(rule[2]) : null;
+  if (!rule || amount == null) return null;
+  if (rule[1] === 'Ryczałt') return { total: round2(amount), math: `ryczałt = ${formatPln(amount)}` };
+  const hoursMatch = /([\d]+(?:,\d+)?) h × /.exec(note);
+  const hours = hoursMatch ? notePln(hoursMatch[1]) : null;
+  if (hours == null) return null;
+  let perHour = amount;
+  if (rule[1] === 'Pensja') {
+    const normMatch = /÷ ([\d\s\u00a0]+(?:,\d+)?) h/.exec(note);
+    const norm = normMatch ? notePln(normMatch[1]) : null;
+    if (!norm) return null;
+    perHour = round2(amount / norm);
+  }
+  const total = round2(perHour * hours);
+  return { total, math: `${formatSettlementQuantity(hours)} h × ${formatPln(perHour)}/h = ${formatPln(total)}` };
+}
+
+/**
+ * Gotówka na rękę z pozycji (u543): „Ekipa” wyliczona z wynagrodzenia „gotówka z zysku” — wypłata z notatki; inna pozycja
+ * kosztu z przełącznikiem „Gotówka z zysku” — jej kwota netto (to wypłata, podatek dolicza osobna pozycja). `null` — nie gotówka.
+ */
+export function settlementCashInHand(line: Pick<SettlementLine, 'kind' | 'note' | 'cash_payout' | 'net_amount'>): number | null {
+  if (line.kind !== 'cost') return null;
+  const crew = settlementCrewCashPayout(line.note);
+  if (crew) return crew.total;
+  return line.cash_payout ? line.net_amount : null;
+}
+
+/**
+ * Pozycja „Ekipa” z kosztem firmy już z CIT i dywidendą (gotówka z zysku), a do tego włączony przełącznik „Gotówka z zysku” —
+ * podatek liczy się drugi raz (osobna pozycja „Koszt wypłaty gotówką” od całej kwoty).
+ */
+export const settlementCashTwice = (line: Pick<SettlementLine, 'kind' | 'note' | 'cash_payout'>): boolean =>
+  line.kind === 'cost' && line.cash_payout && settlementCrewCashPayout(line.note) != null;
+
+/** Suma gotówki do wypłaty na rękę z pozycji wliczonych do podsumowania i liczba takich pozycji. */
+export function settlementCashInHandTotal(lines: SettlementLine[]): { total: number; count: number } {
+  let total = 0;
+  let count = 0;
+  for (const line of lines) {
+    if (!line.included) continue;
+    const value = settlementCashInHand(line);
+    if (value == null || value <= 0) continue;
+    total += value;
+    count += 1;
+  }
+  return { total: Math.round(total * 100) / 100, count };
 }
 
 /** Paliwo za przejazd: koszt netto za km × km, do grosza; `null` — brak danych. */

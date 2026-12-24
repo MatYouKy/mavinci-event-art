@@ -1,5 +1,6 @@
-import React from 'react';
-import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActionSheetIOS, Image, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActionMenu } from '../Inquiries/WorkspaceSheets';
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing, borderRadius, typography, glow } from '../../theme';
 import { mergeTaskFiles, pickTaskFiles, taskFileSize, type PickedTaskFile, type TaskFileSource } from '../../lib/taskFiles';
@@ -19,18 +20,38 @@ const SOURCES: ReadonlyArray<{ id: TaskFileSource; label: string; icon: IconName
   { id: 'clipboard', label: 'Wklej obraz', icon: 'clipboard' },
 ];
 
-/** Przyciski źródeł plików (także na ekranie szczegółów zadania). */
-export function TaskFileSources({ onPick, disabled = false }: { onPick: (source: TaskFileSource) => void; disabled?: boolean }) {
+/**
+ * Jeden mały przycisk „Załącz” (ikona spinacza) — po stuknięciu wybór źródła: zdjęcia, aparat, pliki albo obraz ze schowka
+ * (iOS — systemowy arkusz, Android — menu). Także na ekranie szczegółów zadania.
+ */
+export function TaskFileSources({ onPick, disabled = false, label = 'Załącz' }: { onPick: (source: TaskFileSource) => void; disabled?: boolean; label?: string }) {
+  const [menu, setMenu] = useState(false);
+  const open = () => {
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        { options: [...SOURCES.map((source) => source.label), 'Anuluj'], cancelButtonIndex: SOURCES.length, title: 'Dodaj załącznik', message: 'Zdjęcia, PDF-y, dokumenty i inne pliki do 50 MB' },
+        (index) => { if (index < SOURCES.length) onPick(SOURCES[index].id); },
+      );
+      return;
+    }
+    setMenu(true);
+  };
   return (
-    <View style={styles.sources}>
-      {SOURCES.map((source) => (
-        <TouchableOpacity key={source.id} onPress={() => onPick(source.id)} disabled={disabled} style={[styles.source, disabled && styles.disabled]}
-          accessibilityRole="button" accessibilityLabel={`Dodaj załącznik: ${source.label}`}>
-          <Feather name={source.icon} size={16} color={colors.primary.gold} />
-          <Text style={styles.sourceText}>{source.label}</Text>
-        </TouchableOpacity>
-      ))}
-    </View>
+    <>
+      <TouchableOpacity onPress={open} disabled={disabled} style={[styles.attach, disabled && styles.disabled]} hitSlop={6}
+        accessibilityRole="button" accessibilityLabel="Dodaj załącznik">
+        <Feather name="paperclip" size={16} color={colors.primary.gold} />
+        <Text style={styles.attachText}>{label}</Text>
+      </TouchableOpacity>
+      <ActionMenu
+        visible={menu}
+        title="Dodaj załącznik"
+        subtitle="Zdjęcia, PDF-y, dokumenty i inne pliki do 50 MB"
+        items={SOURCES.map((source) => ({ key: source.id, label: source.label, icon: source.icon }))}
+        onClose={() => setMenu(false)}
+        onPick={(key) => onPick(key as TaskFileSource)}
+      />
+    </>
   );
 }
 
@@ -68,8 +89,7 @@ export function TaskFilesField({ files, onChange, onError, disabled = false }: {
           </TouchableOpacity>
         </View>
       ))}
-      <TaskFileSources onPick={(source) => void pick(source)} disabled={disabled} />
-      <Text style={styles.hint}>Zdjęcia i zrzuty ekranu, PDF-y, dokumenty i inne pliki (do 50 MB). Możesz wybrać kilka naraz.</Text>
+      <TaskFileSources onPick={(source) => void pick(source)} disabled={disabled} label={files.length ? 'Załącz więcej' : 'Załącz'} />
     </View>
   );
 }
@@ -86,12 +106,11 @@ const styles = StyleSheet.create({
   name: { color: colors.text.primary, fontSize: typography.fontSizes.sm, fontWeight: typography.fontWeights.medium },
   meta: { color: colors.text.tertiary, fontSize: typography.fontSizes.xs, marginTop: 2 },
   remove: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  sources: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  source: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: spacing.md, borderRadius: borderRadius.md,
-    borderWidth: 1, borderColor: glow(0.12), backgroundColor: glow(0.03),
+  attach: {
+    alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, paddingHorizontal: spacing.sm + 2,
+    borderRadius: borderRadius.full, borderWidth: 1, borderColor: glow(0.14), backgroundColor: glow(0.03),
   },
-  sourceText: { color: colors.text.primary, fontSize: typography.fontSizes.sm, fontWeight: typography.fontWeights.medium },
+  attachText: { color: colors.primary.gold, fontSize: typography.fontSizes.sm },
   disabled: { opacity: 0.45 },
   hint: { color: colors.text.tertiary, fontSize: typography.fontSizes.xs },
 });

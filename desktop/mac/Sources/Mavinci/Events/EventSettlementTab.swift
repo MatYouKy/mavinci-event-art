@@ -357,7 +357,57 @@ enum SettlementText {
         } else if let hours, let hourly {
             math = quantity(hours) + " h × " + pln(hourly) + "/h = " + pln(total)
         }
-        return [summary, math].filter { !$0.isEmpty }.joined(separator: " · ")
+        let note = [summary, math].filter { !$0.isEmpty }.joined(separator: " · ")
+        // Gotówka z zysku (u543): ile osoba dostaje na rękę — koszt firmy zawiera już CIT i podatek od dywidendy.
+        if let payout = crewCashPayout(note) { return note + " · na rękę gotówką: " + payout.math }
+        return note
+    }
+    /// `settlementCrewCashPayout` (u543): wypłata gotówką na rękę z notatki pozycji „Ekipa” — zapisane „na rękę gotówką: … = X zł”
+    /// albo z zasady „Pensja … gotówką z zysku / wypłata z zysku … ÷ N h … · H h × …” (pensja ÷ wymiar × godziny, stawka × godziny, ryczałt).
+    static func crewCashPayout(_ note: String?) -> (total: Double, math: String)? {
+        guard let note, !note.isEmpty else { return nil }
+        func groups(_ pattern: String) -> [String]? {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: note, range: NSRange(note.startIndex..., in: note)) else { return nil }
+            return (0..<match.numberOfRanges).map { index in
+                Range(match.range(at: index), in: note).map { String(note[$0]) } ?? ""
+            }
+        }
+        func number(_ text: String) -> Double? {
+            Double(text.filter { !$0.isWhitespace }.replacingOccurrences(of: ",", with: "."))
+        }
+        func round2(_ value: Double) -> Double { (value * 100).rounded() / 100 }
+        if let saved = groups(#"na rękę gotówką: ([^\n]*?=\s*([\d\s\u00a0]+,\d{2}) zł)"#) {
+            guard let total = number(saved[2]) else { return nil }
+            return (total, saved[1].trimmingCharacters(in: .whitespaces))
+        }
+        guard note.contains("gotówką z zysku") || note.contains("wypłata z zysku"),
+              let rule = groups(#"(Pensja|Stawka|Ryczałt) ([\d\s\u00a0]+,\d{2}) zł"#), let amount = number(rule[2]) else { return nil }
+        if rule[1] == "Ryczałt" { return (round2(amount), "ryczałt = " + pln(amount)) }
+        guard let hoursText = groups(#"(\d+(?:,\d+)?) h × "#), let hours = number(hoursText[1]) else { return nil }
+        var perHour = amount
+        if rule[1] == "Pensja" {
+            guard let normText = groups(#"÷ ([\d\s\u00a0]+(?:,\d+)?) h"#), let norm = number(normText[1]), norm > 0 else { return nil }
+            perHour = round2(amount / norm)
+        }
+        let total = round2(perHour * hours)
+        return (total, quantity(hours) + " h × " + pln(perHour) + "/h = " + pln(total))
+    }
+    /// `settlementCashInHand` (u543): „Ekipa” z gotówką z zysku — wypłata z notatki; inny koszt z „Gotówka z zysku” — kwota netto.
+    static func cashInHand(_ line: Settlement.Line) -> Double? {
+        guard line.kind == "cost" else { return nil }
+        if let crew = crewCashPayout(line.note) { return crew.total }
+        return line.cash_payout == true ? line.net_amount : nil
+    }
+    /// `settlementCashTwice`: koszt firmy już z CIT i dywidendą, a włączona „Gotówka z zysku” dolicza podatek drugi raz.
+    static func cashTwice(_ line: Settlement.Line) -> Bool {
+        line.kind == "cost" && line.cash_payout == true && crewCashPayout(line.note) != nil
+    }
+    /// „1 pozycja”, „3 pozycje”, „5 pozycji”.
+    static func positions(_ n: Int) -> String {
+        if n == 1 { return "1 pozycja" }
+        let tens = n % 100
+        return (2...4).contains(n % 10) && !(12...14).contains(tens) ? "\(n) pozycje" : "\(n) pozycji"
     }
     /// `settlementVehicleCost`: paliwo netto za km × km, do grosza.
     static func vehicleCost(_ perKm: Double?, _ km: Double?) -> Double? {
@@ -887,6 +937,21 @@ struct SettlementConfirm: Identifiable {
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(row.strong ? theme.accent.opacity(0.1) : Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
             }
+            // Gotówka do wypłaty na rękę (u543): suma z pozycji „gotówka z zysku” wliczonych do podsumowania.
+            let cash = s.lines.filter(\.included).compactMap { SettlementText.cashInHand($0) }.filter { $0 > 0 }
+            if !cash.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Gotówka do wypłaty na rękę").font(.callout)
+                        Spacer()
+                        Text(SettlementText.pln(cash.reduce(0, +))).font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(theme.accent)
+                    }
+                    Text(SettlementText.positions(cash.count) + " „gotówka z zysku” — tyle trzeba przygotować w gotówce (koszt firmy z podatkami jest wyżej).")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.accent.opacity(0.25)))
+            }
         }
     }
 
@@ -1269,6 +1334,7 @@ struct SettlementConfirm: Identifiable {
     var body: some View {
         let meta = [line.detail, line.date.map { SettlementText.date($0) }, SettlementText.sources[line.source_type] ?? line.source_type].compactMap { $0 }.filter { !$0.isEmpty }
         let showSuggested = line.auto && line.suggested_net != nil && line.suggested_net != line.net_amount
+        let crewCash = line.kind == "cost" ? SettlementText.crewCashPayout(line.note) : nil
         let showCategorySwitch = !manual && line.kind == "cost" && can("category") && ["subcontractor", "direct_cost"].contains(line.category)
         let showControls = canEdit && (can("included") || can("net") || can("note") || can("confirm") || can("cash") || showCategorySwitch || (manual && can("delete")))
         return VStack(alignment: .leading, spacing: 6) {
@@ -1290,7 +1356,23 @@ struct SettlementConfirm: Identifiable {
                         .strikethrough(!line.included)
                     if let gross = line.gross_amount { Text("brutto " + SettlementText.pln(gross)).font(.caption).foregroundStyle(.secondary) }
                     if showSuggested { Text("wyliczone: " + SettlementText.pln(line.suggested_net)).font(.caption).foregroundStyle(.secondary).help("Kwota wyliczona z dokumentów przed zmianą") }
+                    if let crew = crewCash {
+                        (Text(SettlementText.pln(crew.total)).font(.callout.weight(.semibold).monospacedDigit()) + Text(" na rękę").font(.caption))
+                            .foregroundStyle(theme.accent).help("Na rękę gotówką: " + crew.math)
+                    }
                 }
+            }
+            if let crew = crewCash {
+                (Text("Gotówka na rękę: " + SettlementText.pln(crew.total)).foregroundColor(theme.accent)
+                 + Text(" · " + crew.math + " · koszt firmy " + SettlementText.pln(line.net_amount) + " zawiera CIT i podatek od dywidendy").foregroundColor(.secondary))
+                    .font(.caption)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+            }
+            if SettlementText.cashTwice(line) {
+                Text("Ta kwota to już koszt firmy z CIT i podatkiem od dywidendy — włączona „\(SettlementText.cashLabel)” dolicza ten podatek drugi raz (osobna pozycja „Koszt wypłaty gotówką”). Wyłącz przełącznik przy tej pozycji.")
+                    .font(.caption).foregroundStyle(CrmTheme.rgb(0xfcd34d))
             }
             if line.source_changed {
                 Text(sourceChanged).font(.caption).foregroundStyle(CrmTheme.rgb(0xfcd34d))

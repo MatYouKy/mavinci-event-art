@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, ArrowRightLeft, FileText, Link as LinkIcon, Loader2, MessageSquareText, RefreshCw, UserRound, X } from 'lucide-react';
+import { bankLinkExplanation, loadBankDocumentPayments, type BankDocumentPayment } from '@/lib/invoices/bankLinkKind';
 import { supabase } from '@/lib/supabase/browser';
 import { repairBrokenBankText } from '@/lib/bankTextEncoding';
 import { decodeTextEntities } from '@/lib/textEncoding';
@@ -126,6 +127,8 @@ type Details = {
   canViewPersonnel: boolean;
   canManagePersonnel: boolean;
   allocationsComplete: boolean;
+  /** Płatności z wyciągu dokumentów (u545) — rodzaj powiązania: dokument / płatność zbiorcza, częściowe. */
+  docPayments: Map<string, BankDocumentPayment[]>;
 };
 
 const STATEMENT_FIELDS = 'id,my_company_id,file_name,file_type,import_format,account_type,account_number,statement_month,statement_year,processed,validation_status';
@@ -314,6 +317,9 @@ export default function BankTransactionDetailsModal({ transaction, onClose, onMa
       if (!allocationsComplete && !ledger.failed && !personnel.failed) warnings.push('Podgląd nie obejmuje całego zapisanego rozliczenia lub stan wymaga sprawdzenia. Część powiązań może być niedostępna dla Twojego konta. Akcje rozliczenia są zablokowane.');
       const documentResult = await readDocuments(allocations, legacy ? row.matched_invoice_id : null);
       warnings.push(...documentResult.warnings);
+      const docPayments = await loadBankDocumentPayments(supabase, allocations.map((a) => ({
+        source: a.document_source, id: a.invoice_id || a.ksef_invoice_id || a.external_invoice_id,
+      })));
       let paired: Details['paired'] = null;
       if (row.paired_bank_transaction_id) {
         const pair = await read<BankTransactionDetailsTransaction>(supabase.from('bank_transactions')
@@ -331,7 +337,7 @@ export default function BankTransactionDetailsModal({ transaction, onClose, onMa
         fresh: { ...row, company_id: source.data?.my_company_id || transaction.company_id, posting_date: row.posting_date || '',
           amount: Number(row.amount), allocated_amount: Math.max(storedAllocated, visibleAllocated), manual_match: Boolean(row.manual_match) },
         statement: source.data, allocations, documents: documentResult.documents, personnel: payroll,
-        supporting: supporting.data || [], paired, warnings,
+        supporting: supporting.data || [], paired, warnings, docPayments,
         canManage: sourceVerified && managePermission.data === true,
         canViewPersonnel: personnelPermission.data === true,
         canManagePersonnel: personnelManagePermission.data === true,
@@ -422,6 +428,17 @@ export default function BankTransactionDetailsModal({ transaction, onClose, onMa
                     <Field label="Kontrahent">{document ? text(document.party) : 'Brak dostępu do dokumentu'}</Field><Field label="Wystawienie">{document ? date(document.issueDate) : 'Niedostępne'}</Field><Field label="Termin płatności">{document ? date(document.dueDate) : 'Niedostępny'}</Field>
                     {document?.reference && <div className="sm:col-span-2 lg:col-span-3"><Field label="Numer KSeF">{document.reference}</Field></div>}
                     {documentCurrency !== allocation.currency && <div className="sm:col-span-2 lg:col-span-3"><Field label="Zapisane przewalutowanie">{Number(allocation.exchange_rate) > 0 ? `1 ${documentCurrency} = ${Number(allocation.exchange_rate).toLocaleString('pl-PL', { maximumFractionDigits: 8 })} ${allocation.currency}` : 'Nie zapisano kursu'} — kurs wynikający z przypisanych kwot, nie bieżący kurs rynkowy.</Field></div>}
+                    {(() => {
+                      // Rodzaj powiązania (u545): 1 do 1, dokument zbiorczy (kilka płatności), płatność zbiorcza (kilka dokumentów), częściowe.
+                      const key = `${allocation.document_source}:${documentId}`;
+                      const link = bankLinkExplanation({
+                        transaction: { id: fresh.id, amount: Number(fresh.amount), currency: fresh.currency, allocated: details.allocations.reduce((s, a) => s + Number(a.amount), 0) },
+                        allocations: details.allocations.map((a) => ({ key: `${a.document_source}:${a.invoice_id || a.ksef_invoice_id || a.external_invoice_id}`, number: details.documents[`${a.document_source}:${a.invoice_id || a.ksef_invoice_id || a.external_invoice_id}`]?.number, amount: Number(a.amount) })),
+                        document: { key, number: document?.number, due: document?.amount ?? null, currency: documentCurrency },
+                        payments: details.docPayments.get(key) || [{ transactionId: fresh.id, date: fresh.transaction_date, amount: Number(allocation.document_amount ?? allocation.amount) }],
+                      });
+                      return <div className="sm:col-span-2 lg:col-span-3"><Field label={`Rodzaj powiązania: ${link.label}`}>{link.lines.join('\n')}</Field></div>;
+                    })()}
                     {!!allocation.match_reasons?.length && <div className="sm:col-span-2 lg:col-span-3"><Field label="Podstawa dopasowania">{allocation.match_reasons.map((reason) => text(reason)).join('\n')}</Field></div>}
                   </dl>
                 </article>;

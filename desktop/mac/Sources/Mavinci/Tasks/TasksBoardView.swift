@@ -388,6 +388,12 @@ struct TaskDetailsRequest: Identifiable { let id: String }
                         .background(CrmTheme.rgb(0x3b82f6).opacity(0.14), in: Capsule()).foregroundStyle(CrmTheme.rgb(0x60a5fa))
                 }
                 if task.attachments > 0 { Label("\(task.attachments)", systemImage: "paperclip").font(.caption2).foregroundStyle(.secondary) }
+                if let total = task.checklistTotal, total > 0 {
+                    let done = task.checklistDone ?? 0
+                    Label("\(done)/\(total)", systemImage: "checklist").font(.caption2.weight(.medium))
+                        .foregroundStyle(done == total ? CrmTheme.rgb(0x4ade80) : Color.secondary)
+                        .help("Odhaczone \(done) z \(total)")
+                }
             }
             if !people.isEmpty {
                 HStack(spacing: -7) {
@@ -612,6 +618,7 @@ struct TaskDetailsRequest: Identifiable { let id: String }
                 }.controlSize(.small)
             }
             if !task.description.isEmpty { section("Opis") { Text(task.description).textSelection(.enabled) } }
+            section("Do odhaczenia") { TaskChecklistSection(task: task, store: store) }
             section("Szczegóły") {
                 VStack(alignment: .leading, spacing: 6) {
                     if let due = TaskDates.label(task, long: true) { row("Termin wykonania", due) }

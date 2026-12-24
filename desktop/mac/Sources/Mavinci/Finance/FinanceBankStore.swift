@@ -620,6 +620,21 @@ enum BankPreviewItem: Identifiable {
 
     /// Po dodaniu dokumentu spoza KSeF (`ExternalDocumentWindow`): rejestr dokumentów i miesiące uzgodnienia działalności do ponownego
     /// wczytania (otwarta działalność — od razu), stan Finansów (centrum, terminy) — w tle.
+    /// Usunięcie dokumentu spoza KSeF (u546, jak „Usuń” w CRM) — powiązania z wyciągiem znikają razem z dokumentem.
+    func deleteExternalDocument(id: String, company: String) async {
+        guard let api, busy == nil else { return }
+        busy = "Usuwanie dokumentu…"
+        defer { busy = nil }
+        do {
+            let data = try await api.post("/finance/external", ["op": .string("delete"), "id": .string(id)])
+            let reply = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
+            if case .string(let message)? = reply["message"] { workspace?.succeed(message) } else { workspace?.succeed("Dokument został usunięty.") }
+            await externalDocumentAdded(company: company)
+        } catch {
+            workspace?.error = failureText(error, "Nie udało się usunąć dokumentu.")
+        }
+    }
+
     func externalDocumentAdded(company: String) async {
         documentLists = documentLists.filter { !$0.key.hasPrefix(company + "|") }
         months = months.filter { !$0.key.hasPrefix(company + ":") }

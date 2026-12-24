@@ -94,6 +94,8 @@ enum FinDocumentText {
     @State private var sortOrder = [KeyPathComparator(\FinDocument.sortDate, order: .reverse)]
     @State private var preview: BankPreviewItem?
     @State private var addingDocument: ExternalDocumentRequest?
+    /// „Usuń” dokument spoza KSeF — potwierdzenie (u546).
+    @State private var deleting: FinDocument?
 
     private var reply: FinDocumentsReply? { store.company.flatMap { store.documentLists[store.documentsKey($0.id)] } }
 
@@ -123,6 +125,28 @@ enum FinDocumentText {
         .onChange(of: store.company?.id) { selection = nil }
         .sheet(item: $preview) { item in BankPreviewSheet(item: item, store: store) }
         .formWindow(item: $addingDocument, kind: .externalDocument) { request in ExternalDocumentWindow(request: request, store: store) }
+        .confirmationDialog("Usunąć dokument \(deleting?.number ?? "")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+            Button("Usuń dokument", role: .destructive) {
+                if let document = deleting, let company = store.company?.id {
+                    if selection == document.id { selection = nil }
+                    Task { await store.deleteExternalDocument(id: document.documentID, company: company) }
+                }
+                deleting = nil
+            }
+            Button("Anuluj", role: .cancel) { deleting = nil }
+        } message: {
+            Text("Dokument spoza KSeF i jego plik zostaną usunięte, a powiązania z płatnościami z wyciągu — cofnięte. Tej operacji nie można cofnąć.")
+        }
+    }
+
+    /// Dokument spoza KSeF, który można zmieniać (poziom „Zarządzanie finansami” działalności) — jak menu „…” w CRM.
+    private func editable(_ document: FinDocument) -> Bool { document.source == "external" && (reply?.canManage ?? false) }
+
+    @ViewBuilder private func externalActions(_ document: FinDocument) -> some View {
+        Button { addingDocument = ExternalDocumentRequest(companyID: store.company?.id, editID: document.documentID) } label: { Label("Edytuj", systemImage: "pencil") }
+        Button { addingDocument = ExternalDocumentRequest(companyID: store.company?.id, copyFromID: document.documentID) } label: { Label("Duplikuj", systemImage: "plus.square.on.square") }
+        Divider()
+        Button(role: .destructive) { deleting = document } label: { Label("Usuń", systemImage: "trash") }
     }
 
     /// Wczytanie przy zmianie działalności i okresu.
@@ -323,9 +347,23 @@ enum FinDocumentText {
                     }
                 }
                 .width(min: 110, ideal: 140)
+                TableColumn("") { document in
+                    if editable(document) {
+                        MoreMenu {
+                            externalActions(document)
+                            Divider()
+                            menu(document)
+                        }
+                        .help("Edytuj, duplikuj albo usuń dokument")
+                    }
+                }
+                .width(34)
             }
             .contextMenu(forSelectionType: String.self) { ids in
-                if let id = ids.first, let document = reply.documents.first(where: { $0.id == id }) { menu(document) }
+                if let id = ids.first, let document = reply.documents.first(where: { $0.id == id }) {
+                    if editable(document) { externalActions(document); Divider() }
+                    menu(document)
+                }
             } primaryAction: { ids in
                 if let id = ids.first, let document = reply.documents.first(where: { $0.id == id }) { showDocument(document) }
             }
@@ -372,6 +410,11 @@ enum FinDocumentText {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
+            if editable(document) {
+                Button { addingDocument = ExternalDocumentRequest(companyID: store.company?.id, editID: document.documentID) } label: { Label("Edytuj", systemImage: "pencil") }
+                Button { addingDocument = ExternalDocumentRequest(companyID: store.company?.id, copyFromID: document.documentID) } label: { Label("Duplikuj", systemImage: "plus.square.on.square") }
+                Button(role: .destructive) { deleting = document } label: { Label("Usuń", systemImage: "trash") }
+            }
             if document.previewable {
                 Button { showDocument(document) } label: { Label("Podgląd", systemImage: "doc.richtext") }
             }

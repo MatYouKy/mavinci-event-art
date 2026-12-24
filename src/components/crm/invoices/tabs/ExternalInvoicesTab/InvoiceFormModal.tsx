@@ -97,6 +97,7 @@ export function InvoiceFormModal({
     seller_nip: invoice?.seller_nip ?? prefill?.seller_nip ?? '',
     invoice_number: invoice?.invoice_number ?? prefill?.invoice_number ?? '',
     label: invoice?.label ?? prefill?.label ?? '',
+    seller_account_ref: invoice?.seller_account_ref ?? '',
     invoice_date:
       invoice?.invoice_date ?? prefill?.invoice_date ?? new Date().toISOString().slice(0, 10),
 
@@ -307,6 +308,8 @@ export function InvoiceFormModal({
       seller_nip: form.seller_nip.trim() || null,
       invoice_number: form.invoice_number.trim(),
       label: form.label.trim() || null,
+      // Kolumna z migracji 20261224150000 — wysyłana tylko z wartością (albo gdy dokument już ją ma).
+      ...(form.seller_account_ref.trim() || invoice?.seller_account_ref ? { seller_account_ref: form.seller_account_ref.trim() || null } : {}),
       invoice_date: form.invoice_date,
       payment_method: form.payment_method || null,
       amount_net: form.amount_net ? Number(form.amount_net) : null,
@@ -603,6 +606,19 @@ export function InvoiceFormModal({
             onChange={(e) => setForm({ ...form, label: e.target.value })}
           />
         </div>
+        {!isPolicy && (
+          <div>
+            <label className={labelClass}>Numer konta u sprzedawcy (opcjonalnie)</label>
+            <input
+              className={inputClass}
+              value={form.seller_account_ref}
+              maxLength={60}
+              placeholder="np. Google Ads 970-187-1913"
+              title="Numer konta albo klienta u sprzedawcy, który jest w tytule płatności z banku (np. „GOOGLE *ADS 9701871913”). Uzgodnienie wyciągów podpowie ten dokument przy płatnościach z tym numerem — także fakturę zbiorczą za kilka płatności. Przy powiązaniu płatności Google Ads uzupełnia się sam."
+              onChange={(e) => setForm({ ...form, seller_account_ref: e.target.value })}
+            />
+          </div>
+        )}
         <div>
           <label className={labelClass}>{isPolicy ? 'Data wystawienia polisy' : 'Data dokumentu'} *</label>
           <input

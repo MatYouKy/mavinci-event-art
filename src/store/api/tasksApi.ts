@@ -2,6 +2,7 @@ import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query/react';
 import { supabase } from '@/lib/supabase/browser';
 import { sendTaskAssignmentPush } from '@/lib/CRM/tasks/sendTaskAssignmentPush';
 import { watchTaskChanges } from '@/lib/CRM/tasks/watchTaskChanges';
+import { checklistCounts } from '@/lib/CRM/tasks/taskChecklist';
 
 export interface TaskListItem {
   id: string;
@@ -33,6 +34,8 @@ export interface TaskListItem {
     };
   }[];
   comments_count?: number;
+  checklist_done?: number;
+  checklist_total?: number;
   inquiry_id?: string | null;
   event_id?: string | null;
 }
@@ -167,6 +170,12 @@ export const tasksApi = createApi({
               };
             }),
           );
+          // Lista do odhaczenia (u536): postęp „3/5” na kartach — jedno zbiorcze zapytanie.
+          const checklists = await checklistCounts(supabase as any, tasksWithDetails.map((task) => String(task.id)));
+          tasksWithDetails.forEach((task: any) => {
+            task.checklist_done = checklists.get(String(task.id))?.done ?? 0;
+            task.checklist_total = checklists.get(String(task.id))?.total ?? 0;
+          });
 
           const priorityOrder = { urgent: 4, high: 3, medium: 2, low: 1 };
           const sortedTasks = tasksWithDetails.sort((a, b) => {

@@ -3,6 +3,7 @@ import type { NativeContext } from './auth';
 import { collectionItems, collectionState, invalidateNativeSync } from './sync';
 import { inquirySourceLabel, inquiryTitleLabel, inquiryTypeLabels } from '@/lib/ui/systemLabels';
 import { cleanInquiryMessage } from '@/lib/CRM/inquiries/cleanInquiryMessage';
+import { inquiryIntake } from '@/lib/CRM/inquiries/inquiryIntake';
 
 /*
  * Lejek zapytań na Macu (`/crm/inquiries`): te same zapytania co strona (`InquiriesPageClient` — `tasks` z opiekunem,
@@ -24,7 +25,7 @@ async function loadInquiries(ctx: NativeContext): Promise<Item[]> {
     const { data, error } = await ctx.supabase
       .from('tasks')
       .select(
-        `id, title, description, created_at, updated_at, due_date,
+        `id, title, description, created_at, created_by, updated_at, due_date,
          inquiry_details, inquiry_stage, inquiry_owner_id, next_action_at, last_contact_at,
          first_contact_at, sla_first_contact_due_at,
          estimated_value, win_probability, lost_reason, lost_reason_category,
@@ -44,6 +45,13 @@ async function loadInquiries(ctx: NativeContext): Promise<Item[]> {
   const { data: memberships } = await ctx.supabase
     .from('inquiry_team_members').select('inquiry_id').eq('employee_id', ctx.employee.id).eq('is_active', true);
   const member = new Set((memberships || []).map((row: Row) => String(row.inquiry_id)));
+  // Kto dodał zapytanie do lejka (`tasks.created_by` = `employees.id`, bez klucza obcego — osobne zapytanie).
+  const creatorIds = [...new Set(rows.map((t) => t.created_by).filter(Boolean).map(String))];
+  const creators = new Map<string, string>();
+  if (creatorIds.length) {
+    const { data: people } = await ctx.supabase.from('employees').select('id, name, surname').in('id', creatorIds);
+    for (const person of (people || []) as Row[]) creators.set(String(person.id), `${text(person.name)} ${text(person.surname)}`.trim());
+  }
 
   return rows.map((t) => {
     const d = (t.inquiry_details && typeof t.inquiry_details === 'object' ? t.inquiry_details : {}) as Row;
@@ -51,6 +59,7 @@ async function loadInquiries(ctx: NativeContext): Promise<Item[]> {
     const organization = t.organization && typeof t.organization === 'object' ? (t.organization as Row) : null;
     const contact = t.contact && typeof t.contact === 'object' ? (t.contact as Row) : null;
     const contactName = text(contact?.full_name) || [contact?.first_name, contact?.last_name].filter(Boolean).join(' ');
+    const intake = inquiryIntake(d, t.created_at, t.created_by ? creators.get(String(t.created_by)) : null);
     return {
       id: String(t.id),
       item: {
@@ -88,6 +97,10 @@ async function loadInquiries(ctx: NativeContext): Promise<Item[]> {
         sourceName: text(d.source_name),
         member: member.has(String(t.id)),
         createdAt: t.created_at,
+        // Kiedy wpłynęło i jak trafiło do lejka (`inquiryIntake.ts`).
+        receivedAt: intake.receivedAt,
+        addedBy: intake.addedBy,
+        showAdded: intake.showAdded,
         // Kalendarz (jak `fetchCalendarEvents`): termin wydarzenia z zapytania albo termin zadania i klient do podpisu.
         termin: text(d.termin) || null,
         dueDate: t.due_date ?? null,

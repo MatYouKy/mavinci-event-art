@@ -330,9 +330,11 @@ function outlineMeshes(kind: 'grid-900' | 'caster-900'): MeyerMesh[] {
 /**
  * Siatki uchwytów LINA (u438): jarzmo (podwieszone i odwrócone), płytki MPA, uchwyt U i adapter na sztycę — z rysunku LINA 2D.
  * Od u444 uchwyt U w obu ustawieniach (`ubracket` — szczelina z przodu, maksymalny uptilt; `ubracket-back` — obrócony o 180°,
- * szczelina z tyłu, maksymalny downtilt) i śruby uchwytu w punktach skrzyni (`ubolt`, początek w osi śruby).
+ * szczelina z tyłu, maksymalny downtilt) i śruby uchwytu w punktach skrzyni (`ubolt`, początek w osi śruby). Od u537 uchwyt U
+ * podwieszony (`ubracket-hung`, `ubracket-hung-back`) — odbity w pionie, początek na wierzchu płyty.
  */
-export type MeyerHardwareMesh = 'yoke' | 'yoke-down' | 'mpa2' | 'mpa3' | 'ubracket' | 'ubracket-back' | 'ubolt' | 'adapter';
+export type MeyerHardwareMesh = 'yoke' | 'yoke-down' | 'mpa2' | 'mpa3' | 'ubracket' | 'ubracket-back' | 'ubracket-hung' | 'ubracket-hung-back'
+  | 'ubolt' | 'adapter';
 
 /** Płyta z wielokąta w płaszczyźnie y–z (x od x0 do x1) — żebra adaptera. */
 function plateYZ(mesh: Mesh, profile: P2[], x0: number, x1: number) {
@@ -381,10 +383,14 @@ function hardwareMeshesOf(kind: MeyerHardwareMesh): MeyerMesh[] {
       parts.of(COLORS.rig).prism(MPA_OUTLINE[kind], Math.min(a, b), Math.max(a, b));
     }
     parts.of(COLORS.pin).cylinder([0, -MPA_Y[1] - 0.004, 0], [0, MPA_Y[1] + 0.004, 0], 0.006, 10);
-  } else if (kind === 'ubracket' || kind === 'ubracket-back') {
-    // Obrócony o 180° wokół osi sztycy — lustro w x (płyta symetryczna).
-    const outline = kind === 'ubracket' ? UBR_SIDE : UBR_SIDE.map(([x, z]): P2 => [-x, z]).reverse();
-    steel.box(-UBR.half, UBR.half, -UBR.halfY, UBR.halfY, 0, UBR.plate);
+  } else if (kind === 'ubracket' || kind === 'ubracket-back' || kind === 'ubracket-hung' || kind === 'ubracket-hung-back') {
+    // Obrócony o 180° wokół osi sztycy — lustro w x (płyta symetryczna); podwieszony (u537) — dodatkowo lustro w z.
+    const back = kind === 'ubracket-back' || kind === 'ubracket-hung-back';
+    const hung = kind === 'ubracket-hung' || kind === 'ubracket-hung-back';
+    let outline = back ? UBR_SIDE.map(([x, z]): P2 => [-x, z]).reverse() : UBR_SIDE;
+    if (hung) outline = outline.map(([x, z]): P2 => [x, -z]).reverse();
+    if (hung) steel.box(-UBR.half, UBR.half, -UBR.halfY, UBR.halfY, -UBR.plate, 0);
+    else steel.box(-UBR.half, UBR.half, -UBR.halfY, UBR.halfY, 0, UBR.plate);
     for (const side of [1, -1]) {
       const a = side * UBR.inner;
       const b = side * UBR.halfY;
@@ -655,13 +661,20 @@ export const MEYER_LINK = { width: 0.025, thickness: 0.006, offset: L.linkY, col
  * dwóch skrzyniach (na dolnej), MPA-3 przy jednej i trzech (na środkowej). Uchwyt U MUB-MINA/LINA (PN 40.207.030.01, 2,63 kg) —
  * na podłożu albo na sztycy do dwóch LINA; jedna skrzynia w ustawieniu maksymalnego uptiltu (szczelina z przodu) płynnie od 0°
  * do +20°, w ustawieniu maksymalnego downtiltu (uchwyt obrócony o 180°, szczelina z tyłu) od +10° do −10°; dwie — tylko 0°, +5°
- * albo +10° w obu ustawieniach. Na sztycę — adapter 35 mm. Źródła: Meyer Sound „QuickFly Rigging” (docs.meyersound.com) i rysunek „LINA 2D” (lina_2d.dwg, cale):
+ * albo +10° w obu ustawieniach. Na sztycę — adapter 35 mm. Od u537 uchwyt U także podwieszony (do sufitu albo konstrukcji, odwrócony
+ * — płyta na górze, skrzynie pod nią): do pięciu LINA (z kratownicy na obejmie — dwie); jedna skrzynia w ustawieniu maksymalnego
+ * downtiltu (szczelina z przodu) płynnie od 0° do −20°, maksymalnego uptiltu (szczelina z tyłu) od +10° do −10°; kilka — tylko +10°,
+ * 0°, −5°, −10° i −20°. Źródła: Meyer Sound „QuickFly Rigging” (docs.meyersound.com) i rysunek „LINA 2D” (lina_2d.dwg, cale):
  * wymiary jarzma, płytek, uchwytu U i adaptera, położenie osi obrotu względem skrzyń.
  */
 export type MeyerHardware = 'mya' | 'mub';
 export const MEYER_HARDWARE = {
   mya: { label: 'Jarzmo MYA-MINA/LINA', weight: 5.85, flownMax: 3, poleMax: 2, flownTilt: [-30, 90] as const, poleTilt: [-90, 30] as const },
-  mub: { label: 'Uchwyt MUB-MINA/LINA', weight: 2.63, max: 2, singleTilt: [-20, 10] as const, multiTilt: [0, -5, -10] as const },
+  mub: {
+    label: 'Uchwyt MUB-MINA/LINA', weight: 2.63, max: 2, singleTilt: [-20, 10] as const, multiTilt: [0, -5, -10] as const,
+    // Podwieszony (u537): do 5 LINA, z kratownicy na obejmie do 2; kąty [°, + przód w dół].
+    flownMax: 5, trussMax: 2, flownSingleTilt: [-10, 20] as const, flownMultiTilt: [-10, 0, 5, 10, 20] as const,
+  },
 } as const;
 /** Adapter na sztycę 35 mm pod jarzmem albo uchwytem U (rysunek LINA 2D: 179 × 110 × 92,8 mm). */
 export const MEYER_POLE_ADAPTER = { label: 'Adapter na sztycę 35 mm', height: 0.0928, halfX: 0.055, halfY: 0.0895 };
@@ -699,13 +712,11 @@ const MPA_OUTLINE: Record<'mpa2' | 'mpa3', P2[]> = {
 /** Płytki MPA po bokach skrzyń: od płyty bocznej LINA (515 mm) na zewnątrz, 3 mm. */
 const MPA_Y = [0.2575, 0.2605] as const;
 
-/** Uchwyt LINA z parametrów (`hardware`); MUB tylko na podłożu i na sztycy (statywie), inne modele — `null`. */
+/** Uchwyt LINA z parametrów (`hardware`): jarzmo MYA albo uchwyt U MUB (od u537 też podwieszony); inne modele — `null`. */
 export function meyerHardware(item: Pick<SceneItem, 'params'>, model: MeyerModel | null): MeyerHardware | null {
   if (model !== 'LINA') return null;
   const value = item.params.hardware;
-  if (value === 'mya') return 'mya';
-  if (value === 'mub' && String(item.params.stack || 'ground') !== 'flown') return 'mub';
-  return null;
+  return value === 'mya' || value === 'mub' ? value : null;
 }
 
 /** Uchwyt w olinowaniu: oś obrotu, jarzmo podwieszone albo odwrócone (na sztycy), płytka MPA, adapter i wysokość spodu uchwytu U. */
@@ -722,8 +733,10 @@ export interface MeyerHardwareRig {
   plate: { kind: 'mpa2' | 'mpa3'; pose: MeyerPose } | null;
   /** Adapter na sztycę 35 mm pod uchwytem (wierzch sztycy w `item.z`). */
   adapter: boolean;
-  /** Uchwyt U obrócony o 180° (u444, maksymalny downtilt — szczelina z tyłu): przy pochyleniu w dół. */
+  /** Uchwyt U obrócony o 180° (u444, szczelina z tyłu): na podłożu przy pochyleniu w dół, podwieszony — w górę. */
   reversed: boolean;
+  /** Uchwyt U podwieszony (u537): płyta na górze w `item.z`, boki w dół, skrzynie pod nim — rysunek z podłoża odbity w pionie. */
+  hung: boolean;
   /** Śruby uchwytu U w punktach dolnej skrzyni (tylna i przednia, układ elementu); jarzmo — bez. */
   bolts: P2[];
 }
@@ -897,8 +910,9 @@ function hardwareRig(
   const flown = stack === 'flown';
   const t = numOf(item.tilt, 0);
   const warnings: string[] = [];
-  // Skrzynia na uchwycie: MUB — dolna, MYA — z płytką MPA (przy dwóch dolna, przy jednej i trzech środkowa).
-  const ref = kind === 'mub' ? count - 1 : count === 2 ? 1 : Math.floor((count - 1) / 2);
+  // Skrzynia na uchwycie: MUB — dolna (podwieszony — górna), MYA — z płytką MPA (przy dwóch dolna, przy jednej i trzech środkowa).
+  const hung = kind === 'mub' && flown;
+  const ref = meyerHardwareRef(kind, count, flown);
   // Kolumna od góry na GuideALinks z kątami między skrzyniami (u444, tylny łącznik, jak w gronie); kąt ustawia wiersz skrzyni
   // dalszej od uchwytu. Potem obrót całej kolumny tak, żeby skrzynia na uchwycie stała przy 0°.
   const raw: MeyerPose[] = [{ x: 0, z: 0, a: 0 }];
@@ -946,11 +960,18 @@ function hardwareRig(
     // Uchwyt U pod dolną LINA: śruby skrzyni w tylnym otworze (oś szczeliny) i na dole szczeliny (u444). Pochylenie w górę albo 0° —
     // szczelina z przodu: jedna LINA obraca się wokół tylnej śruby (szczelina), dwie — wokół przedniej (otwory tylne 0°, +5°, +10°).
     // W dół — uchwyt obrócony o 180° (szczelina z tyłu): przednia śruba skrzyni w przednim otworze osi szczeliny, obrót wokół niej.
+    // Podwieszony (u537): ten sam układ odbity w pionie (z → −z, pochylenie → −pochylenie) — płyta na górze w `item.z`, śruby
+    // w punktach górnej skrzyni (od jej wierzchu), szczelina z przodu przy pochyleniu w dół (maksymalny downtilt), z tyłu — w górę.
+    // Odbicie wraca przez `mirror` (obrót wokół odbitej osi o −kąt = obrót o kąt).
+    const m = hung ? -1 : 1;
+    const mirror = ([x, z]: P2): P2 => [x, m * z];
+    const tm = m * t;
     base = lift;
-    const bottom = column[ref];
+    const held0 = column[ref];
+    const bottom = { x: held0.x, z: m * held0.z };
     const rear: P2 = [UBR.boltX + UBR.axisX, UBR.boltZ - UBR.lift];
     const fore: P2 = [UBR.slotX + UBR.axisX, UBR.slotZ - UBR.lift];
-    reversed = t > 1e-9;
+    reversed = tm > 1e-9;
     let zero: P2;
     if (reversed) {
       pivot = [-UBR.boltX, base + UBR.boltZ];
@@ -962,11 +983,25 @@ function hardwareRig(
     }
     shift = [zero[0] - bottom.x, zero[1] + L.hh - bottom.z];
     inserts = [rear, fore].map(([x, z]): P2 => [bottom.x + x, bottom.z - L.hh + z]);
-    if (count > MEYER_HARDWARE.mub.max) warnings.push(`Na uchwycie MUB-MINA/LINA stoją najwyżej ${MEYER_HARDWARE.mub.max} LINA (Meyer Sound).`);
-    if (count > 1 && !MEYER_HARDWARE.mub.multiTilt.some((a) => Math.abs(a - t) < 1e-6)) {
-      warnings.push('Dwie LINA na uchwycie MUB-MINA/LINA: Meyer Sound podaje tylko 0°, +5° i +10° (w obu ustawieniach uchwytu).');
-    } else if (count === 1 && (t < MEYER_HARDWARE.mub.singleTilt[0] - 1e-9 || t > MEYER_HARDWARE.mub.singleTilt[1] + 1e-9)) {
-      warnings.push('Jedna LINA na uchwycie MUB-MINA/LINA: od −10° do +20° (Meyer Sound).');
+    pivot = mirror(pivot);
+    shift = mirror(shift);
+    inserts = inserts.map(mirror);
+    if (hung) {
+      const H = MEYER_HARDWARE.mub;
+      if (count > H.flownMax) warnings.push(`Podwieszony uchwyt MUB-MINA/LINA unosi najwyżej ${H.flownMax} LINA (Meyer Sound).`);
+      else if (count > H.trussMax) warnings.push(`Z kratownicy na obejmie uchwyt MUB-MINA/LINA unosi najwyżej ${H.trussMax} LINA — więcej tylko przy mocowaniu do konstrukcji (Meyer Sound).`);
+      if (count > 1 && !H.flownMultiTilt.some((a) => Math.abs(a - t) < 1e-6)) {
+        warnings.push('Kilka LINA na podwieszonym uchwycie MUB-MINA/LINA: Meyer Sound podaje tylko +10°, 0°, −5°, −10° i −20°.');
+      } else if (count === 1 && (t < H.flownSingleTilt[0] - 1e-9 || t > H.flownSingleTilt[1] + 1e-9)) {
+        warnings.push('Jedna LINA na podwieszonym uchwycie MUB-MINA/LINA: od +10° do −20° (Meyer Sound).');
+      }
+    } else {
+      if (count > MEYER_HARDWARE.mub.max) warnings.push(`Na uchwycie MUB-MINA/LINA stoją najwyżej ${MEYER_HARDWARE.mub.max} LINA (Meyer Sound).`);
+      if (count > 1 && !MEYER_HARDWARE.mub.multiTilt.some((a) => Math.abs(a - t) < 1e-6)) {
+        warnings.push('Dwie LINA na uchwycie MUB-MINA/LINA: Meyer Sound podaje tylko 0°, +5° i +10° (w obu ustawieniach uchwytu).');
+      } else if (count === 1 && (t < MEYER_HARDWARE.mub.singleTilt[0] - 1e-9 || t > MEYER_HARDWARE.mub.singleTilt[1] + 1e-9)) {
+        warnings.push('Jedna LINA na uchwycie MUB-MINA/LINA: od −10° do +20° (Meyer Sound).');
+      }
     }
   }
   const move = (p: P2): P2 => rotateAround([p[0] + shift[0], p[1] + shift[1]], pivot, t);
@@ -998,7 +1033,7 @@ function hardwareRig(
   return {
     model: cabinet.model, cabinet, array: false, flown, params, cabinets, grid: null, caster: null, links: moved, warnings, rigging: false,
     hardware: {
-      kind, label: MEYER_HARDWARE[kind].label, pivot, inverted: kind === 'mya' && !flown, base, plate, adapter, reversed, bolts: inserts.map(move),
+      kind, label: MEYER_HARDWARE[kind].label, pivot, inverted: kind === 'mya' && !flown, base, plate, adapter, reversed, hung, bolts: inserts.map(move),
     },
     bounds: {
       x0: Math.min(...xs), x1: Math.max(...xs),
@@ -1008,20 +1043,28 @@ function hardwareRig(
   };
 }
 
-/** Skrzynia na uchwycie (u444): MUB — dolna, MYA — z płytką MPA (przy dwóch dolna, przy jednej i trzech środkowa); od góry. */
-export function meyerHardwareRef(kind: MeyerHardware, count: number): number {
-  return kind === 'mub' ? count - 1 : count === 2 ? 1 : Math.floor((count - 1) / 2);
+/**
+ * Skrzynia na uchwycie (u444): MUB — dolna (podwieszony, u537 — górna), MYA — z płytką MPA (przy dwóch dolna, przy jednej i trzech
+ * środkowa); od góry.
+ */
+export function meyerHardwareRef(kind: MeyerHardware, count: number, flown = false): number {
+  if (kind === 'mub') return flown ? 0 : count - 1;
+  return count === 2 ? 1 : Math.floor((count - 1) / 2);
 }
 
 /**
  * Pochylenia do wyboru przy skrzyni na uchwycie (u444) [°, + przód w dół], od uptiltu do downtiltu: MUB — dwie LINA 0°, +5°, +10°
- * (otwory), jedna od +20° do −10° co 1°; MYA podwieszone od +30° do −90°, na sztycy od +90° do −30° — co 5°.
+ * (otwory), jedna od +20° do −10° co 1° (podwieszony — kilka +10°, 0°, −5°, −10°, −20°, jedna od +10° do −20°); MYA podwieszone od +30° do −90°, na sztycy od +90° do −30° — co 5°.
  */
 export function meyerHardwareTilts(rig: MeyerRig): number[] {
   const hw = rig.hardware;
   if (!hw) return [];
   const range = (lo: number, hi: number, step: number) => Array.from({ length: Math.round((hi - lo) / step) + 1 }, (_, i) => lo + i * step);
-  if (hw.kind === 'mub') return rig.cabinets.length > 1 ? [...MEYER_HARDWARE.mub.multiTilt].sort((a, b) => a - b) : range(...MEYER_HARDWARE.mub.singleTilt, 1);
+  if (hw.kind === 'mub') {
+    const H = MEYER_HARDWARE.mub;
+    if (rig.cabinets.length > 1) return [...(hw.hung ? H.flownMultiTilt : H.multiTilt)].sort((a, b) => a - b);
+    return range(...(hw.hung ? H.flownSingleTilt : H.singleTilt), 1);
+  }
   const [lo, hi] = rig.flown ? MEYER_HARDWARE.mya.flownTilt : MEYER_HARDWARE.mya.poleTilt;
   return range(lo, hi, 5);
 }
@@ -1038,7 +1081,8 @@ export function meyerHardwareSide(rig: MeyerRig): P2[][] {
   const rect = (x0: number, x1: number, z0: number, z1: number): P2[] => [[x0, Math.min(z0, z1)], [x1, Math.min(z0, z1)], [x1, Math.max(z0, z1)], [x0, Math.max(z0, z1)]];
   if (hw.kind === 'mub') {
     const outline = hw.reversed ? UBR_SIDE.map(([x, z]): P2 => [-x, z]).reverse() : UBR_SIDE;
-    out.push(outline.map(([x, z]): P2 => [x, hw.base + z]));
+    // Podwieszony (u537) — odbity w pionie: płyta na górze w zerze.
+    out.push(outline.map(([x, z]): P2 => [x, hw.hung ? -z : hw.base + z]));
     for (const [bx, bz] of hw.bolts) {
       out.push(Array.from({ length: 8 }, (_, i): P2 => [bx + 0.009 * Math.cos((i * Math.PI) / 4), bz + 0.009 * Math.sin((i * Math.PI) / 4)]));
     }
