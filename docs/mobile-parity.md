@@ -4250,3 +4250,15 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
   social media — `PortfolioPhotoPicker` (`single`, `sources`, `title`, `pickLabel`, `note`), serwer `POST /bridge/native/v1/portfolio`
   op=siteImage (`portfolioSiteImage`: wersje WebP komputer 2200 px i telefon 800 px w `site-images/hero/`), zapis `desktop_url` + `mobile_url`.
 - Mac i aplikacja: bez zmian (edycja strony tylko w przeglądarce).
+
+## u551 — dane z rejestrów (GUS / biała lista / KRS / CEIDG) i formularz nowej organizacji
+
+- Serwer `/bridge/gus/company`: dane ze wszystkich rejestrów, które coś wiedzą (wcześniej z pierwszego, który odpowiedział).
+  KRS: odpowiedź 204 odpisu aktualnego (podmiot wykreślony) nie jest już „sukcesem” — wyszukiwanie po NIP sprawdza kolejne wpisy,
+  a wykreślony prowadzi do następcy (dział 6, np. spółka jawna → sp. z o.o.). Z KRS także REGON (9 cyfr), e-mail i www; z GUS —
+  aktywny wpis (bez daty zakończenia) i numer KRS z pełnego raportu. Odpowiedź: `registryChecks` (co odpowiedział każdy rejestr,
+  np. brak klucza GUS_API_KEY, limit białej listy), `fieldSources` (skąd pole), `formerKrs`.
+- CRM: karta „Dane z rejestrów” (`OrganizationRegistryLookupCard`) — statusy rejestrów, uzupełnione pola, czego brak, reprezentacja
+  do wglądu; pola z rejestru oznaczone „z KRS” / „z GUS”… (`OrganizationFormFields`). Nowa organizacja: bez sekcji „Reprezentacja
+  podmiotu” — reprezentacja z rejestru zapisuje się sama, osoby do podpisu wskazuje się w karcie (edycja).
+- Mac: to samo w `OrganizationEditorSheet` (`RegistryCompany.checks`, `fieldSources`, `formValue`). Mobile: brak formularza organizacji — bez zmian.

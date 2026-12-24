@@ -252,12 +252,24 @@ struct RegistryCompany: Equatable {
         var title: String
         var kind: String
     }
+    /// Odpowiedź jednego rejestru (`registryChecks`): ok, not_found, error, skipped.
+    struct Check: Equatable, Hashable {
+        var source: String
+        var status: String
+        var note: String
+    }
     var name = "", alias = "", nip = "", regon = "", krs = "", legalForm = "", legalFormName = "", businessType = ""
     var address = "", city = "", postalCode = "", country = "", email = "", phone = "", website = ""
     var representationType = "", representationRule = "", representationBasis = "", representationVerifiedAt = ""
-    var source = "", vatStatus = "", registryName = ""
+    var source = "", vatStatus = "", registryName = "", legalFormSource = "", formerKrs = "", registrationDate = ""
+    var bankAccountCount = 0
     var representatives: [Person] = []
     var missingRoles: [String] = []
+    /// Stanowiska z KRS (z nazwiskiem, gdy rejestr je podał) — do wglądu przy reprezentacji.
+    var roles: [String] = []
+    var checks: [Check] = []
+    /// Rejestr, z którego pochodzi wartość pola (`fieldSources`).
+    var fieldSources: [String: String] = [:]
 
     init(_ json: [String: JSONValue]) {
         func value(_ key: String) -> String { json[key]?.text ?? "" }
@@ -268,6 +280,21 @@ struct RegistryCompany: Equatable {
         representationType = value("representationType"); representationRule = value("representationRule")
         representationBasis = value("representationBasis"); representationVerifiedAt = value("representationVerifiedAt")
         source = value("source"); vatStatus = value("vatStatus"); registryName = value("registryName")
+        legalFormSource = value("legalFormSource"); formerKrs = value("formerKrs"); registrationDate = value("registrationDate")
+        bankAccountCount = Int(json["bankAccountCount"]?.number ?? 0)
+        checks = (json["registryChecks"]?.array ?? []).map { item in
+            let o = item.object
+            return Check(source: o["source"]?.text ?? "", status: o["status"]?.text ?? "", note: o["note"]?.text ?? "")
+        }
+        if checks.isEmpty {
+            checks = (json["dataSources"]?.array ?? []).map { Check(source: $0.text, status: "ok", note: "") }
+        }
+        fieldSources = (json["fieldSources"]?.object ?? [:]).compactMapValues { $0.text.isEmpty ? nil : $0.text }
+        roles = (json["registryRoles"]?.array ?? []).map { item in
+            let o = item.object
+            let title = o["title"]?.text ?? "", fullName = o["fullName"]?.text ?? ""
+            return fullName.isEmpty ? title : "\(title) — \(fullName)"
+        }.filter { !$0.isEmpty }
         representatives = (json["representatives"]?.array ?? []).map { item in
             let o = item.object
             return Person(firstName: o["firstName"]?.text ?? "", lastName: o["lastName"]?.text ?? "", fullName: o["fullName"]?.text ?? "",
@@ -276,7 +303,8 @@ struct RegistryCompany: Equatable {
         missingRoles = (json["registryRoles"]?.array ?? []).filter { $0.object["nameAvailable"]?.flag != true }.map { $0.object["title"]?.text ?? "" }
             .filter { !$0.isEmpty }
     }
-    var sourceLabel: String {
+    var sourceLabel: String { Self.label(source) }
+    static func label(_ source: String) -> String {
         switch source {
         case "gus": return "GUS (REGON)"
         case "mf_whitelist": return "Biała lista VAT"
@@ -284,6 +312,52 @@ struct RegistryCompany: Equatable {
         case "ceidg": return "CEIDG"
         default: return "Rejestry"
         }
+    }
+    static func shortLabel(_ source: String) -> String {
+        switch source {
+        case "gus": return "z GUS"
+        case "mf_whitelist": return "z białej listy"
+        case "krs": return "z KRS"
+        case "ceidg": return "z CEIDG"
+        default: return "z rejestru"
+        }
+    }
+
+    /// Pola formularza uzupełniane z rejestrów: klucz pola → (etykieta, klucz `fieldSources`) — jak `registryFieldValue` w CRM.
+    static let formFields: [(key: String, label: String, source: String?)] = [
+        ("name", "Nazwa pełna", "name"), ("alias", "Alias", nil), ("legal_form", "Forma prawna", "legalForm"), ("krs", "KRS", "krs"),
+        ("regon", "REGON", "regon"), ("address", "Adres", "address"), ("postal_code", "Kod pocztowy", "postalCode"), ("city", "Miasto", "city"),
+        ("country", "Kraj", "country"), ("email", "E-mail", "email"), ("phone", "Telefon", "phone"), ("website", "Strona www", "website"),
+    ]
+
+    /// Wartość pola formularza z rejestru i rejestr, z którego pochodzi (nil — rejestry jej nie podały).
+    func formValue(_ key: String) -> (value: String, source: String?)? {
+        guard let field = Self.formFields.first(where: { $0.key == key }) else { return nil }
+        let raw: String
+        switch key {
+        case "name": raw = name
+        case "alias": raw = alias
+        case "legal_form": raw = legalForm
+        case "krs": raw = ContactCardText.requiresKrs(legalForm) ? krs : ""
+        case "regon": raw = regon
+        case "address": raw = address
+        case "postal_code": raw = postalCode
+        case "city": raw = city
+        case "country": raw = country
+        case "email": raw = email
+        case "phone": raw = phone
+        default: raw = website
+        }
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        return (value, field.source.flatMap { fieldSources[$0] })
+    }
+
+    var filledFields: [String] { Self.formFields.filter { formValue($0.key) != nil }.map { $0.label } }
+    var missingFields: [String] {
+        Self.formFields.filter { field in
+            formValue(field.key) == nil && !["alias", "country"].contains(field.key) && (field.key != "krs" || ContactCardText.requiresKrs(legalForm))
+        }.map { $0.label }
     }
 }
 

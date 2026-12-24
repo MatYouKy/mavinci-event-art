@@ -3,8 +3,9 @@ import SwiftUI
 // MARK: Formularz organizacji — dodawanie jak `/crm/contacts/new` i edycja jak „Szczegóły” karty (`OrganizationFormFields`,
 // `OrganizationInvoiceBuyerSection`, `OrganizationLocationPicker`, `OrganizationRepresentatives`): dane rejestrowe z GUS / KRS /
 // CEIDG / białej listy, adres i kontakt, ocena i status, dane do faktury (nabywca, rola na fakturze), lokalizacja (wymagana dla
-// hotelu, także nowa), reprezentacja (osoba kontaktowa, reprezentant, sposób i podstawa, data sprawdzenia), przy dodawaniu —
-// osoby kontaktowe, osoby z rejestru i dodatkowi reprezentanci. Walidacja na serwerze ta sama co w przeglądarce.
+// hotelu, także nowa), przy edycji — reprezentacja (osoba kontaktowa, reprezentant, sposób i podstawa, data sprawdzenia), przy
+// dodawaniu — osoby kontaktowe; reprezentacja z rejestru zapisuje się sama, osoby do podpisu wskazuje się w karcie (edycja), jak
+// w CRM (u551). Walidacja na serwerze ta sama co w przeglądarce.
 
 /// Osoba do wyboru jako osoba kontaktowa lub reprezentant.
 struct RepresentativeOption: Identifiable, Hashable {
@@ -45,7 +46,6 @@ struct RepresentativeOption: Identifiable, Hashable {
     @State private var registry: RegistryCompany?
     @State private var lookingUp = false
     @State private var contactIDs: [String] = []
-    @State private var signerIDs: [String] = []
     @State private var createdNames: [String: String] = [:]
     @State private var newPerson: [String: String] = [:]
     @State private var newPersonShown = false
@@ -157,8 +157,7 @@ struct RepresentativeOption: Identifiable, Hashable {
             }
             invoiceSection
             locationSection
-            if creating { createRepresentationSection } else { representationSection }
-            if creating { personsSection }
+            if creating { personsSection } else { representationSection }
             Section("Notatki") {
                 text("notes", "Notatki", prompt: "Dodatkowe informacje…", vertical: true)
             }
@@ -220,23 +219,53 @@ struct RepresentativeOption: Identifiable, Hashable {
                 ForEach(ContactDictionaries.legalForms) { Text($0.label).tag($0.value) }
             }
             if let issue = errors["legal_form"] { Text(issue).font(.caption).foregroundStyle(.red) }
+            else if let tag = registryTag("legal_form") { Text(tag).font(.caption2).foregroundStyle(.green) }
         }
     }
 
+    /// Wynik „GUS / rejestry” (jak `OrganizationRegistryLookupCard`): co odpowiedział każdy rejestr, które pola uzupełniono, czego
+    /// brak, informacje bez pola w formularzu i reprezentacja z rejestru — tylko do wglądu.
     private func registryCard(_ data: RegistryCompany) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label("Dane z rejestru: \(data.sourceLabel)", systemImage: "checkmark.seal").font(.callout.weight(.semibold)).foregroundStyle(theme.accent)
-            if !data.name.isEmpty { Text(data.name).font(.caption) }
-            if !data.legalFormName.isEmpty { Text("Forma prawna: \(data.legalFormName)").font(.caption).foregroundStyle(.secondary) }
-            if !data.registryName.isEmpty { Text("Rejestr: \(data.registryName)").font(.caption).foregroundStyle(.secondary) }
-            if !data.vatStatus.isEmpty { Text("Status VAT: \(data.vatStatus)").font(.caption).foregroundStyle(.secondary) }
-            if !data.representationRule.isEmpty { Text("Sposób reprezentacji: \(data.representationRule)").font(.caption).foregroundStyle(.secondary) }
-            ForEach(data.representatives, id: \.self) { person in
-                Text("\(person.fullName)\(person.title.isEmpty ? "" : " — \(person.title)")").font(.caption)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 12) {
+                Label("Dane z rejestrów", systemImage: "checkmark.seal").font(.callout.weight(.semibold)).foregroundStyle(theme.accent)
+                ForEach(data.checks, id: \.self) { check in
+                    Label(RegistryCompany.label(check.source), systemImage: Self.checkSymbol(check.status))
+                        .font(.caption).foregroundStyle(Self.checkColor(check.status))
+                        .help(check.note)
+                }
             }
-            if !data.missingRoles.isEmpty {
-                Text("Nie pobrano pełnych nazwisk dla części pozycji w KRS: \(data.missingRoles.joined(separator: ", ")). Wybierz właściwy kontakt ręcznie.")
+            ForEach(data.checks.filter { Self.isProblem($0) }, id: \.self) { check in
+                Text("\(RegistryCompany.label(check.source)): \(check.note)").font(.caption).foregroundStyle(.orange)
+            }
+            Text("Uzupełnione pola: \(data.filledFields.isEmpty ? "żadne" : data.filledFields.joined(separator: " · "))").font(.caption)
+            if !data.missingFields.isEmpty {
+                Text("Rejestry nie podały: \(data.missingFields.joined(separator: " · ")) — uzupełnij ręcznie, jeśli są potrzebne.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            let extras = [
+                data.vatStatus.isEmpty ? "" : "Status VAT: \(data.vatStatus)",
+                data.bankAccountCount > 0 ? "Rachunki na białej liście: \(data.bankAccountCount)" : "",
+                data.registrationDate.isEmpty ? "" : "Początek działalności: \(data.registrationDate)",
+            ].filter { !$0.isEmpty }
+            if !extras.isEmpty { Text(extras.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
+            if !data.formerKrs.isEmpty {
+                Text("Wpis KRS \(data.formerKrs) jest wykreślony (np. po przekształceniu) — pobrano dane obecnego podmiotu, KRS \(data.krs).")
                     .font(.caption).foregroundStyle(.orange)
+            }
+            if data.legalFormSource == "inference" {
+                Text("Formę prawną rozpoznano po nazwie — sprawdź ją przed zapisaniem.").font(.caption).foregroundStyle(.orange)
+            }
+            let people = data.roles.isEmpty ? data.representatives.map { $0.title.isEmpty ? $0.fullName : "\($0.title) — \($0.fullName)" } : data.roles
+            if !data.representationRule.isEmpty || !people.isEmpty {
+                Divider()
+                Text("Reprezentacja\(data.representationBasis.isEmpty ? "" : " (\(data.representationBasis))")").font(.caption.weight(.semibold))
+                if !data.representationRule.isEmpty { Text(data.representationRule).font(.caption) }
+                if !people.isEmpty { Text(people.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
+                Text(creating
+                     ? "Zapisze się w karcie organizacji. Osoby podpisujące umowy wskażesz po zapisaniu — w karcie (Edytuj → Reprezentacja)."
+                     : "Przeniesiona do sekcji „Reprezentacja” — sprawdź osoby uprawnione do podpisu.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(8)
@@ -457,95 +486,14 @@ struct RepresentativeOption: Identifiable, Hashable {
         if let issue = errors["representation_verified_at"] { Text(issue).font(.caption).foregroundStyle(.red) }
     }
 
-    // MARK: Reprezentacja i osoby (dodawanie)
-    private var createRepresentationSection: some View {
-        Section {
-            choice("representation_type", "Sposób reprezentacji", ContactCardText.representation, empty: "— Wybierz —")
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Główny reprezentant / osoba uprawniona").font(.callout)
-                let representative = values["legal_representative_id"] ?? ""
-                if !representative.isEmpty {
-                    HStack {
-                        Label(personName(representative), systemImage: "checkmark.shield")
-                        Spacer()
-                        Button("Usuń wybór") { values["legal_representative_id"] = ""; values["legal_representative_title"] = "" }.controlSize(.small)
-                    }
-                }
-                ContactSearchPicker(prompt: "Wyszukaj kontakt po nazwisku lub adresie e-mail…", candidates: store.contacts.filter { $0.contactKind == .contact }) { entry in
-                    chooseRepresentative(entry.id, name: entry.name, position: entry.position)
-                }
-            }
-            if values["representation_type"] == "joint" || values["representation_type"] == "joint_with_proxy" { signersBlock }
-            if let registry, !registry.representatives.isEmpty { registryPeople(registry) }
-            text("representation_rule", "Dokładna zasada reprezentacji", vertical: true)
-            text("legal_representative_title", "Stanowisko reprezentanta", prompt: "np. Prezes Zarządu, Dyrektor, Prokurent")
-            text("representation_basis", "Podstawa weryfikacji", prompt: "np. KRS, Dział 2")
-            Toggle("Data sprawdzenia", isOn: Binding(get: { !(values["representation_verified_at"] ?? "").isEmpty }, set: { on in
-                values["representation_verified_at"] = on ? Self.dayString(Date()) : ""
-            }))
-            if !(values["representation_verified_at"] ?? "").isEmpty {
-                DatePicker("Sprawdzono", selection: Binding(get: { Self.day(values["representation_verified_at"] ?? "") ?? Date() }, set: { values["representation_verified_at"] = Self.dayString($0) }),
-                           displayedComponents: .date)
-            }
-        } header: {
-            Text("Reprezentacja podmiotu")
-        } footer: {
-            Text("Główny reprezentant w CRM nie oznacza prawa do samodzielnej reprezentacji. Obowiązuje dokładna zasada z rejestru.").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private var signersBlock: some View {
-        let representative = values["legal_representative_id"] ?? ""
-        let count = Set(([representative] + signerIDs).filter { !$0.isEmpty }).count
-        return VStack(alignment: .leading, spacing: 4) {
-            Text("Reprezentacja łączna — wskaż co najmniej dwie osoby zgodnie z dokładną zasadą rejestru.").font(.callout).foregroundStyle(.orange)
-            Text("Wskazano osób do podpisu: \(count). Główny reprezentant jest uwzględniony.").font(.caption).foregroundStyle(.secondary)
-            ForEach(signerIDs.filter { $0 != representative }, id: \.self) { id in
-                HStack {
-                    Text("\(personName(id)) — uprawniony do podpisu / współreprezentacji").font(.caption)
-                    Spacer()
-                    Button { signerIDs.removeAll { $0 == id } } label: { Image(systemName: "xmark.circle") }.buttonStyle(.borderless)
-                }
-            }
-            ContactSearchPicker(prompt: "Wyszukaj dodatkową osobę uprawnioną do podpisu…",
-                                candidates: store.contacts.filter { $0.contactKind == .contact && $0.id != representative && !signerIDs.contains($0.id) }) { entry in
-                signerIDs.append(entry.id)
-                if !contactIDs.contains(entry.id) { contactIDs.append(entry.id) }
-            }
-        }
-        .padding(8)
-        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func registryPeople(_ registry: RegistryCompany) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Osoby ujawnione w rejestrze").font(.callout)
-            Text("Wybierz istniejący kontakt powyżej albo utwórz go z danych rejestrowych. Utworzenie kontaktu zapisuje go od razu w bazie.")
-                .font(.caption).foregroundStyle(.secondary)
-            ForEach(registry.representatives, id: \.self) { person in
-                HStack {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(person.fullName)
-                        if !person.title.isEmpty { Text(person.title).font(.caption).foregroundStyle(theme.accent) }
-                    }
-                    Spacer()
-                    Button("Dodaj kontakt i wybierz") { Task { await useRegistryPerson(person) } }
-                        .controlSize(.small).disabled(creatingPerson || person.firstName.isEmpty || person.lastName.isEmpty)
-                }
-            }
-        }
-        .padding(8)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
-    }
-
+    // MARK: Osoby kontaktowe (dodawanie)
     private var personsSection: some View {
         Section {
             ForEach(contactIDs, id: \.self) { id in
                 HStack {
                     Label(personName(id), systemImage: "person")
-                    if id == values["legal_representative_id"] { Text("reprezentant").font(.caption).foregroundStyle(theme.accent) }
                     Spacer()
-                    Button { contactIDs.removeAll { $0 == id }; signerIDs.removeAll { $0 == id } } label: { Image(systemName: "xmark.circle") }
+                    Button { contactIDs.removeAll { $0 == id } } label: { Image(systemName: "xmark.circle") }
                         .buttonStyle(.borderless).help("Usuń z listy")
                 }
             }
@@ -567,7 +515,7 @@ struct RepresentativeOption: Identifiable, Hashable {
         } header: {
             Text("Osoby kontaktowe (opcjonalne)")
         } footer: {
-            Text("Wybrane osoby, reprezentant i osoby do podpisu zostaną powiązane z organizacją przy zapisie.").font(.caption).foregroundStyle(.secondary)
+            Text("Wybrane osoby zostaną powiązane z organizacją przy zapisie. Osoby podpisujące umowy wskażesz w karcie organizacji (Edytuj → Reprezentacja).").font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -580,45 +528,6 @@ struct RepresentativeOption: Identifiable, Hashable {
 
     private func personName(_ id: String) -> String {
         createdNames[id] ?? store.entry(id)?.name ?? representativeOptions.first(where: { $0.id == id })?.name ?? "Kontakt"
-    }
-
-    private func chooseRepresentative(_ id: String, name: String, position: String) {
-        values["legal_representative_id"] = id
-        let matches = (registry?.representatives ?? []).filter { Self.normalize($0.fullName) == Self.normalize(name) }
-        values["legal_representative_title"] = matches.count == 1 ? matches[0].title : position
-        if !contactIDs.contains(id) { contactIDs.append(id) }
-    }
-
-    /// Osoba z rejestru: istniejący kontakt o tym imieniu i nazwisku — tylko stanowisko; inaczej nowy kontakt i wybór (jak w CRM).
-    private func useRegistryPerson(_ person: RegistryCompany.Person) async {
-        let existing = store.contacts.filter { $0.contactKind == .contact && Self.normalize($0.name) == Self.normalize(person.fullName) }
-        if !existing.isEmpty {
-            values["legal_representative_title"] = person.title
-            state.notice = "Kontakt o takim imieniu i nazwisku już istnieje. Wybierz go w wyszukiwarce po sprawdzeniu danych."
-            return
-        }
-        creatingPerson = true
-        defer { creatingPerson = false }
-        do {
-            let reply = try await store.post("quickContact", ["data": .object([
-                "first_name": .string(person.firstName), "last_name": .string(person.lastName), "position": .string(person.title),
-            ])])
-            let id = reply["id"]?.text ?? ""
-            guard !id.isEmpty else { return }
-            createdNames[id] = reply["name"]?.text.nonEmpty ?? person.fullName
-            if !contactIDs.contains(id) { contactIDs.append(id) }
-            let joint = values["representation_type"] == "joint" || values["representation_type"] == "joint_with_proxy"
-            if joint && !(values["legal_representative_id"] ?? "").isEmpty {
-                if !signerIDs.contains(id) { signerIDs.append(id) }
-            } else {
-                values["legal_representative_id"] = id
-                values["legal_representative_title"] = person.title
-            }
-            state.succeed("Utworzono kontakt i wybrano reprezentanta. Zapisz organizację, aby utrwalić powiązanie.")
-            Task { await store.sync(force: true) }
-        } catch {
-            problem = store.failureText(error, "Nie udało się utworzyć kontaktu reprezentanta.")
-        }
     }
 
     private func addNewPerson() async {
@@ -653,8 +562,9 @@ struct RepresentativeOption: Identifiable, Hashable {
             let data = try await store.registry(nip: nip)
             registry = data
             apply(data)
-            let people = data.representatives.count
-            state.succeed(people > 0 ? "Pobrano dane (\(data.sourceLabel)) oraz sposób reprezentacji i \(people) osób z KRS" : "Dane firmy pobrane (\(data.sourceLabel))")
+            let filled = data.filledFields.count
+            let sources = data.checks.filter { $0.status == "ok" }.map { RegistryCompany.label($0.source) }
+            state.succeed("Uzupełniono \(filled) \(Self.fieldsWord(filled)) z rejestrów\(sources.isEmpty ? "" : " (\(sources.joined(separator: ", ")))")")
         } catch {
             problem = store.failureText(error, "Błąd podczas pobierania danych z GUS")
         }
@@ -672,6 +582,8 @@ struct RepresentativeOption: Identifiable, Hashable {
         put("representation_type", data.representationType); put("representation_rule", data.representationRule)
         put("representation_basis", data.representationBasis); put("representation_verified_at", String(data.representationVerifiedAt.prefix(10)))
         for key in ["name", "nip", "legal_form", "krs", "regon", "address", "city", "postal_code"] { errors.removeValue(forKey: key) }
+        // Przy dodawaniu reprezentację z rejestru tylko zapisujemy; osoby do podpisu wskazuje się w karcie (jak w CRM).
+        guard !creating else { return }
         // Jedna osoba uprawniona w rejestrze i dokładnie jeden kontakt o tym imieniu i nazwisku — reprezentant (`findExactRegistryRepresentativeContact`).
         let eligible = data.representatives.filter { person in
             if data.representationType == "sole" { return person.kind != "proxy" }
@@ -684,11 +596,39 @@ struct RepresentativeOption: Identifiable, Hashable {
         guard matches.count == 1 else { return }
         values["legal_representative_id"] = matches[0].id
         if !eligible[0].title.isEmpty { values["legal_representative_title"] = eligible[0].title }
-        if creating {
-            if !contactIDs.contains(matches[0].id) { contactIDs.append(matches[0].id) }
-        } else {
-            representsSelf = matches[0].id == (values["primary_contact_id"] ?? "")
+        representsSelf = matches[0].id == (values["primary_contact_id"] ?? "")
+    }
+
+    /// „z KRS”, „z GUS”… pod polem, dopóki ma wartość pobraną z rejestru (jak oznaczenia w CRM).
+    private func registryTag(_ key: String) -> String? {
+        guard let registry, let found = registry.formValue(key) else { return nil }
+        let current = (values[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let same = ["krs", "regon"].contains(key)
+            ? found.value.filter(\.isNumber) == current.filter(\.isNumber)
+            : found.value.lowercased() == current.lowercased()
+        return same ? RegistryCompany.shortLabel(found.source ?? "") : nil
+    }
+    private static func isProblem(_ check: RegistryCompany.Check) -> Bool {
+        check.status == "error" || (check.status == "skipped" && (check.note.contains("klucz") || check.note.contains("token")))
+    }
+    private static func checkSymbol(_ status: String) -> String {
+        switch status {
+        case "ok": return "checkmark.circle.fill"
+        case "error": return "xmark.circle"
+        default: return "circle"
         }
+    }
+    private static func checkColor(_ status: String) -> Color {
+        switch status {
+        case "ok": return .green
+        case "error": return .orange
+        default: return .secondary
+        }
+    }
+    private static func fieldsWord(_ count: Int) -> String {
+        if count == 1 { return "pole" }
+        let tens = count % 100, units = count % 10
+        return (2...4).contains(units) && !(12...14).contains(tens) ? "pola" : "pól"
     }
 
     static func normalize(_ value: String) -> String {
@@ -720,7 +660,10 @@ struct RepresentativeOption: Identifiable, Hashable {
                 TextField(label, text: binding(key), prompt: prompt.map { Text($0) }).focused($focused, equals: key)
             }
             if let issue = errors[key] { Text(issue).font(.caption).foregroundStyle(.red) }
-            else if let hint { Text(hint).font(.caption).foregroundStyle(.secondary) }
+            else {
+                if let tag = registryTag(key) { Text(tag).font(.caption2).foregroundStyle(.green) }
+                if let hint { Text(hint).font(.caption).foregroundStyle(.secondary) }
+            }
         }
     }
     @ViewBuilder private func choice(_ key: String, _ label: String, _ options: [InquiryOption], empty: String?) -> some View {
@@ -804,7 +747,7 @@ struct RepresentativeOption: Identifiable, Hashable {
                 data["invoice_recipient_role"] = recipientRole.map { JSONValue.number(Double($0)) } ?? .null
                 let body: [String: JSONValue] = [
                     "kind": .string("organization"), "data": .object(data),
-                    "contacts": .array(contactIDs.map { .string($0) }), "signers": .array(signerIDs.map { .string($0) }),
+                    "contacts": .array(contactIDs.map { .string($0) }),
                 ]
                 let reply = try await store.post("create", body)
                 let id = reply["id"]?.text ?? ""

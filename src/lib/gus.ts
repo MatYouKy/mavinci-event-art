@@ -1,8 +1,24 @@
+import { requiresKrsForLegalForm } from '@/lib/organizations/organizationLegalForm';
+
+export type GUSRegistrySource = 'gus' | 'mf_whitelist' | 'krs' | 'ceidg';
+
+/** Odpowiedź jednego rejestru (`/bridge/gus/company`): dane, brak podmiotu, błąd albo pominięty (np. brak klucza). */
+export interface GUSRegistryCheck {
+  source: GUSRegistrySource;
+  status: 'ok' | 'not_found' | 'error' | 'skipped';
+  note: string;
+}
+
 export interface GUSCompanyData {
   nip: string;
   name: string;
-  source?: 'gus' | 'mf_whitelist' | 'krs' | 'ceidg';
-  dataSources?: Array<'gus' | 'mf_whitelist' | 'krs' | 'ceidg'>;
+  source?: GUSRegistrySource;
+  dataSources?: GUSRegistrySource[];
+  registryChecks?: GUSRegistryCheck[];
+  /** Rejestr, z którego pochodzi wartość pola. */
+  fieldSources?: Partial<Record<'name' | 'regon' | 'krs' | 'legalForm' | 'address' | 'postalCode' | 'city' | 'country' | 'email' | 'phone' | 'website' | 'representation', GUSRegistrySource>>;
+  /** Wpis KRS wykreślony (np. po przekształceniu) — dane pochodzą od następcy (`krs`). */
+  formerKrs?: string;
   regon?: string;
   address?: string;
   addressParts?: { street: string; buildingNumber: string; apartmentNumber: string };
@@ -53,6 +69,80 @@ export interface GUSCompanyData {
     fullName?: string;
     nameAvailable: boolean;
   }>;
+}
+
+export const registrySourceLabels: Record<GUSRegistrySource, string> = {
+  gus: 'GUS (REGON)',
+  mf_whitelist: 'Biała lista VAT',
+  krs: 'KRS',
+  ceidg: 'CEIDG',
+};
+
+/** Krótko przy polu formularza: skąd wartość. */
+export const registrySourceShortLabels: Record<GUSRegistrySource, string> = {
+  gus: 'z GUS',
+  mf_whitelist: 'z białej listy',
+  krs: 'z KRS',
+  ceidg: 'z CEIDG',
+};
+
+/** Pola formularza organizacji uzupełniane z rejestrów (kolumna → pole odpowiedzi i jego źródło). */
+const registryFormFields: Record<string, [keyof GUSCompanyData, keyof NonNullable<GUSCompanyData['fieldSources']> | null]> = {
+  name: ['name', 'name'],
+  alias: ['alias', null],
+  legal_form: ['legalForm', 'legalForm'],
+  krs: ['krs', 'krs'],
+  regon: ['regon', 'regon'],
+  address: ['address', 'address'],
+  postal_code: ['postalCode', 'postalCode'],
+  city: ['city', 'city'],
+  country: ['country', 'country'],
+  email: ['email', 'email'],
+  phone: ['phone', 'phone'],
+  website: ['website', 'website'],
+};
+
+export const registryFieldLabels: Record<string, string> = {
+  name: 'Nazwa pełna',
+  alias: 'Alias',
+  legal_form: 'Forma prawna',
+  krs: 'KRS',
+  regon: 'REGON',
+  address: 'Adres',
+  postal_code: 'Kod pocztowy',
+  city: 'Miasto',
+  country: 'Kraj',
+  email: 'E-mail',
+  phone: 'Telefon',
+  website: 'Strona www',
+};
+
+/** Wartość pola formularza z rejestru i rejestr, z którego pochodzi; `null` — rejestry jej nie podały. */
+export function registryFieldValue(data: GUSCompanyData | null | undefined, field: string) {
+  const entry = registryFormFields[field];
+  if (!data || !entry) return null;
+  const value = String(data[entry[0]] ?? '').trim();
+  if (!value || (field === 'krs' && !requiresKrsForLegalForm(data.legalForm))) return null;
+  return { value, source: entry[1] ? data.fieldSources?.[entry[1]] : undefined };
+}
+
+/** Pola uzupełnione z rejestrów i pola, których rejestry nie podały (do karty przy formularzu). */
+export function registryFieldSummary(data: GUSCompanyData) {
+  const fields = Object.keys(registryFormFields).filter((field) => field !== 'krs' || requiresKrsForLegalForm(data.legalForm));
+  return {
+    filled: fields.filter((field) => registryFieldValue(data, field)),
+    missing: fields.filter((field) => !registryFieldValue(data, field) && field !== 'alias' && field !== 'country'),
+  };
+}
+
+const fieldsWord = (count: number) =>
+  count === 1 ? 'pole' : count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14) ? 'pola' : 'pól';
+
+/** Komunikat po pobraniu danych z rejestrów (CRM — dodawanie i edycja organizacji). */
+export function registryLookupSummary(data: GUSCompanyData) {
+  const { filled } = registryFieldSummary(data);
+  const sources = (data.dataSources?.length ? data.dataSources : data.source ? [data.source] : []).map((source) => registrySourceLabels[source] || source);
+  return `Uzupełniono ${filled.length} ${fieldsWord(filled.length)} z rejestrów${sources.length ? ` (${sources.join(', ')})` : ''}`;
 }
 
 const normalizePersonName = (value?: string | null) =>

@@ -163,6 +163,7 @@ export default function OrganizationDetailsSection({
             onFetchRegistry={handleFetchFromGUS}
             loadingRegistry={loadingGUS}
             registryLookup={registryLookup}
+            registryRepresentationNote="Przeniesiona do sekcji reprezentacji poniżej — sprawdź osoby uprawnione do podpisu."
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

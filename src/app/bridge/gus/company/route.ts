@@ -142,6 +142,19 @@ const inferRepresentationType = (rule?: string | null) => {
 const asArray = <T,>(value: T | T[] | null | undefined): T[] =>
   value == null ? [] : Array.isArray(value) ? value : [value];
 
+type RegistrySource = 'gus' | 'mf_whitelist' | 'krs' | 'ceidg';
+
+/** Odpowiedź jednego rejestru — formularz pokazuje, co odpowiedziało i dlaczego coś pominięto. */
+type RegistryCheck = { source: RegistrySource; status: 'ok' | 'not_found' | 'error' | 'skipped'; note: string };
+
+type RegistryRecord = Record<string, any>;
+
+/** REGON z KRS ma 14 cyfr; jednostka główna kończy się „00000” — zapisujemy 9 cyfr jak GUS. */
+const normalizeRegon = (value?: unknown) => {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.length === 14 && digits.endsWith('00000') ? digits.slice(0, 9) : digits;
+};
+
 type RegistryPerson = {
   firstName: string;
   lastName: string;
@@ -174,28 +187,35 @@ const uniqueRegistryPeople = (people: Array<RegistryPerson | null | undefined>) 
   });
 };
 
-async function fetchDataFromCeidg(nip: string) {
+async function fetchDataFromCeidg(nip: string): Promise<{ status: RegistryCheck['status']; note: string; data: RegistryRecord | null }> {
   const token = process.env.CEIDG_API_TOKEN;
-  if (!token) return null;
+  if (!token) return { status: 'skipped', note: 'Brak tokenu CEIDG_API_TOKEN na serwerze.', data: null };
+  const notFound = { status: 'not_found' as const, note: 'Brak firmy w CEIDG.', data: null };
 
   try {
     const headers = { Authorization: `Bearer ${token}` };
     const listResponse = await fetch(
       `https://dane.biznes.gov.pl/api/ceidg/v3/firmy?nip=${encodeURIComponent(nip)}`,
-      { headers, cache: 'no-store' },
+      { headers, cache: 'no-store', signal: AbortSignal.timeout(15_000) },
     );
-    if (!listResponse.ok) return null;
+    if (listResponse.status === 204 || listResponse.status === 404) return notFound;
+    if (listResponse.status === 401 || listResponse.status === 403) {
+      return { status: 'error', note: 'CEIDG odrzucił token CEIDG_API_TOKEN.', data: null };
+    }
+    if (!listResponse.ok) return { status: 'error', note: `CEIDG odpowiada błędem (HTTP ${listResponse.status}).`, data: null };
 
     const listPayload = await listResponse.json();
-    const listedCompany = asArray(listPayload?.firmy)[0];
-    if (!listedCompany) return null;
+    // Firma wykreślona tylko wtedy, gdy pod tym NIP-em nie ma aktywnej.
+    const listed = asArray(listPayload?.firmy);
+    const listedCompany = listed.find((company: any) => String(company?.status || '').toUpperCase() !== 'WYKRESLONY') || listed[0];
+    if (!listedCompany) return notFound;
 
     let company = listedCompany;
     const companyId = String(listedCompany?.id || '').trim();
     if (companyId) {
       const detailsResponse = await fetch(
         `https://dane.biznes.gov.pl/api/ceidg/v3/firma/${encodeURIComponent(companyId)}`,
-        { headers, cache: 'no-store' },
+        { headers, cache: 'no-store', signal: AbortSignal.timeout(15_000) },
       );
       if (detailsResponse.ok) {
         const detailsPayload = await detailsResponse.json();
@@ -226,33 +246,37 @@ async function fetchDataFromCeidg(nip: string) {
       .trim();
 
     return {
-      name: String(company?.nazwa || listedCompany?.nazwa || '').trim() || undefined,
-      regon: String(owner?.regon || '').trim() || undefined,
-      address: address || undefined,
-      addressParts: {
-        street: String(businessAddress?.ulica || '').trim(),
-        buildingNumber: String(businessAddress?.budynek || '').trim(),
-        apartmentNumber: String(businessAddress?.lokal || '').trim(),
+      status: 'ok',
+      note: 'Dane z CEIDG.',
+      data: {
+        name: String(company?.nazwa || listedCompany?.nazwa || '').trim() || undefined,
+        regon: String(owner?.regon || '').trim() || undefined,
+        address: address || undefined,
+        addressParts: {
+          street: String(businessAddress?.ulica || '').trim(),
+          buildingNumber: String(businessAddress?.budynek || '').trim(),
+          apartmentNumber: String(businessAddress?.lokal || '').trim(),
+        },
+        city: String(businessAddress?.miasto || '').trim() || undefined,
+        postalCode: String(businessAddress?.kod || '').trim() || undefined,
+        country: String(businessAddress?.kraj || '').trim() || undefined,
+        voivodeship: String(businessAddress?.wojewodztwo || '').trim() || undefined,
+        email: String(company?.email || '').trim() || undefined,
+        phone: String(company?.telefon || '').trim() || undefined,
+        website: String(company?.www || '').trim() || undefined,
+        registrationDate: String(company?.dataRozpoczecia || '').trim() || undefined,
+        representatives: uniqueRegistryPeople([ownerPerson, ...proxies]),
+        representationType: ownerPerson ? ('sole' as const) : undefined,
+        representationRule: ownerPerson
+          ? 'Przedsiębiorca wpisany do CEIDG działa osobiście lub przez prawidłowo umocowanego pełnomocnika.'
+          : undefined,
+        representationBasis: 'CEIDG',
+        representationVerifiedAt: new Date().toISOString().split('T')[0],
       },
-      city: String(businessAddress?.miasto || '').trim() || undefined,
-      postalCode: String(businessAddress?.kod || '').trim() || undefined,
-      country: String(businessAddress?.kraj || '').trim() || undefined,
-      voivodeship: String(businessAddress?.wojewodztwo || '').trim() || undefined,
-      email: String(company?.email || '').trim() || undefined,
-      phone: String(company?.telefon || '').trim() || undefined,
-      website: String(company?.www || '').trim() || undefined,
-      registrationDate: String(company?.dataRozpoczecia || '').trim() || undefined,
-      representatives: uniqueRegistryPeople([ownerPerson, ...proxies]),
-      representationType: ownerPerson ? ('sole' as const) : undefined,
-      representationRule: ownerPerson
-        ? 'Przedsiębiorca wpisany do CEIDG działa osobiście lub przez prawidłowo umocowanego pełnomocnika.'
-        : undefined,
-      representationBasis: 'CEIDG',
-      representationVerifiedAt: new Date().toISOString().split('T')[0],
     };
   } catch (error) {
     console.warn('[CEIDG_ENRICHMENT_FALLBACK]', error);
-    return null;
+    return { status: 'error', note: 'CEIDG nie odpowiada.', data: null };
   }
 }
 
@@ -306,7 +330,8 @@ async function fetchKrsSearchDetails(krs: string) {
   return response.json();
 }
 
-async function findKrsEntityByNip(nip: string) {
+/** Wpisy KRS z tym NIP-em (także wykreślone — aktywny wybiera `fetchDataFromKrs`, który pomija wpisy bez odpisu aktualnego). */
+async function findKrsEntitiesByNip(nip: string): Promise<{ candidates: string[]; failed: boolean }> {
   try {
     const response = await fetchFromKrsSearchApi('krs', {
       rejestr: ['P', 'S'],
@@ -334,20 +359,14 @@ async function findKrsEntityByNip(nip: string) {
       },
     });
     const payload = await response.json();
-    const result = asArray(payload?.listaPodmiotow).find((entity: any) =>
-      /^\d{1,10}$/.test(String(entity?.numer || '').trim()),
-    );
-    if (!result) return null;
-
-    return {
-      krs: cleanKrs(result.numer),
-      name: String(result.nazwa || '').trim(),
-      city: String(result.miejscowosc || '').trim(),
-      registryEntityType: String(result.typRejestru || '').trim(),
-    };
+    const candidates = asArray(payload?.listaPodmiotow)
+      .map((entity: any) => String(entity?.numer || '').trim())
+      .filter((number) => /^\d{1,10}$/.test(number))
+      .map((number) => cleanKrs(number));
+    return { candidates: Array.from(new Set(candidates)).slice(0, 5), failed: false };
   } catch (error) {
     console.warn('[KRS_NIP_FALLBACK]', error);
-    return null;
+    return { candidates: [], failed: true };
   }
 }
 
@@ -430,27 +449,59 @@ async function fetchKrsPdfProxies(krs: string, registry: 'P' | 'S') {
   }
 }
 
+/**
+ * Odpis aktualny KRS (rejestr przedsiębiorców, potem stowarzyszeń). Odpowiedź 204 — brak odpisu aktualnego (np. podmiot
+ * wykreślony po przekształceniu); wcześniej traktowana jak sukces, więc dane z KRS przepadały.
+ */
+async function fetchKrsCurrentExtract(krs: string) {
+  for (const registry of ['P', 'S'] as const) {
+    const response = await fetch(
+      `https://api-krs.ms.gov.pl/api/krs/OdpisAktualny/${krs}?rejestr=${registry}&format=json`,
+      { cache: 'no-store', signal: AbortSignal.timeout(15_000) },
+    );
+    if (response.status !== 200) continue;
+    const payload = await response.json().catch(() => null);
+    if (payload?.odpis?.dane) return { payload, registry };
+  }
+  return null;
+}
+
+/** Następca wykreślonego podmiotu (przekształcenie, połączenie, podział) — numer KRS z działu 6 odpisu pełnego. */
+async function fetchKrsSuccessor(krs: string) {
+  for (const registry of ['P', 'S'] as const) {
+    const response = await fetch(
+      `https://api-krs.ms.gov.pl/api/krs/OdpisPelny/${krs}?rejestr=${registry}&format=json`,
+      { cache: 'no-store', signal: AbortSignal.timeout(20_000) },
+    );
+    if (response.status !== 200) continue;
+    const payload = await response.json().catch(() => null);
+    const successors = asArray(payload?.odpis?.dane?.dzial6?.polaczeniePodzialPrzeksztalcenie)
+      .flatMap((entry: any) => asArray(entry?.podmiotyPowstalePrzejmujace))
+      .flatMap((entity: any) => asArray(entity?.krs))
+      .map((item: any) => String((typeof item === 'object' ? item?.krs : item) || '').replace(/\D/g, ''))
+      .filter((number) => /^\d{1,10}$/.test(number) && Number(number) > 0)
+      .map((number) => cleanKrs(number))
+      .filter((number) => number !== krs);
+    return successors.length ? successors[successors.length - 1] : null;
+  }
+  return null;
+}
+
 async function fetchDataFromKrs(krs?: string | null) {
-  const normalizedKrs = cleanKrs(krs);
-  if (!/^\d{10}$/.test(normalizedKrs)) return null;
+  const requestedKrs = cleanKrs(krs);
+  if (!/^\d{10}$/.test(requestedKrs) || !Number(requestedKrs)) return null;
 
   try {
-    let response: Response | null = null;
-    let selectedRegistry: 'P' | 'S' = 'P';
-    for (const registry of ['P', 'S']) {
-      const candidate = await fetch(
-        `https://api-krs.ms.gov.pl/api/krs/OdpisAktualny/${normalizedKrs}?rejestr=${registry}&format=json`,
-        { cache: 'no-store' },
-      );
-      if (candidate.ok) {
-        response = candidate;
-        selectedRegistry = registry as 'P' | 'S';
-        break;
-      }
+    let normalizedKrs = requestedKrs;
+    let current = await fetchKrsCurrentExtract(requestedKrs);
+    if (!current) {
+      const successor = await fetchKrsSuccessor(requestedKrs).catch(() => null);
+      current = successor ? await fetchKrsCurrentExtract(successor) : null;
+      if (current && successor) normalizedKrs = successor;
     }
-    if (!response) return null;
+    if (!current) return null;
 
-    const payload = await response.json();
+    const { payload, registry: selectedRegistry } = current;
     const sectionOne = payload?.odpis?.dane?.dzial1 || {};
     const sectionTwo = payload?.odpis?.dane?.dzial2 || {};
     const subject = sectionOne?.danePodmiotu || {};
@@ -508,7 +559,17 @@ async function fetchDataFromKrs(krs?: string | null) {
       .join(' ')
       .trim();
 
+    const officeContact = sectionOne?.siedzibaIAdres || {};
+    const textOrUndefined = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+
     return {
+      krs: normalizedKrs,
+      /** Wpis wykreślony, z którego przeszliśmy na następcę (np. spółka jawna przekształcona w sp. z o.o.). */
+      formerKrs: normalizedKrs !== requestedKrs ? requestedKrs : undefined,
+      name: String(subject?.nazwa || '').trim() || undefined,
+      regon: normalizeRegon(subject?.identyfikatory?.regon) || undefined,
+      email: textOrUndefined(officeContact?.adresPocztyElektronicznej),
+      website: textOrUndefined(officeContact?.adresStronyInternetowej),
       registryLegalFormName: String(subject?.formaPrawna || '').trim() || undefined,
       registryName: 'KRS',
       country: String(registeredAddress?.kraj || registeredOffice?.kraj || '').trim() || undefined,
@@ -538,118 +599,6 @@ async function fetchDataFromKrs(krs?: string | null) {
     console.warn('[KRS_ENRICHMENT_FALLBACK]', error);
     return null;
   }
-}
-
-async function enrichRegistryData<T extends { name?: string; krs?: string; registryEntityType?: string }>(
-  data: T,
-) {
-  const krsData = data.krs ? await fetchDataFromKrs(data.krs) : null;
-  const legalForm = inferLegalFormFromRegistryData({
-    name: data.name,
-    registryEntityType: data.registryEntityType,
-    krs: data.krs,
-    registryLegalFormName:
-      krsData?.registryLegalFormName || (data as any).registryLegalFormName,
-    hasPesel: Boolean((data as any).hasPesel),
-    partnersCount: Number((data as any).partners?.length || 0),
-  });
-  const ceidgData = legalForm === 'jdg'
-    ? await fetchDataFromCeidg(String((data as any).nip || ''))
-    : null;
-  const registryName = legalForm === 'jdg' ? 'CEIDG' : data.krs ? 'KRS' : 'REGON';
-  const representatives = uniqueRegistryPeople([
-    ...asArray(krsData?.representatives),
-    ...asArray(ceidgData?.representatives),
-    ...asArray((data as any).representatives),
-  ]);
-  const dataSources = Array.from(
-    new Set([
-      ...asArray((data as any).source),
-      ...(krsData ? ['krs'] : []),
-      ...(ceidgData ? ['ceidg'] : []),
-    ]),
-  );
-
-  // Preserve atomic address parts from the same source as the selected street line.
-  const addressSource = (data as any).address ? data as any : ceidgData?.address ? ceidgData : krsData;
-  return {
-    ...data,
-    name: (data as any).name || ceidgData?.name || '',
-    alias:
-      (data as any).alias ||
-      inferOrganizationAlias({ name: ceidgData?.name || data.name, legalForm }),
-    regon: (data as any).regon || ceidgData?.regon || '',
-    address: addressSource?.address || '',
-    addressParts: addressSource?.addressParts,
-    city: (data as any).city || ceidgData?.city || krsData?.city || '',
-    postalCode: (data as any).postalCode || ceidgData?.postalCode || krsData?.postalCode || '',
-    country: (data as any).country || ceidgData?.country || krsData?.country || '',
-    voivodeship:
-      (data as any).voivodeship || ceidgData?.voivodeship || krsData?.voivodeship || '',
-    email: (data as any).email || ceidgData?.email || '',
-    phone: (data as any).phone || ceidgData?.phone || '',
-    website: (data as any).website || ceidgData?.website || '',
-    registrationDate: (data as any).registrationDate || ceidgData?.registrationDate || '',
-    legalForm,
-    legalFormName: getLegalFormDisplayLabel(legalForm),
-    legalFormSource:
-      (data as any).source === 'krs'
-        ? 'krs'
-        : data.registryEntityType
-          ? 'gus'
-          : krsData?.registryLegalFormName
-            ? 'krs'
-            : 'inference',
-    businessType: inferBusinessTypeFromRegistryData(data.name),
-    registryName,
-    registryNumber: legalForm === 'jdg' ? '' : data.krs || '',
-    representationType: krsData?.representationType || ceidgData?.representationType,
-    representationRule: krsData?.representationRule || ceidgData?.representationRule,
-    representationBasis: krsData?.representationBasis || ceidgData?.representationBasis,
-    representationVerifiedAt:
-      krsData?.representationVerifiedAt || ceidgData?.representationVerifiedAt,
-    registryRoles: krsData?.registryRoles || [],
-    representatives,
-    dataSources,
-  };
-}
-
-async function fetchFromCeidgRegistry(clean: string) {
-  const ceidgData = await fetchDataFromCeidg(clean);
-  if (!ceidgData?.name) return null;
-
-  const legalForm = 'jdg' as const;
-  return NextResponse.json({
-    source: 'ceidg',
-    fallback: true,
-    nip: clean,
-    ...ceidgData,
-    alias: inferOrganizationAlias({ name: ceidgData.name, legalForm }),
-    legalForm,
-    legalFormName: getLegalFormDisplayLabel(legalForm),
-    legalFormSource: 'ceidg',
-    businessType: inferBusinessTypeFromRegistryData(ceidgData.name),
-    registryEntityType: 'F',
-    registryName: 'CEIDG',
-    registryNumber: '',
-    dataSources: ['ceidg'],
-  });
-}
-
-async function fetchFromKrsByNip(clean: string) {
-  const entity = await findKrsEntityByNip(clean);
-  if (!entity?.krs) return null;
-
-  const data = await enrichRegistryData({
-    source: 'krs',
-    fallback: true,
-    nip: clean,
-    name: entity.name,
-    krs: entity.krs,
-    city: entity.city,
-    registryEntityType: entity.registryEntityType,
-  });
-  return NextResponse.json(data);
 }
 
 function parseAddress(rawAddress: string) {
@@ -773,55 +722,38 @@ async function fetchFullGusReport({
   return null;
 }
 
-async function fetchFromWhiteList(clean: string) {
+async function fetchWhiteListRecord(clean: string): Promise<{ status: RegistryCheck['status']; note: string; record: RegistryRecord | null }> {
   const today = new Date().toISOString().split('T')[0];
-
-  const response = await fetch(
-    `https://wl-api.mf.gov.pl/api/search/nip/${clean}?date=${today}`,
-    { cache: 'no-store' },
-  );
-
-  if (response.status === 404) {
-    return NextResponse.json(
-      {
-        source: 'mf_whitelist',
-        fallback: true,
-        error: 'Nie znaleziono firmy na białej liście VAT',
-        reason: 'MF_WHITELIST_NOT_FOUND',
-      },
-      { status: 404 },
-    );
+  let response: Response;
+  try {
+    response = await fetch(`https://wl-api.mf.gov.pl/api/search/nip/${clean}?date=${today}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (error) {
+    console.warn('[MF_WHITELIST_FALLBACK]', error);
+    return { status: 'error', note: 'Biała lista VAT nie odpowiada.', record: null };
   }
 
+  if (response.status === 404) return { status: 'not_found', note: 'Brak firmy na białej liście VAT.', record: null };
   if (!response.ok) {
-    return NextResponse.json(
-      {
-        source: 'mf_whitelist',
-        fallback: true,
-        error: 'Błąd podczas pobierania danych z białej listy VAT',
-        reason: 'MF_WHITELIST_ERROR',
-      },
-      { status: 502 },
-    );
+    const body = await response.json().catch(() => null);
+    const message = String(body?.message || '').trim().slice(0, 160);
+    console.warn('[MF_WHITELIST_FALLBACK]', response.status, message);
+    return {
+      status: 'error',
+      note: response.status === 429
+        ? 'Biała lista VAT: wyczerpany dzienny limit zapytań.'
+        : `Biała lista VAT odpowiada błędem (HTTP ${response.status})${message ? `: ${message}` : ''}.`,
+      record: null,
+    };
   }
 
-  const json = await response.json();
+  const json = await response.json().catch(() => null);
   const subject = json?.result?.subject;
-
-  if (!subject) {
-    return NextResponse.json(
-      {
-        source: 'mf_whitelist',
-        fallback: true,
-        error: 'Brak danych firmy w odpowiedzi białej listy VAT',
-        reason: 'MF_WHITELIST_EMPTY',
-      },
-      { status: 404 },
-    );
-  }
+  if (!subject) return { status: 'not_found', note: 'Brak firmy na białej liście VAT.', record: null };
 
   const rawAddress = subject.workingAddress || subject.residenceAddress || '';
-  const parsedAddress = parseAddress(rawAddress);
   const representatives = uniqueRegistryPeople([
     ...asArray(subject.representatives).map((person) =>
       mapRegistryPerson(person, 'Osoba reprezentująca', 'representative'),
@@ -834,68 +766,31 @@ async function fetchFromWhiteList(clean: string) {
     asArray(subject.partners).map((person) => mapRegistryPerson(person, 'Wspólnik', 'partner')),
   );
 
-  const data = await enrichRegistryData({
-    source: 'mf_whitelist',
-    fallback: true,
-    nip: subject.nip || clean,
-    name: subject.name || '',
-    regon: subject.regon || '',
-    krs: subject.krs || '',
-    vatStatus: subject.statusVat || '',
-    registrationDate: subject.registrationLegalDate || '',
-    workingAddress: subject.workingAddress || '',
-    residenceAddress: subject.residenceAddress || '',
-    country: 'POLSKA',
-    bankAccountCount: asArray(subject.accountNumbers).length,
-    hasVirtualAccounts: Boolean(subject.hasVirtualAccounts),
-    hasPesel: Boolean(subject.pesel),
-    representatives,
-    partners,
-    ...parsedAddress,
-  });
-  return NextResponse.json(data);
-}
-
-async function fetchFromAvailableRegistries(clean: string, gusKeyAvailable: boolean) {
-  let whiteListResponse: NextResponse | null = null;
-  try {
-    whiteListResponse = await fetchFromWhiteList(clean);
-    if (whiteListResponse.ok) return whiteListResponse;
-  } catch (error) {
-    console.warn('[MF_WHITELIST_FALLBACK]', error);
-  }
-
-  const ceidgResponse = await fetchFromCeidgRegistry(clean);
-  if (ceidgResponse) return ceidgResponse;
-
-  const krsResponse = await fetchFromKrsByNip(clean);
-  if (krsResponse) return krsResponse;
-
-  if (!gusKeyAvailable) {
-    return NextResponse.json(
-      {
-        source: 'gus',
-        fallback: true,
-        error:
-          'Podmiot nie występuje w CEIDG, KRS ani na białej liście VAT. Do wyszukania instytucji z rejestru REGON wymagany jest GUS_API_KEY.',
-        reason: 'GUS_API_KEY_REQUIRED',
-      },
-      { status: 503 },
-    );
-  }
-
-  return whiteListResponse || NextResponse.json(
-    {
-      source: 'gus',
-      fallback: true,
-      error: 'Nie znaleziono podmiotu w dostępnych rejestrach.',
-      reason: 'REGISTRY_NOT_FOUND',
+  return {
+    status: 'ok',
+    note: subject.statusVat ? `Status VAT: ${subject.statusVat}.` : 'Dane z białej listy VAT.',
+    record: {
+      nip: subject.nip || clean,
+      name: subject.name || '',
+      regon: normalizeRegon(subject.regon),
+      krs: subject.krs || '',
+      vatStatus: subject.statusVat || '',
+      registrationDate: subject.registrationLegalDate || '',
+      workingAddress: subject.workingAddress || '',
+      residenceAddress: subject.residenceAddress || '',
+      country: 'POLSKA',
+      bankAccountCount: asArray(subject.accountNumbers).length,
+      hasVirtualAccounts: Boolean(subject.hasVirtualAccounts),
+      hasPesel: Boolean(subject.pesel),
+      representatives,
+      partners,
+      ...parseAddress(rawAddress),
     },
-    { status: 404 },
-  );
+  };
 }
 
-async function fetchFromGus(clean: string, apiKey: string) {
+/** Rejestr REGON (BIR). Błędy: `GUS_LOGIN_FAILED` (klucz), `GUS_NOT_FOUND`, `GUS_ERROR`. */
+async function fetchGusRecord(clean: string, apiKey: string): Promise<RegistryRecord> {
   const loginSoap = `<?xml version="1.0" encoding="utf-8"?>
     <soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:ns="http://CIS/BIR/PUBL/2014/07">
       <soap:Header xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -916,7 +811,9 @@ async function fetchFromGus(clean: string, apiKey: string) {
     },
     body: loginSoap,
     cache: 'no-store',
+    signal: AbortSignal.timeout(15_000),
   });
+  if (!loginRes.ok) throw new Error('GUS_ERROR');
 
   const loginXml = await loginRes.text();
   const sid = extractValue(loginXml, 'ZalogujResult');
@@ -948,50 +845,251 @@ async function fetchFromGus(clean: string, apiKey: string) {
     },
     body: searchSoap,
     cache: 'no-store',
+    signal: AbortSignal.timeout(15_000),
   });
+  if (!searchRes.ok) throw new Error('GUS_ERROR');
 
   const searchXml = await searchRes.text();
-
   const resultRaw = decodeXml(extractValue(searchXml, 'DaneSzukajPodmiotyResult'));
-
-  if (!resultRaw || !resultRaw.includes('<dane>')) {
-    throw new Error('GUS_NOT_FOUND');
-  }
+  // Kilka wpisów pod jednym NIP-em: aktywny (bez daty zakończenia działalności), jednostka główna przed lokalną.
+  const entries = resultRaw.match(/<dane>[\s\S]*?<\/dane>/g) || [];
+  const rank = (entry: string) =>
+    (extractValue(entry, 'DataZakonczeniaDzialalnosci') ? 2 : 0) + (/^L/.test(extractValue(entry, 'Typ')) ? 1 : 0);
+  const entry = entries.slice().sort((a, b) => rank(a) - rank(b))[0];
+  if (!entry) throw new Error('GUS_NOT_FOUND');
+  const errorCode = extractValue(entry, 'ErrorCode');
+  if (errorCode) throw new Error(errorCode === '4' ? 'GUS_NOT_FOUND' : 'GUS_ERROR');
+  if (!extractValue(entry, 'Nazwa')) throw new Error('GUS_NOT_FOUND');
 
   const address = [
-    extractValue(resultRaw, 'Ulica'),
-    extractValue(resultRaw, 'NrNieruchomosci'),
-    extractValue(resultRaw, 'NrLokalu') ? `/ ${extractValue(resultRaw, 'NrLokalu')}` : '',
+    extractValue(entry, 'Ulica'),
+    extractValue(entry, 'NrNieruchomosci'),
+    extractValue(entry, 'NrLokalu') ? `/ ${extractValue(entry, 'NrLokalu')}` : '',
   ]
     .filter(Boolean)
     .join(' ')
     .trim();
 
-  const registryEntityType = extractValue(resultRaw, 'Typ');
-  const regon = extractValue(resultRaw, 'Regon');
+  const registryEntityType = extractValue(entry, 'Typ');
+  const regon = extractValue(entry, 'Regon');
   const fullReport = regon
-    ? await fetchFullGusReport({ regon, registryEntityType, sid })
+    ? await fetchFullGusReport({ regon, registryEntityType, sid }).catch(() => null)
     : null;
-  const data = await enrichRegistryData({
-    source: 'gus',
-    fallback: false,
+  // Numer KRS z pełnego raportu (wyszukiwanie GUS go nie zwraca) — tylko dla rejestru KRS, nie np. rejestru szkół.
+  const registryNumber = String(fullReport?.registryNumberFromGus || '').replace(/\D/g, '');
+  const krs = /przedsiębiorc|stowarzysz|sądow|krs/i.test(fullReport?.registryNameFromGus || '') && /^\d{1,10}$/.test(registryNumber)
+    ? cleanKrs(registryNumber)
+    : '';
+
+  return {
     nip: clean,
-    name: extractValue(resultRaw, 'Nazwa'),
-    regon,
-    krs: extractValue(resultRaw, 'Krs'),
-    postalCode: extractValue(resultRaw, 'KodPocztowy'),
-    city: extractValue(resultRaw, 'Miejscowosc'),
+    name: extractValue(entry, 'Nazwa'),
+    regon: normalizeRegon(regon),
+    krs: extractValue(entry, 'Krs') || krs,
+    postalCode: extractValue(entry, 'KodPocztowy'),
+    city: extractValue(entry, 'Miejscowosc'),
     address,
     addressParts: {
-      street: extractValue(resultRaw, 'Ulica'),
-      buildingNumber: extractValue(resultRaw, 'NrNieruchomosci'),
-      apartmentNumber: extractValue(resultRaw, 'NrLokalu'),
+      street: extractValue(entry, 'Ulica'),
+      buildingNumber: extractValue(entry, 'NrNieruchomosci'),
+      apartmentNumber: extractValue(entry, 'NrLokalu'),
     },
-    voivodeship: extractValue(resultRaw, 'Wojewodztwo'),
+    voivodeship: extractValue(entry, 'Wojewodztwo'),
     registryEntityType,
     ...(fullReport || {}),
+  };
+}
+
+/** Pierwsza niepusta wartość z kolejnych rejestrów i rejestr, z którego pochodzi. */
+const firstFrom = (entries: Array<[RegistrySource, unknown]>) => {
+  for (const [source, value] of entries) {
+    const text = String(value ?? '').trim();
+    if (text) return { value: text, source: source as RegistrySource | undefined };
+  }
+  return { value: '', source: undefined as RegistrySource | undefined };
+};
+
+/**
+ * Dane firmy ze wszystkich rejestrów, które coś wiedzą (wcześniej — tylko z pierwszego, który odpowiedział):
+ * GUS (REGON) → biała lista VAT (gdy GUS nic nie dał; dzienny limit MF) → KRS (numer z GUS / białej listy albo
+ * wyszukiwanie po NIP; wpis wykreślony → następca) → CEIDG (jednoosobowa działalność albo brak w pozostałych).
+ * Każde pole bierze pierwszą wartość według pierwszeństwa rejestrów; `fieldSources` mówi skąd, `registryChecks` — co
+ * odpowiedział każdy rejestr (formularz organizacji pokazuje to przy przycisku „GUS / rejestry”).
+ */
+async function lookupCompany(nip: string, apiKey: string | undefined) {
+  const checks: RegistryCheck[] = [];
+  const check = (source: RegistrySource, status: RegistryCheck['status'], note: string) => {
+    checks.push({ source, status, note });
+  };
+
+  let gus: RegistryRecord | null = null;
+  if (!apiKey) {
+    check('gus', 'skipped', 'Brak klucza GUS_API_KEY na serwerze — rejestr REGON pominięty.');
+  } else {
+    try {
+      gus = await fetchGusRecord(nip, apiKey);
+      check('gus', 'ok', 'Dane z rejestru REGON.');
+    } catch (error: any) {
+      const code = String(error?.message || '');
+      console.warn('[GUS_FALLBACK]', code || error);
+      if (code === 'GUS_NOT_FOUND') check('gus', 'not_found', 'Brak podmiotu w rejestrze REGON.');
+      else if (code === 'GUS_LOGIN_FAILED') check('gus', 'error', 'GUS odrzucił klucz GUS_API_KEY (logowanie nieudane) — potrzebny klucz produkcyjny.');
+      else check('gus', 'error', 'Rejestr REGON nie odpowiada.');
+    }
+  }
+
+  let whiteList: RegistryRecord | null = null;
+  if (gus) {
+    check('mf_whitelist', 'skipped', 'Niepotrzebna — dane z GUS.');
+  } else {
+    const result = await fetchWhiteListRecord(nip);
+    whiteList = result.record;
+    check('mf_whitelist', result.status, result.note);
+  }
+
+  const base = gus || whiteList;
+  const formOf = (krsData: RegistryRecord | null) => inferLegalFormFromRegistryData({
+    name: base?.name || krsData?.name,
+    registryEntityType: base?.registryEntityType,
+    krs: krsData?.krs || base?.krs,
+    registryLegalFormName: krsData?.registryLegalFormName || base?.registryLegalFormName,
+    hasPesel: Boolean(base?.hasPesel),
+    partnersCount: asArray(base?.partners).length,
   });
-  return NextResponse.json(data);
+
+  let krsData: Awaited<ReturnType<typeof fetchDataFromKrs>> = null;
+  if (base && formOf(null) === 'jdg') {
+    check('krs', 'skipped', 'Nie dotyczy — jednoosobowa działalność gospodarcza.');
+  } else {
+    const knownKrs = base?.krs ? cleanKrs(base.krs) : '';
+    if (knownKrs) krsData = await fetchDataFromKrs(knownKrs);
+    let searchFailed = false;
+    if (!krsData) {
+      const search = await findKrsEntitiesByNip(nip);
+      searchFailed = search.failed;
+      for (const candidate of search.candidates.filter((number) => number !== knownKrs)) {
+        krsData = await fetchDataFromKrs(candidate);
+        if (krsData) break;
+      }
+    }
+    if (krsData) {
+      check('krs', 'ok', krsData.formerKrs
+        ? `Wpis KRS ${krsData.formerKrs} wykreślony — dane następcy (KRS ${krsData.krs}).`
+        : 'Odpis aktualny z KRS.');
+    } else {
+      check('krs', searchFailed ? 'error' : 'not_found', searchFailed ? 'Wyszukiwarka KRS nie odpowiada.' : 'Brak aktualnego wpisu w KRS.');
+    }
+  }
+
+  let ceidg: RegistryRecord | null = null;
+  if ((base || krsData) && formOf(krsData) !== 'jdg') {
+    check('ceidg', 'skipped', 'Nie dotyczy — podmiot spoza CEIDG.');
+  } else {
+    const result = await fetchDataFromCeidg(nip);
+    ceidg = result.data;
+    check('ceidg', result.status, result.note);
+  }
+
+  if (!base && !krsData && !ceidg) return { checks, data: null };
+
+  const legalForm = !base && !krsData ? 'jdg' : formOf(krsData);
+  const name = firstFrom([['gus', gus?.name], ['mf_whitelist', whiteList?.name], ['krs', krsData?.name], ['ceidg', ceidg?.name]]);
+  // Ulica, kod i miasto z jednego rejestru (części adresu do siebie pasują): GUS, CEIDG, KRS, biała lista.
+  const addressRecords: Array<[RegistrySource, RegistryRecord | null]> = [
+    ['gus', gus], ['ceidg', ceidg], ['krs', krsData], ['mf_whitelist', whiteList],
+  ];
+  const [addressSource, addressRecord]: [RegistrySource | undefined, RegistryRecord | null] =
+    addressRecords.find(([, record]) => String(record?.address || '').trim())
+    || addressRecords.find(([, record]) => String(record?.city || '').trim())
+    || [undefined, null];
+  const addressField = (key: string) => firstFrom([
+    ...(addressSource ? [[addressSource, addressRecord?.[key]] as [RegistrySource, unknown]] : []),
+    ...addressRecords.map(([source, record]) => [source, record?.[key]] as [RegistrySource, unknown]),
+  ]);
+  const address = addressSource ? { value: String(addressRecord?.address || '').trim(), source: addressSource } : firstFrom([]);
+  const postalCode = addressField('postalCode');
+  const city = addressField('city');
+  const country = addressField('country');
+  const voivodeship = addressField('voivodeship');
+  const regon = firstFrom([['gus', gus?.regon], ['mf_whitelist', whiteList?.regon], ['krs', krsData?.regon], ['ceidg', ceidg?.regon]]);
+  const krs = firstFrom([['krs', krsData?.krs], ['gus', gus?.krs], ['mf_whitelist', whiteList?.krs]]);
+  const email = firstFrom([['gus', gus?.email], ['ceidg', ceidg?.email], ['krs', krsData?.email]]);
+  const phone = firstFrom([['gus', gus?.phone], ['ceidg', ceidg?.phone]]);
+  const website = firstFrom([['gus', gus?.website], ['ceidg', ceidg?.website], ['krs', krsData?.website]]);
+  const registrationDate = firstFrom([['gus', gus?.registrationDate], ['ceidg', ceidg?.registrationDate], ['mf_whitelist', whiteList?.registrationDate]]);
+  const representation = krsData?.representationRule ? krsData : ceidg?.representationRule ? ceidg : null;
+  const representationSource: RegistrySource | undefined = representation ? (representation === krsData ? 'krs' : 'ceidg') : undefined;
+  const legalFormSource = krsData?.registryLegalFormName
+    ? 'krs'
+    : gus?.registryEntityType
+      ? 'gus'
+      : legalForm === 'jdg' && ceidg
+        ? 'ceidg'
+        : 'inference';
+
+  return {
+    checks,
+    data: {
+      source: (gus ? 'gus' : whiteList ? 'mf_whitelist' : krsData ? 'krs' : 'ceidg') as RegistrySource,
+      fallback: !gus,
+      nip: String(base?.nip || nip).replace(/\D/g, '') || nip,
+      name: name.value,
+      alias: String(gus?.alias || '').trim() || inferOrganizationAlias({ name: name.value, legalForm }),
+      regon: regon.value,
+      krs: krs.value,
+      formerKrs: krsData?.formerKrs,
+      address: address.value,
+      addressParts: addressRecord?.addressParts,
+      city: city.value,
+      postalCode: postalCode.value,
+      country: /^polska$/i.test(country.value) ? 'Polska' : country.value,
+      voivodeship: voivodeship.value,
+      email: email.value,
+      phone: phone.value,
+      website: website.value,
+      registrationDate: registrationDate.value,
+      vatStatus: whiteList?.vatStatus || '',
+      workingAddress: whiteList?.workingAddress || '',
+      residenceAddress: whiteList?.residenceAddress || '',
+      bankAccountCount: whiteList?.bankAccountCount,
+      hasVirtualAccounts: whiteList?.hasVirtualAccounts,
+      registryEntityType: gus?.registryEntityType || '',
+      legalForm,
+      legalFormName: getLegalFormDisplayLabel(legalForm),
+      legalFormSource,
+      businessType: inferBusinessTypeFromRegistryData(name.value),
+      registryName: legalForm === 'jdg' ? 'CEIDG' : krs.value ? 'KRS' : 'REGON',
+      registryNumber: legalForm === 'jdg' ? '' : krs.value,
+      representationType: representation?.representationType,
+      representationRule: representation?.representationRule,
+      representationBasis: representation?.representationBasis,
+      representationVerifiedAt: representation?.representationVerifiedAt,
+      registryRoles: krsData?.registryRoles || [],
+      representatives: uniqueRegistryPeople([
+        ...asArray(krsData?.representatives),
+        ...asArray(ceidg?.representatives),
+        ...asArray(whiteList?.representatives),
+      ]),
+      partners: whiteList?.partners || [],
+      dataSources: checks.filter((entry) => entry.status === 'ok').map((entry) => entry.source),
+      registryChecks: checks,
+      /** Rejestr, z którego pochodzi wartość pola (formularz oznacza pola uzupełnione z rejestru). */
+      fieldSources: {
+        name: name.source,
+        regon: regon.source,
+        krs: krs.source,
+        legalForm: legalFormSource === 'inference' ? undefined : legalFormSource,
+        address: address.source,
+        postalCode: postalCode.source,
+        city: city.source,
+        country: country.source,
+        email: email.source,
+        phone: phone.source,
+        website: website.source,
+        representation: representationSource,
+      },
+    },
+  };
 }
 
 export async function POST(req: Request) {
@@ -1007,18 +1105,24 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Nieprawidłowy NIP' }, { status: 400 });
     }
 
-    const apiKey = process.env.GUS_API_KEY;
+    const { checks, data } = await lookupCompany(clean, process.env.GUS_API_KEY);
+    if (data) return NextResponse.json(data);
 
-    if (!apiKey) {
-      return fetchFromAvailableRegistries(clean, false);
-    }
-
-    try {
-      return await fetchFromGus(clean, apiKey);
-    } catch (gusError: any) {
-      console.warn('[GUS_FALLBACK]', gusError?.message || gusError);
-      return fetchFromAvailableRegistries(clean, true);
-    }
+    const asked = checks.filter((entry) => entry.status !== 'skipped');
+    const allFailed = asked.length > 0 && asked.every((entry) => entry.status === 'error');
+    const gusSkipped = checks.some((entry) => entry.source === 'gus' && entry.status === 'skipped');
+    return NextResponse.json(
+      {
+        error: allFailed
+          ? 'Rejestry nie odpowiadają. Spróbuj ponownie za chwilę.'
+          : gusSkipped
+            ? 'Podmiot nie występuje w KRS, CEIDG ani na białej liście VAT. Do wyszukania instytucji z rejestru REGON (np. szkoły) potrzebny jest klucz GUS_API_KEY.'
+            : 'Nie znaleziono podmiotu w rejestrach (GUS, biała lista VAT, KRS, CEIDG).',
+        reason: allFailed ? 'REGISTRY_UNAVAILABLE' : gusSkipped ? 'GUS_API_KEY_REQUIRED' : 'REGISTRY_NOT_FOUND',
+        registryChecks: checks,
+      },
+      { status: allFailed ? 502 : gusSkipped ? 503 : 404 },
+    );
   } catch (error: any) {
     return NextResponse.json(
       {

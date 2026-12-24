@@ -47,6 +47,7 @@ import { useSnackbar } from '@/contexts/SnackbarContext';
 import {
   parseGoogleMapsUrl,
   fetchCompanyDataFromGUS,
+  registryLookupSummary,
   findExactRegistryRepresentativeContact,
   type GUSCompanyData,
 } from '@/lib/gus';
@@ -856,16 +857,7 @@ export default function OrganizationDetailPage() {
           postal_code: undefined,
         }));
 
-        const representativesCount = data.representatives?.length || 0;
-        const registryRolesCount = data.registryRoles?.length || 0;
-        showSnackbar(
-          representativesCount > 0
-            ? `Pobrano dane GUS oraz sposób reprezentacji i ${representativesCount} osób z KRS`
-            : registryRolesCount > 0
-              ? `Pobrano dane rejestrowe oraz ${registryRolesCount} role w reprezentacji KRS`
-            : 'Dane pobrane z GUS',
-          'success',
-        );
+        showSnackbar(registryLookupSummary(data), 'success');
       }
     } catch (error: any) {
       showSnackbar(error.message || 'Błąd podczas pobierania danych z GUS', 'error');

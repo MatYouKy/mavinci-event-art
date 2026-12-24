@@ -1,7 +1,7 @@
 'use client';
 
 import { Globe, Loader2, Mail, Phone, Search } from 'lucide-react';
-import type { GUSCompanyData } from '@/lib/gus';
+import { registryFieldValue, registrySourceShortLabels, type GUSCompanyData } from '@/lib/gus';
 import { ContactValidationField } from '@/components/crm/contacts/contactValidation';
 import { legalFormLabels } from '@/utils/labels/legalFormLabels';
 import { requiresKrsForLegalForm } from '@/lib/organizations/organizationLegalForm';
@@ -37,15 +37,18 @@ interface Props {
   onFetchRegistry: () => void;
   loadingRegistry: boolean;
   registryLookup: GUSCompanyData | null;
+  /** Co dzieje się z reprezentacją z rejestru — tekst pod nią w karcie „Dane z rejestrów”. */
+  registryRepresentationNote?: string;
   businessTypeOptions?: OrganizationBusinessType[];
   disabled?: boolean;
 }
 
-function Label({ children, required = false }: { children: React.ReactNode; required?: boolean }) {
+function Label({ children, required = false, registry }: { children: React.ReactNode; required?: boolean; registry?: string }) {
   return (
     <span className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-gray-300">
       {children}
       {required && <span className="text-red-400">*</span>}
+      {registry && <span className="ml-1 rounded bg-emerald-500/10 px-1.5 py-px text-[10px] font-normal text-emerald-300">{registry}</span>}
     </span>
   );
 }
@@ -61,12 +64,23 @@ export default function OrganizationFormFields({
   onFetchRegistry,
   loadingRegistry,
   registryLookup,
+  registryRepresentationNote,
   businessTypeOptions = clientBusinessTypes,
   disabled = false,
 }: Props) {
   const text = (field: FieldName) => {
     const value = values[field];
     return typeof value === 'string' ? value : value == null ? '' : String(value);
+  };
+  /** Oznaczenie „z KRS” / „z GUS”…, dopóki pole ma wartość pobraną z rejestru (po zmianie znika). */
+  const fromRegistry = (field: FieldName) => {
+    const registry = registryFieldValue(registryLookup, field);
+    if (!registry) return undefined;
+    const same = ['krs', 'regon'].includes(field)
+      ? registry.value.replace(/\D/g, '') === text(field).replace(/\D/g, '')
+      : registry.value.trim().toLocaleLowerCase('pl-PL') === text(field).trim().toLocaleLowerCase('pl-PL');
+    if (!same) return undefined;
+    return registry.source ? registrySourceShortLabels[registry.source] : 'z rejestru';
   };
   const input = (
     field: Extract<FieldName, keyof OrganizationFormErrors>,
@@ -95,12 +109,12 @@ export default function OrganizationFormFields({
         <h3 className="text-sm uppercase tracking-wide text-[#d3bb73]">Dane rejestrowe</h3>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <label className="block md:col-span-2">
-            <Label required>Nazwa pełna</Label>
+            <Label required registry={fromRegistry('name')}>Nazwa pełna</Label>
             {input('name', { placeholder: 'np. Szkoła Podstawowa nr 1 im. Mikołaja Kopernika w Olsztynie', maxLength: 512, autoComplete: 'organization' })}
           </label>
 
           <label className="block">
-            <Label>Alias (krótka nazwa)</Label>
+            <Label registry={fromRegistry('alias')}>Alias (krótka nazwa)</Label>
             {input('alias', { placeholder: 'np. SP 1 Olsztyn', maxLength: 256 })}
             <span className="mt-1 block text-xs text-gray-500">Wyświetlany w CRM zamiast pełnej nazwy.</span>
           </label>
@@ -124,7 +138,7 @@ export default function OrganizationFormFields({
           </div>
 
           <div className="md:col-span-2">
-            <OrganizationRegistryLookupCard data={registryLookup} />
+            <OrganizationRegistryLookupCard data={registryLookup} representationNote={registryRepresentationNote} />
           </div>
 
           <label className="block">
@@ -144,7 +158,7 @@ export default function OrganizationFormFields({
           </label>
 
           <label className="block">
-            <Label required>Forma prawna / typ podmiotu</Label>
+            <Label required registry={fromRegistry('legal_form')}>Forma prawna / typ podmiotu</Label>
             <ContactValidationField field="legal_form" error={errors.legal_form}>
               <select
                 value={values.legal_form || ''}
@@ -166,13 +180,13 @@ export default function OrganizationFormFields({
 
           {legalFormRequiresKrs && (
             <label className="block">
-              <Label required>KRS</Label>
+              <Label required registry={fromRegistry('krs')}>KRS</Label>
               {input('krs', { placeholder: '0000000000', inputMode: 'numeric', maxLength: 14 })}
             </label>
           )}
 
           <label className="block">
-            <Label>REGON</Label>
+            <Label registry={fromRegistry('regon')}>REGON</Label>
             {input('regon', { placeholder: '9 albo 14 cyfr', inputMode: 'numeric', maxLength: 17 })}
           </label>
 
@@ -190,31 +204,31 @@ export default function OrganizationFormFields({
         <h3 className="text-sm uppercase tracking-wide text-[#d3bb73]">Adres i kontakt</h3>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <label className="block md:col-span-3">
-            <Label required>Adres (ulica i numer)</Label>
+            <Label required registry={fromRegistry('address')}>Adres (ulica i numer)</Label>
             {input('address', { placeholder: 'np. ul. Chmielna 85/87', maxLength: 512, autoComplete: 'street-address' })}
           </label>
           <label className="block">
-            <Label required>Kod pocztowy</Label>
+            <Label required registry={fromRegistry('postal_code')}>Kod pocztowy</Label>
             {input('postal_code', { placeholder: '00-000', maxLength: 12, autoComplete: 'postal-code' })}
           </label>
           <label className="block">
-            <Label required>Miasto</Label>
+            <Label required registry={fromRegistry('city')}>Miasto</Label>
             {input('city', { placeholder: 'np. Olsztyn', maxLength: 256, autoComplete: 'address-level2' })}
           </label>
           <label className="block">
-            <Label>Kraj</Label>
+            <Label registry={fromRegistry('country')}>Kraj</Label>
             {input('country', { placeholder: 'Polska', maxLength: 64 })}
           </label>
           <label className="block">
-            <Label><Mail className="h-4 w-4" />E-mail</Label>
+            <Label registry={fromRegistry('email')}><Mail className="h-4 w-4" />E-mail</Label>
             {input('email', { type: 'email', placeholder: 'biuro@firma.pl', maxLength: 256, autoComplete: 'email' })}
           </label>
           <label className="block">
-            <Label><Phone className="h-4 w-4" />Telefon</Label>
+            <Label registry={fromRegistry('phone')}><Phone className="h-4 w-4" />Telefon</Label>
             {input('phone', { type: 'tel', placeholder: '+48 600 000 000', maxLength: 30, autoComplete: 'tel' })}
           </label>
           <label className="block">
-            <Label><Globe className="h-4 w-4" />Strona www</Label>
+            <Label registry={fromRegistry('website')}><Globe className="h-4 w-4" />Strona www</Label>
             {input('website', { placeholder: 'firma.pl', maxLength: 512, autoComplete: 'url' })}
           </label>
         </div>
