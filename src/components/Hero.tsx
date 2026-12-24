@@ -1,8 +1,7 @@
 'use client';
 
 import { ArrowRight } from 'lucide-react';
-import Link from 'next/link';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type CSSProperties } from 'react';
 import { getSiteImage, SiteImage } from '../lib/siteImages';
 import { useEditMode } from '../contexts/EditModeContext';
 import { ImageEditorField } from './ImageEditorField';
@@ -12,6 +11,23 @@ import { uploadImage } from '../lib/storage';
 import { supabase } from '../lib/supabase';
 import { useSnackbar } from '../contexts/SnackbarContext';
 import { publicStorageUrl } from '../lib/supabase/projectUrl';
+
+/*
+ * Hero strony głównej jak okładka magazynu (u547): zdjęcie, jeden nagłówek, jedno zdanie i dwie czynności. Opis agencji
+ * i linki do podstron (treść ważna dla wyszukiwarek) są tuż pod spodem — `HomeIntro`.
+ */
+
+/** Przyciemnienie zdjęcia: góra pod nawigację, dół i lewa strona pod tekst; u dołu przejście w tło kolejnej sekcji. */
+function HeroShade({ style }: { style?: CSSProperties }) {
+  return (
+    <div className="pointer-events-none absolute inset-0" style={style} aria-hidden="true">
+      <div className="absolute inset-0 bg-[#0f1119]/30" />
+      <div className="absolute inset-x-0 top-0 h-48 bg-gradient-to-b from-[#0f1119]/70 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#1c1f33] via-[#1c1f33]/70 via-30% to-transparent to-75%" />
+      <div className="absolute inset-0 hidden bg-gradient-to-r from-[#1c1f33]/60 to-transparent to-60% md:block" />
+    </div>
+  );
+}
 
 export default function Hero({ initialHeroImage = null }: { initialHeroImage?: SiteImage | null }) {
   const [heroImage, setHeroImage] = useState<SiteImage | null>(initialHeroImage);
@@ -96,7 +112,7 @@ export default function Hero({ initialHeroImage = null }: { initialHeroImage?: S
   };
 
   return (
-    <header className="relative min-h-screen flex items-center" role="banner">
+    <header className="relative min-h-screen min-h-svh" role="banner">
       {isEditMode ? (
         <Formik
           initialValues={{
@@ -126,7 +142,7 @@ export default function Hero({ initialHeroImage = null }: { initialHeroImage?: S
                   style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
                 />
               </div>
-              <div className="absolute inset-0 bg-gradient-to-b from-[#1c1f33]/80 via-[#800020]/50 to-[#1c1f33]/90 pointer-events-none" style={{ zIndex: 2 }}></div>
+              <HeroShade style={{ zIndex: 2 }} />
             </Form>
           )}
         </Formik>
@@ -141,53 +157,47 @@ export default function Hero({ initialHeroImage = null }: { initialHeroImage?: S
               loading="eager" fetchPriority="high" width={1920} height={1080}
             />
           </picture>
-          <div className="absolute inset-0 bg-gradient-to-b from-[#1c1f33]/80 via-[#800020]/50 to-[#1c1f33]/90"></div>
+          <HeroShade />
         </>
       )}
 
-      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 md:py-32">
-       
-        <div className="max-w-3xl">
-          <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-light text-white mb-6 md:mb-8 leading-tight">
-            Agencja eventowa w Olsztynie
-            <br />
-            <span className="text-[#d3bb73]">Eventy i własna technika w całej Polsce</span>
-          </h1>
-
-          <p className="text-base sm:text-lg md:text-xl text-white/80 font-light mb-8 md:mb-12 max-w-2xl leading-relaxed">
-            MAVINCI organizuje imprezy firmowe, integracje i konferencje w Olsztynie. Zapewniamy także samą obsługę techniczną: nagłośnienie Meyer Sound, oświetlenie, ekrany LED i streaming. Nasze biuro i magazyn mieszczą się przy ul. Towarowej 20B; realizujemy wydarzenia na Warmii i Mazurach oraz w całej Polsce.
+      {/* Tekst u dołu, jak tytuł na okładce; odstęp od dołu — miejsce na pasek „Zapytaj o termin” (telefon) i przyciski w rogu.
+          `svh` — wysokość widocznej części ekranu telefonu (bez paska przeglądarki); starsze przeglądarki — `min-h-screen`. */}
+      <div className="pointer-events-none relative z-10 mx-auto flex min-h-screen min-h-svh w-full max-w-7xl flex-col justify-end px-4 pb-28 pt-36 sm:px-6 md:pb-24 lg:px-8">
+        <div className="pointer-events-auto max-w-6xl">
+          <p className="brand-heading mb-5 text-[11px] tracking-[0.22em] text-[#d3bb73] sm:text-xs md:mb-7 md:text-sm md:tracking-[0.3em]">
+            Gale · Konferencje · Integracje
           </p>
 
-          <nav aria-label="Oferta eventowa w Olsztynie" className="mb-8 flex flex-wrap gap-x-5 gap-y-3 text-sm text-[#d3bb73]">
-            <Link href="/oferta" className="underline underline-offset-4 hover:text-white">Organizacja eventów firmowych</Link>
-            <Link href="/oferta/technika-sceniczna/olsztyn" className="underline underline-offset-4 hover:text-white">Technika i nagłośnienie w Olsztynie</Link>
-            <Link href="/oferta/konferencje/olsztyn" className="underline underline-offset-4 hover:text-white">Obsługa konferencji w Olsztynie</Link>
-            <Link href="/obszar-dzialania" className="underline underline-offset-4 hover:text-white">Eventy w całej Polsce</Link>
-          </nav>
+          {/* Telefon: trzy wiersze na całą szerokość; od tabletu dwa — rozmiar policzony dla szerokiego kroju nagłówków. */}
+          <h1 className="text-[length:min(13.5vw,4rem)] font-light leading-[1.02] text-white md:text-[length:min(8.2vw,6.5rem)]">
+            <span className="block">Agencja eventowa</span> <span className="block">w Olsztynie</span>
+          </h1>
 
-          <div className="flex flex-col sm:flex-row gap-4" role="group" aria-label="Akcje główne">
+          <div className="my-6 h-px w-20 bg-[#d3bb73] md:my-8" aria-hidden="true" />
+
+          <p className="max-w-xl text-base font-light leading-relaxed text-white/80 md:text-xl">
+            <span className="block sm:inline">Własna technika sceniczna.</span>{' '}
+            <span className="block sm:inline">Eventy w całej Polsce.</span>
+          </p>
+
+          <div className="mt-8 flex flex-wrap items-center gap-x-8 gap-y-4 md:mt-10" role="group" aria-label="Akcje główne">
             <a
               href="#portfolio"
-              className="bg-[#d3bb73] text-[#1c1f33] px-8 py-3 md:py-4 rounded-full text-sm md:text-base font-medium hover:bg-[#d3bb73]/90 transition-all duration-200 hover:scale-105 shadow-lg text-center"
+              className="rounded-full bg-[#d3bb73] px-8 py-3 text-center text-sm font-medium text-[#1c1f33] shadow-lg transition-colors duration-200 hover:bg-[#e2cd8d] md:py-4"
               aria-label="Zobacz nasze realizacje eventowe"
             >
-              Zobacz Nasze Realizacje
+              Zobacz realizacje
             </a>
             <a
               href="#kontakt"
-              className="bg-white/10 backdrop-blur-md border border-[#d3bb73]/40 text-white px-8 py-3 md:py-4 rounded-full text-sm md:text-base font-light hover:bg-white/20 transition-all duration-200 flex items-center justify-center gap-2 group"
-              aria-label="Skontaktuj się z agencją eventową"
+              className="brand-heading group inline-flex items-center gap-2 text-sm text-white/85 transition-colors duration-200 hover:text-[#d3bb73]"
+              aria-label="Bezpłatna wycena eventu"
             >
-              Bezpłatna Wycena
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform duration-200" aria-hidden="true" />
+              Bezpłatna wycena
+              <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1" aria-hidden="true" />
             </a>
           </div>
-        </div>
-      </div>
-
-      <div className="absolute bottom-8 left-1/2 transform -translate-x-1/2 z-10 animate-bounce hidden md:block" aria-hidden="true">
-        <div className="w-6 h-10 border-2 border-white/40 rounded-full flex items-start justify-center p-2">
-          <div className="w-1.5 h-1.5 bg-white/60 rounded-full"></div>
         </div>
       </div>
     </header>

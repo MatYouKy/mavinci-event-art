@@ -1,6 +1,7 @@
 import { Metadata } from 'next';
 
 import Hero from '@/components/Hero';
+import HomeIntro from '@/components/HomeIntro';
 import Stats from '@/components/Stats';
 import Divider from '@/components/Divider';
 import Services from '@/components/Services';
@@ -71,6 +72,7 @@ export default async function HomePage() {
     <PageLayout pageSlug="home" customSchema={customSchema} cookieStore={cookies()}>
       <main className="min-h-screen">
         <Hero initialHeroImage={hero.data} />
+        <HomeIntro />
         <Stats />
         <Divider />
         <Services categories={categories} />
