@@ -209,8 +209,9 @@ export default function Hero({ initialHeroImage = null }: { initialHeroImage?: S
             Gale · Konferencje · Integracje
           </p>
 
-          {/* Telefon: trzy wiersze na całą szerokość; od tabletu dwa — rozmiar policzony dla szerokiego kroju nagłówków. */}
-          <h1 className="text-[length:min(13.5vw,4rem)] font-light leading-[1.02] text-white md:text-[length:min(8.2vw,6.5rem)]">
+          {/* Widoczny, ale spokojny (u552): dwa wiersze, do 56 px — rozmiar policzony dla szerokiego kroju nagłówków
+              („Agencja eventowa” ≈ 10 × rozmiar czcionki), na telefonie 320 px też w jednym wierszu. */}
+          <h1 className="text-[length:min(7.6vw,2.25rem)] font-light leading-[1.1] text-white md:text-[length:min(5vw,3.5rem)]">
             <span className="block">Agencja eventowa</span> <span className="block">w Olsztynie</span>
           </h1>
 
