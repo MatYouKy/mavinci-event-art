@@ -27,7 +27,10 @@ interface RequiredComponent {
   compatibility_group: string | null;
   quantity: number;
   quantity_mode: 'per_item' | 'fixed';
+  /** Ile już jest w evencie — osobno dodane i w zestawach dodanych do eventu. */
   existing_quantity?: number;
+  /** Część `existing_quantity` z zestawów (także zestawów w zestawach). */
+  kit_quantity?: number;
   compatible_equipment?: {
     id: string;
     name: string;
@@ -494,7 +497,6 @@ export function RequiredComponentsWarning({
         const allEquipmentIds = mapped
           .filter((c) => c.compatible_equipment_id)
           .map((c) => c.compatible_equipment_id!);
-        const allKitIds = mapped.filter((c) => c.compatible_kit_id).map((c) => c.compatible_kit_id!);
         const allCableIds = mapped.filter((c) => c.compatible_cable_id).map((c) => c.compatible_cable_id!);
 
         const { data: existingEquipment, error: existingEquipmentError } =
@@ -507,15 +509,13 @@ export function RequiredComponentsWarning({
                 .in('equipment_id', allEquipmentIds)
             : { data: [], error: null };
 
-        const { data: existingKits, error: existingKitsError } =
-          allKitIds.length > 0
-            ? await supabase
-                .from('event_equipment')
-                .select('equipment_id, kit_id, cable_id, quantity')
-                .eq('event_id', eventId)
-                .or('status.is.null,status.not.in.(cancelled,returned)')
-                .in('kit_id', allKitIds)
-            : { data: [], error: null };
+        // Wszystkie zestawy w evencie: same spełniają wymaganie zestawu, a ich zawartość — wymagania sprzętu i przewodów.
+        const { data: existingKits, error: existingKitsError } = await supabase
+          .from('event_equipment')
+          .select('equipment_id, kit_id, cable_id, quantity')
+          .eq('event_id', eventId)
+          .or('status.is.null,status.not.in.(cancelled,returned)')
+          .not('kit_id', 'is', null);
 
         const { data: existingCables, error: existingCablesError } =
           allCableIds.length > 0
@@ -541,35 +541,48 @@ export function RequiredComponentsWarning({
         const existingKitQuantities = sumById(existingKits || [], 'kit_id');
         const existingCableQuantities = sumById(existingCables || [], 'cable_id');
 
-        const isComponentSatisfied = (component: RequiredComponent) => {
-          const required = getRequiredQuantity(component, sourceQuantity);
-          const isRecommended = component.compatibility_type !== 'required';
-          if (component.compatible_equipment_id) {
-            const existing = existingEquipmentQuantities.get(component.compatible_equipment_id) ?? 0;
-            return isRecommended ? existing > 0 : existing >= required;
+        // Zawartość zestawów w evencie (`equipment_kit_leaf_items`, zestawy w zestawach — `equipment_kit_tree`) × ich ilość.
+        const kitIdsInEvent = Array.from(existingKitQuantities.keys());
+        const inKitEquipment = new Map<string, number>();
+        const inKitCables = new Map<string, number>();
+        const inKitKits = new Map<string, number>();
+        if (kitIdsInEvent.length > 0) {
+          const [leaves, nested] = await Promise.all([
+            supabase.from('equipment_kit_leaf_items').select('kit_id, equipment_id, cable_id, quantity').in('kit_id', kitIdsInEvent),
+            supabase.from('equipment_kit_tree').select('kit_id, child_kit_id, quantity').in('kit_id', kitIdsInEvent),
+          ]);
+          if (version !== checkVersion.current) return;
+          if (leaves.error || nested.error) console.warn('Kit contents unavailable for component check:', leaves.error || nested.error);
+          const add = (map: Map<string, number>, id: string | null, amount: number) => {
+            if (id && amount > 0) map.set(id, (map.get(id) ?? 0) + amount);
+          };
+          for (const row of (leaves.data || []) as any[]) {
+            const amount = (existingKitQuantities.get(row.kit_id) ?? 0) * Number(row.quantity ?? 0);
+            add(inKitEquipment, row.equipment_id, amount);
+            add(inKitCables, row.cable_id, amount);
           }
-          if (component.compatible_kit_id) {
-            const existing = existingKitQuantities.get(component.compatible_kit_id) ?? 0;
-            return isRecommended ? existing > 0 : existing >= required;
+          for (const row of (nested.data || []) as any[]) {
+            add(inKitKits, row.child_kit_id, (existingKitQuantities.get(row.kit_id) ?? 0) * Number(row.quantity ?? 0));
           }
-          if (component.compatible_cable_id) {
-            const existing = existingCableQuantities.get(component.compatible_cable_id) ?? 0;
-            return isRecommended ? existing > 0 : existing >= required;
-          }
-          return false;
-        };
+        }
 
         mapped.forEach((component) => {
-          if (component.compatible_equipment_id) {
-            component.existing_quantity =
-              existingEquipmentQuantities.get(component.compatible_equipment_id) ?? 0;
-          } else if (component.compatible_kit_id) {
-            component.existing_quantity = existingKitQuantities.get(component.compatible_kit_id) ?? 0;
-          } else if (component.compatible_cable_id) {
-            component.existing_quantity =
-              existingCableQuantities.get(component.compatible_cable_id) ?? 0;
-          }
+          const [direct, inKits] = component.compatible_equipment_id
+            ? [existingEquipmentQuantities.get(component.compatible_equipment_id) ?? 0, inKitEquipment.get(component.compatible_equipment_id) ?? 0]
+            : component.compatible_kit_id
+              ? [existingKitQuantities.get(component.compatible_kit_id) ?? 0, inKitKits.get(component.compatible_kit_id) ?? 0]
+              : component.compatible_cable_id
+                ? [existingCableQuantities.get(component.compatible_cable_id) ?? 0, inKitCables.get(component.compatible_cable_id) ?? 0]
+                : [0, 0];
+          component.existing_quantity = direct + inKits;
+          component.kit_quantity = inKits;
         });
+
+        const isComponentSatisfied = (component: RequiredComponent) => {
+          if (!component.compatible_equipment_id && !component.compatible_kit_id && !component.compatible_cable_id) return false;
+          const existing = Number(component.existing_quantity ?? 0);
+          return component.compatibility_type !== 'required' ? existing > 0 : existing >= getRequiredQuantity(component, sourceQuantity);
+        };
 
         // Group by compatibility_group
         const groupedComponents: Record<string, RequiredComponent[]> = {};
@@ -826,12 +839,76 @@ export function RequiredComponentsWarning({
 
   const totalMissing = componentGroups.reduce((sum, group) => sum + (group.groupName ? 1 : group.components.length), 0);
 
+  const unitOf = (component: RequiredComponent) => (component.compatible_cable?.stock_unit === 'meter' ? 'm' : 'szt.');
+
+  /** Ile trzeba i skąd ta liczba (na każdą sztukę albo na cały event), ile już jest w evencie i ile zostaje do dodania. */
+  const renderNeed = (component: RequiredComponent) => {
+    const unit = unitOf(component);
+    const perUnit = Math.max(1, Number(component.quantity ?? 1));
+    const existing = Number(component.existing_quantity ?? 0);
+    const kitPart = Number(component.kit_quantity ?? 0);
+    const missing = getMissingQuantity(component);
+    const isRequired = component.compatibility_type === 'required';
+    return (
+      <div className="mt-1 text-xs leading-5 text-[#e5e4e2]/60">
+        <span className="text-[#e5e4e2]/85">{isRequired ? 'Wymagane' : 'Docelowo'}: {getRequiredQuantity(component)} {unit}</span>
+        {' '}({component.quantity_mode === 'fixed'
+          ? `${perUnit} ${unit} na cały event`
+          : `${perUnit} ${unit} na każdą z ${sourceEquipmentQuantity} szt. sprzętu`})
+        {existing > 0 && <> · w evencie: {existing} {unit}{kitPart > 0 ? ` (w zestawach: ${kitPart})` : ''}</>}
+        {' · '}
+        <span className="text-[#e5e4e2]/85">{isRequired ? 'do dodania' : 'sugerowane'}: {missing} {unit}</span>
+      </div>
+    );
+  };
+
+  /** Dostępność do dodania; brak kolejnych sztuk przy sprzęcie, który już jest w evencie, to nie „niedostępny”. */
+  const renderAvailability = (component: RequiredComponent) => {
+    const availability = getAvailability(component);
+    if (!availability) return null;
+    const inEvent = Number(component.existing_quantity ?? 0) > 0;
+    const tone = availability.isAvailable
+      ? 'bg-emerald-500/20 text-emerald-400'
+      : inEvent ? 'bg-amber-500/15 text-amber-300' : 'bg-red-500/20 text-red-400';
+    return (
+      <span className={`rounded px-2 py-0.5 text-xs ${tone}`}>
+        {availability.isAvailable
+          ? availability.isPartial ? `Dostępna część: ${availability.available}` : `Dostępne: ${availability.available}`
+          : inEvent ? 'Brak kolejnych wolnych' : 'Niedostępne'}
+      </span>
+    );
+  };
+
+  /**
+   * Wymaganie liczone „na każdą sztukę”, a w evencie już coś jest (np. jeden procesor na cały system) — podpowiedź,
+   * gdzie zmienić sposób liczenia, zamiast dokładać sprzęt, którego nie potrzeba.
+   */
+  const renderModeHint = (component: RequiredComponent) => {
+    if (component.quantity_mode === 'fixed' || sourceEquipmentQuantity <= 1) return null;
+    if (Number(component.existing_quantity ?? 0) <= 0 || getMissingQuantity(component) <= 0) return null;
+    return (
+      <p className="mt-2 text-xs leading-5 text-[#e5e4e2]/55">
+        Jeśli wystarczy to, co jest w evencie, ustaw w{' '}
+        <a
+          href={`/crm/equipment/${equipmentId}?tab=components`}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(event) => event.stopPropagation()}
+          className="text-[#d3bb73] underline underline-offset-2 hover:text-[#e2cd8d]"
+        >
+          karcie sprzętu
+        </a>{' '}
+        „Stała liczba dla całego eventu” (Komponenty → Edytuj) albo pomiń wymaganie.
+      </p>
+    );
+  };
+
   const renderQuantitySelector = (component: RequiredComponent, disabled = false) => {
     const maximum = getMaximumQuantityToAdd(component);
     if (maximum <= 0) return null;
     const selected = getSelectedQuantity(component);
     const minimum = component.compatibility_type === 'optional' ? 0 : 1;
-    const unit = component.compatible_cable?.stock_unit === 'meter' ? 'm' : 'szt.';
+    const unit = unitOf(component);
 
     return (
       <div
@@ -974,7 +1051,6 @@ export function RequiredComponentsWarning({
                             if (!item || !itemId) return null;
 
                             const isSelected = selectedAlternatives[group.groupName!] === itemId;
-                            const availability = getAvailability(component);
 
                             return (
                               <label
@@ -1001,27 +1077,7 @@ export function RequiredComponentsWarning({
                                 <div className="flex-1">
                                   <div className="flex items-center gap-2">
                                     <div className="font-medium text-[#e5e4e2]">{item.name}</div>
-                                    <span className="rounded bg-[#e5e4e2]/10 px-2 py-0.5 text-xs text-[#e5e4e2]/70">
-                                      {component.compatibility_type === 'required' ? 'Do dodania' : 'Sugerowane'}:{' '}
-                                      {getMissingQuantity(component)} / {component.compatibility_type === 'required' ? 'wymagane' : 'docelowo'}{' '}
-                                      {getRequiredQuantity(component)}{' '}
-                                      {component.compatible_cable?.stock_unit === 'meter' ? 'm' : 'szt.'}
-                                    </span>
-                                    {availability && (
-                                      <span
-                                        className={`rounded px-2 py-0.5 text-xs ${
-                                          availability.isAvailable
-                                            ? 'bg-emerald-500/20 text-emerald-400'
-                                            : 'bg-red-500/20 text-red-400'
-                                        }`}
-                                      >
-                                        {availability.isAvailable
-                                          ? availability.isPartial
-                                            ? `Dostępna część: ${availability.available}`
-                                            : `Dostępne: ${availability.available}`
-                                          : 'Niedostępne'}
-                                      </span>
-                                    )}
+                                    {renderAvailability(component)}
                                     {isKit && (
                                       <span className="rounded bg-[#d3bb73]/20 px-2 py-0.5 text-xs text-[#d3bb73]">
                                         ZESTAW
@@ -1050,6 +1106,8 @@ export function RequiredComponentsWarning({
                                       {component.compatible_cable.description && ` - ${component.compatible_cable.description}`}
                                     </div>
                                   )}
+                                  {renderNeed(component)}
+                                  {renderModeHint(component)}
                                   {renderQuantitySelector(component, !isSelected)}
                                   {renderConflictDetails(component)}
                                 </div>
@@ -1065,7 +1123,6 @@ export function RequiredComponentsWarning({
                     const item = component.compatible_equipment || component.compatible_kit || component.compatible_cable;
                     const isKit = !!component.compatible_kit;
                     const isCable = !!component.compatible_cable;
-                    const availability = getAvailability(component);
 
                     if (!item) return null;
 
@@ -1079,27 +1136,7 @@ export function RequiredComponentsWarning({
                           <div className="flex-1">
                             <div className="flex items-center gap-2">
                               <div className="font-medium text-[#e5e4e2]">{item.name}</div>
-                              <span className="rounded bg-[#e5e4e2]/10 px-2 py-0.5 text-xs text-[#e5e4e2]/70">
-                                {component.compatibility_type === 'required' ? 'Do dodania' : 'Sugerowane'}:{' '}
-                                {getMissingQuantity(component)} / {component.compatibility_type === 'required' ? 'wymagane' : 'docelowo'}{' '}
-                                {getRequiredQuantity(component)}{' '}
-                                {component.compatible_cable?.stock_unit === 'meter' ? 'm' : 'szt.'}
-                              </span>
-                              {availability && (
-                                <span
-                                  className={`rounded px-2 py-0.5 text-xs ${
-                                    availability.isAvailable
-                                      ? 'bg-emerald-500/20 text-emerald-400'
-                                      : 'bg-red-500/20 text-red-400'
-                                  }`}
-                                >
-                                  {availability.isAvailable
-                                    ? availability.isPartial
-                                      ? `Dostępna część: ${availability.available}`
-                                      : `Dostępne: ${availability.available}`
-                                    : 'Niedostępne'}
-                                </span>
-                              )}
+                              {renderAvailability(component)}
                               {isKit && (
                                 <span className="rounded bg-[#d3bb73]/20 px-2 py-0.5 text-xs text-[#d3bb73]">
                                   ZESTAW
@@ -1137,6 +1174,8 @@ export function RequiredComponentsWarning({
                                 {component.compatible_cable.description && ` - ${component.compatible_cable.description}`}
                               </div>
                             )}
+                            {renderNeed(component)}
+                            {renderModeHint(component)}
                             <div className="mt-2 text-xs text-green-400/80">
                               {group.isRequired
                                 ? 'Ten komponent jest niezbędny i zostanie dodany po zatwierdzeniu.'

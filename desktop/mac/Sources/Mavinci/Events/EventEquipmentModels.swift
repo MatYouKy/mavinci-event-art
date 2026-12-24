@@ -94,6 +94,11 @@ struct EquipmentTabData: Decodable {
         var required: Double
         var existing: Double
         var missing: Double
+        /// `per_item` — na każdą sztukę sprzętu, `fixed` — na cały event (starszy serwer — brak).
+        var mode: String?
+        var perUnit: Double?
+        /// Część `existing` z zestawów dodanych do eventu.
+        var inKits: Double?
     }
     struct ComponentGroup: Decodable, Hashable, Identifiable {
         var name: String?

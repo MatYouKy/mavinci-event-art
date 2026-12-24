@@ -377,12 +377,7 @@ import AppKit
 
     private func componentBody(_ c: EquipmentTabData.Component, required: Bool, single: Bool, enabled: Bool, hint: String? = nil) -> some View {
         let a = availability(c)
-        let unit = c.unit
         let typeLabel = required ? "WYMAGANY" : c.type == "optional" ? "OPCJONALNY" : "REKOMENDOWANY"
-        let isRequired = c.type == "required"
-        let needLabel = isRequired ? "Do dodania" : "Sugerowane"
-        let targetLabel = isRequired ? "wymagane" : "docelowo"
-        let need = "\(needLabel): \(Int(c.missing)) / \(targetLabel) \(Int(c.required)) \(unit)"
         // Wiersz na całą szerokość: miniatura | nazwa, typ, dostępność, potrzeba | ilość do dodania.
         return HStack(alignment: .center, spacing: 12) {
             WarehouseThumb(url: c.thumbnail, size: 56)
@@ -392,13 +387,12 @@ import AppKit
                     if single { tag(typeLabel, required ? .red : .blue) }
                     if c.kind == "kit" { tag("ZESTAW", theme.accent) }
                     if c.kind == "cable" { tag("PRZEWÓD", .cyan) }
+                    if let a { availabilityBadge(a.isAvailable, a.isPartial, a.available, inEvent: c.existing > 0) }
                 }
-                HStack(spacing: 8) {
-                    Text(need).font(.callout).foregroundStyle(.secondary)
-                    if let a { availabilityBadge(a.isAvailable, a.isPartial, a.available) }
-                }
+                Text(needText(c)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 details(c)
                 if let hint { Text(hint).font(.caption).foregroundStyle(.tertiary) }
+                if let modeHint = modeHint(c) { Text(modeHint).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 conflictDetails(c)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -423,8 +417,35 @@ import AppKit
         Text(text).font(.caption2.weight(.semibold)).foregroundStyle(color)
             .padding(.horizontal, 6).padding(.vertical, 2).background(color.opacity(0.14), in: Capsule())
     }
-    private func availabilityBadge(_ available: Bool, _ partial: Bool, _ count: Int) -> some View {
-        tag(available ? (partial ? "Dostępna część: \(count)" : "Dostępne: \(count)") : "Niedostępne", available ? .green : .red)
+    /// Brak kolejnych sztuk sprzętu, który już jest w evencie, to nie „niedostępny” (jak `renderAvailability` w CRM).
+    private func availabilityBadge(_ available: Bool, _ partial: Bool, _ count: Int, inEvent: Bool = false) -> some View {
+        tag(available ? (partial ? "Dostępna część: \(count)" : "Dostępne: \(count)") : inEvent ? "Brak kolejnych wolnych" : "Niedostępne",
+            available ? .green : inEvent ? .orange : .red)
+    }
+
+    /// Ile trzeba i skąd ta liczba (na każdą sztukę albo na cały event), ile już jest w evencie, ile do dodania (`renderNeed` w CRM).
+    private func needText(_ c: EquipmentTabData.Component) -> String {
+        let isRequired = c.type == "required"
+        var need = "\(isRequired ? "Wymagane" : "Docelowo"): \(Int(c.required)) \(c.unit)"
+        if let perUnit = c.perUnit, let mode = c.mode {
+            let source = Int(data?.components[equipmentID]?.sourceQuantity ?? 1)
+            need += mode == "fixed"
+                ? " (\(EquipmentQty.text(perUnit)) \(c.unit) na cały event)"
+                : " (\(EquipmentQty.text(perUnit)) \(c.unit) na każdą z \(source) szt. sprzętu)"
+        }
+        var parts = [need]
+        if c.existing > 0 {
+            let kits = Int(c.inKits ?? 0)
+            parts.append("w evencie: \(Int(c.existing)) \(c.unit)\(kits > 0 ? " (w zestawach: \(kits))" : "")")
+        }
+        parts.append("\(isRequired ? "do dodania" : "sugerowane"): \(Int(c.missing)) \(c.unit)")
+        return parts.joined(separator: " · ")
+    }
+
+    /// Wymaganie „na każdą sztukę”, a w evencie już coś jest (np. jeden procesor na system) — gdzie zmienić sposób liczenia.
+    private func modeHint(_ c: EquipmentTabData.Component) -> String? {
+        guard c.mode == "per_item", (data?.components[equipmentID]?.sourceQuantity ?? 1) > 1, c.existing > 0, c.missing > 0 else { return nil }
+        return "Jeśli wystarczy to, co jest w evencie, ustaw w karcie sprzętu (Magazyn → Komponenty → Edytuj) „Stała liczba dla całego eventu” albo pomiń wymaganie."
     }
 
     @ViewBuilder private func quantitySelector(_ c: EquipmentTabData.Component, disabled: Bool) -> some View {

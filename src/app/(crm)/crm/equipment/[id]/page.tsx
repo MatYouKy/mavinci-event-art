@@ -174,6 +174,10 @@ export default function EquipmentDetailPage() {
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<EquipmentTabsCarouselType>('details');
+  // Link z okna komponentów w evencie (`?tab=components`) — od razu zakładka „Komponenty”.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('tab') === 'components') setActiveTab('components');
+  }, []);
 
   // edit form
   const [editForm, setEditForm] = useState<any>({});

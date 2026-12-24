@@ -4262,3 +4262,13 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
   do wglądu; pola z rejestru oznaczone „z KRS” / „z GUS”… (`OrganizationFormFields`). Nowa organizacja: bez sekcji „Reprezentacja
   podmiotu” — reprezentacja z rejestru zapisuje się sama, osoby do podpisu wskazuje się w karcie (edycja).
 - Mac: to samo w `OrganizationEditorSheet` (`RegistryCompany.checks`, `fieldSources`, `formValue`). Mobile: brak formularza organizacji — bez zmian.
+
+## u553 — komponenty sprzętu w evencie: to, co już jest na liście
+
+- Wymagane / rekomendowane komponenty (`RequiredComponentsWarning`, serwer `componentGroups` w `src/lib/native/eventEquipment.ts`)
+  liczą też sprzęt, przewody i zestawy w zestawach dodanych do eventu (`equipment_kit_leaf_items`, `equipment_kit_tree`).
+- Okno „Komponenty zestawu”: „Wymagane: N (1 na każdą z X szt. sprzętu / 1 na cały event) · w evencie · do dodania”; gdy kolejnych
+  sztuk brak, a sprzęt już jest w evencie — „Brak kolejnych wolnych” zamiast „Niedostępne”; przy liczeniu „na sztukę” i sprzęcie już
+  w evencie — podpowiedź „Stała liczba dla całego eventu” (link do karty sprzętu, `?tab=components`). Serwer zwraca `mode`, `perUnit`, `inKits`.
+- Migracja `20261225010000_lina_processor_per_event.sql`: LINA → procesor Galaxy — 1 na cały event (było 1 na każdą LINA).
+- Mac: `EventEquipmentSheets.swift` (`needText`, `modeHint`, odznaka dostępności), `EventEquipmentModels.swift`. Mobile: brak okna komponentów — bez zmian.

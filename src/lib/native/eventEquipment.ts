@@ -355,6 +355,25 @@ async function componentGroups(ctx: NativeContext, eventId: string, equipmentIds
     return map;
   };
   const existingItems = sum('equipment_id'), existingKits = sum('kit_id'), existingCables = sum('cable_id');
+  // Zawartość zestawów w evencie (także zestawów w zestawach) × ich ilość — spełnia wymagania jak sprzęt dodany osobno.
+  const inKitItems = new Map<string, number>(), inKitCables = new Map<string, number>(), inKitKits = new Map<string, number>();
+  const kitIds = Array.from(existingKits.keys());
+  if (kitIds.length) {
+    const [leaves, nested] = await Promise.all([
+      s.from('equipment_kit_leaf_items').select('kit_id, equipment_id, cable_id, quantity').in('kit_id', kitIds),
+      s.from('equipment_kit_tree').select('kit_id, child_kit_id, quantity').in('kit_id', kitIds),
+    ]);
+    if (leaves.error || nested.error) console.warn('[event-equipment] kit contents', (leaves.error || nested.error)?.message);
+    const add = (map: Map<string, number>, id: unknown, amount: number) => {
+      if (id && amount > 0) map.set(String(id), (map.get(String(id)) ?? 0) + amount);
+    };
+    for (const row of (leaves.data || []) as any[]) {
+      const amount = (existingKits.get(row.kit_id) ?? 0) * Number(row.quantity ?? 0);
+      add(inKitItems, row.equipment_id, amount);
+      add(inKitCables, row.cable_id, amount);
+    }
+    for (const row of (nested.data || []) as any[]) add(inKitKits, row.child_kit_id, (existingKits.get(row.kit_id) ?? 0) * Number(row.quantity ?? 0));
+  }
   const dismissedBy = new Map<string, Set<string>>();
   for (const review of reviews.data || []) dismissedBy.set((review as any).equipment_id, new Set(list((review as any).dismissed_component_ids).map(String)));
   for (const equipmentId of ids) {
@@ -363,9 +382,10 @@ async function componentGroups(ctx: NativeContext, eventId: string, equipmentIds
     const dismissed = dismissedBy.get(equipmentId) ?? new Set<string>();
     const mapped = all.filter((c: any) => !dismissed.has(c.id)).map((c: any) => {
       const eq = one(c.compatible_equipment) as any, kit = one(c.compatible_kit) as any, cable = one(c.compatible_cable) as any;
-      const existing = c.compatible_equipment_id ? existingItems.get(c.compatible_equipment_id) ?? 0
-        : c.compatible_kit_id ? existingKits.get(c.compatible_kit_id) ?? 0
-          : c.compatible_cable_id ? existingCables.get(c.compatible_cable_id) ?? 0 : 0;
+      const [direct, inKits] = c.compatible_equipment_id ? [existingItems.get(c.compatible_equipment_id) ?? 0, inKitItems.get(c.compatible_equipment_id) ?? 0]
+        : c.compatible_kit_id ? [existingKits.get(c.compatible_kit_id) ?? 0, inKitKits.get(c.compatible_kit_id) ?? 0]
+          : c.compatible_cable_id ? [existingCables.get(c.compatible_cable_id) ?? 0, inKitCables.get(c.compatible_cable_id) ?? 0] : [0, 0];
+      const existing = direct + inKits;
       const required = requiredQuantity(c, sourceQuantity);
       const item = eq || kit || cable;
       return {
@@ -385,6 +405,10 @@ async function componentGroups(ctx: NativeContext, eventId: string, equipmentIds
         required,
         existing,
         missing: Math.max(0, required - existing),
+        /** Sposób liczenia (`per_item` — na każdą sztukę sprzętu, `fixed` — na cały event) i ilość z karty sprzętu. */
+        mode: c.quantity_mode === 'fixed' ? 'fixed' : 'per_item',
+        perUnit: Math.max(1, Number(c.quantity ?? 1)),
+        inKits,
       };
     });
     const satisfied = (c: any) => (c.type !== 'required' ? c.existing > 0 : c.existing >= c.required);
