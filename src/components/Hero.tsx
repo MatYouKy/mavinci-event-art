@@ -1,8 +1,9 @@
 'use client';
 
 import { ArrowRight } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import { useState, useEffect, type CSSProperties } from 'react';
-import { getSiteImage, SiteImage } from '../lib/siteImages';
+import type { SiteImage } from '../lib/siteImages';
 import { useEditMode } from '../contexts/EditModeContext';
 import { ImageEditorField } from './ImageEditorField';
 import { Formik, Form } from 'formik';
@@ -11,32 +12,49 @@ import { uploadImage } from '../lib/storage';
 import { supabase } from '../lib/supabase';
 import { useSnackbar } from '../contexts/SnackbarContext';
 import { publicStorageUrl } from '../lib/supabase/projectUrl';
+import { errorMessage, portfolioPost, type PortfolioPhotoOption, type PortfolioPhotoSource } from './crm/portfolio/portfolioApi';
+
+/** Wybór zdjęcia z Materiałów albo biblioteki social media (jak w Realizacjach) — wczytywany dopiero w trybie edycji. */
+const PortfolioPhotoPicker = dynamic(() => import('./crm/portfolio/PortfolioPhotoPicker'), { ssr: false });
 
 /*
  * Hero strony głównej jak okładka magazynu (u547): zdjęcie, jeden nagłówek, jedno zdanie i dwie czynności. Opis agencji
  * i linki do podstron (treść ważna dla wyszukiwarek) są tuż pod spodem — `HomeIntro`.
  */
 
-/** Przyciemnienie zdjęcia: góra pod nawigację, dół i lewa strona pod tekst; u dołu przejście w tło kolejnej sekcji. */
+/** Kolor marki (`--brand-burgundy-*` z `src/index.css`), opcjonalnie z przezroczystością. */
+const burgundy = (shade: number, percent = 100) =>
+  percent === 100 ? `var(--brand-burgundy-${shade})` : `color-mix(in srgb, var(--brand-burgundy-${shade}) ${percent}%, transparent)`;
+
+/**
+ * Przyciemnienie zdjęcia: lekko całe, góra pod nawigację, lewa strona pod tekst, dół — przejście w tło sekcji pod hero
+ * (`HomeIntro`: w motywie marki `--brand-burgundy-800`; ta warstwa na wierzchu, żeby na krawędzi nie było progu).
+ * Kolory w stylach, nie w klasach `bg-[#…]/…`: motyw marki zamienia takie klasy na pełny kolor bez przezroczystości
+ * i zasłaniał całe zdjęcie (u550).
+ */
 function HeroShade({ style }: { style?: CSSProperties }) {
   return (
     <div className="pointer-events-none absolute inset-0" style={style} aria-hidden="true">
-      <div className="absolute inset-0 bg-[#0f1119]/30" />
-      <div className="absolute inset-x-0 top-0 h-48 bg-gradient-to-b from-[#0f1119]/70 to-transparent" />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#1c1f33] via-[#1c1f33]/70 via-30% to-transparent to-75%" />
-      <div className="absolute inset-0 hidden bg-gradient-to-r from-[#1c1f33]/60 to-transparent to-60% md:block" />
+      <div className="absolute inset-0" style={{ background: burgundy(950, 25) }} />
+      <div className="absolute inset-x-0 top-0 h-48" style={{ background: `linear-gradient(to bottom, ${burgundy(950, 70)}, transparent)` }} />
+      <div className="absolute inset-0 hidden md:block" style={{ background: `linear-gradient(to right, ${burgundy(900, 60)}, transparent 60%)` }} />
+      <div className="absolute inset-0" style={{ background: `linear-gradient(to top, ${burgundy(800)}, ${burgundy(800, 70)} 30%, transparent 75%)` }} />
     </div>
   );
 }
 
 export default function Hero({ initialHeroImage = null }: { initialHeroImage?: SiteImage | null }) {
   const [heroImage, setHeroImage] = useState<SiteImage | null>(initialHeroImage);
+  const [saving, setSaving] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const { isEditMode } = useEditMode();
   const { showSnackbar } = useSnackbar();
 
+  /** Ten sam wiersz co strona główna na serwerze (`page.tsx`): pierwszy aktywny `site_images` hero — przy kilku najstarszy. */
   const loadImage = async () => {
-    const image = await getSiteImage('hero');
-    setHeroImage(image);
+    const { data, error } = await supabase.from('site_images').select('*').eq('section', 'hero').eq('is_active', true)
+      .order('order_index').order('created_at').limit(1).maybeSingle();
+    if (!error) setHeroImage(data);
   };
 
   useEffect(() => {
@@ -62,92 +80,112 @@ export default function Hero({ initialHeroImage = null }: { initialHeroImage?: S
       }
     : null;
 
+  /** Zapis wiersza hero w `site_images` (bez wiersza — nowy) i odświeżenie zdjęcia. */
+  const saveHero = async (fields: { desktop_url: string; mobile_url?: string | null; alt_text: string }) => {
+    if (heroImage?.id) {
+      const { error } = await supabase.from('site_images').update(fields).eq('id', heroImage.id);
+      if (error) throw error;
+    } else {
+      const { error } = await supabase.from('site_images').insert({
+        section: 'hero', name: 'Hero image', description: '', position: 'center', order_index: 1, is_active: true, ...fields,
+      });
+      if (error) throw error;
+    }
+    await loadImage();
+  };
+
   const handleSave = async (payload: { file?: File; image: IUploadImage | IImage }) => {
+    setSaving(true);
     try {
-      let desktopUrl = '';
-
-      // Jeśli jest nowy plik, wgraj go
+      const alt = payload.image.alt || '';
       if (payload.file) {
-        desktopUrl = await uploadImage(payload.file, 'hero');
-      }
-      // Jeśli nie ma pliku, użyj istniejącego URL
-      else if ((payload.image?.image_metadata?.desktop as IScreenMetadata)?.src) {
-        desktopUrl = (payload.image.image_metadata.desktop as IScreenMetadata).src;
-      }
-
-      if (!desktopUrl) {
-        throw new Error('Brak URL obrazu');
-      }
-
-      if (heroImage && heroImage.id) {
-        const { error } = await supabase
-          .from('site_images')
-          .update({
-            desktop_url: desktopUrl,
-            alt_text: payload.image.alt || '',
-          })
-          .eq('id', heroImage.id);
-
-        if (error) throw error;
+        // Nowe zdjęcie z dysku zastępuje też wersję na telefon — inaczej telefony pokazywałyby poprzednie zdjęcie.
+        await saveHero({ desktop_url: await uploadImage(payload.file, 'hero'), mobile_url: null, alt_text: alt });
       } else {
-        const { error } = await supabase.from('site_images').insert({
-          section: 'hero',
-          name: 'Hero image',
-          description: '',
-          desktop_url: desktopUrl,
-          alt_text: payload.image.alt || '',
-          position: 'center',
-          order_index: 1,
-          is_active: true,
-        });
-
-        if (error) throw error;
+        const desktopUrl = (payload.image?.image_metadata?.desktop as IScreenMetadata)?.src;
+        if (!desktopUrl) throw new Error('Brak URL obrazu');
+        await saveHero({ desktop_url: desktopUrl, alt_text: alt });
       }
-
-      await loadImage();
       showSnackbar('Obraz zapisany pomyślnie', 'success');
-    } catch (error) {
+    } catch {
       showSnackbar('Błąd podczas zapisywania obrazu', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Zdjęcie z Materiałów albo biblioteki social media: serwer robi wersje WebP (komputer, telefon), zapis jak z dysku. */
+  const pickFromLibrary = async (source: PortfolioPhotoSource, photos: PortfolioPhotoOption[]) => {
+    setLibraryOpen(false);
+    const photo = photos[0];
+    if (!photo) return;
+    setSaving(true);
+    try {
+      const { image } = await portfolioPost<{ image: { src: string; mobile: string } }>('siteImage', { folder: 'hero', source, fileId: photo.id });
+      await saveHero({ desktop_url: image.src, mobile_url: image.mobile, alt_text: heroImage?.alt_text || '' });
+      showSnackbar('Zdjęcie hero zmienione', 'success');
+    } catch (error) {
+      showSnackbar(errorMessage(error, 'Nie udało się ustawić zdjęcia z biblioteki.'), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
     <header className="relative min-h-screen min-h-svh" role="banner">
       {isEditMode ? (
-        <Formik
-          initialValues={{
-            heroImage: initialImage || {
-              alt: '',
-              image_metadata: {
-                desktop: {
-                  position: { posX: 0, posY: 0, scale: 1 },
+        <>
+          <Formik
+            initialValues={{
+              heroImage: initialImage || {
+                alt: '',
+                image_metadata: {
+                  desktop: {
+                    position: { posX: 0, posY: 0, scale: 1 },
+                  },
                 },
               },
-            },
-          }}
-          onSubmit={() => {}}
-          enableReinitialize
-        >
-          {() => (
-            <Form className="absolute inset-0">
-              <div className="absolute inset-0" style={{ zIndex: 1 }}>
-                {/* Menu „⋮” w lewym dolnym rogu — w prawym zasłaniają je stałe przyciski strony (edycja, „Zapytaj o termin”). */}
-                <ImageEditorField
-                  fieldName="heroImage"
-                  image={initialImage}
-                  isAdmin={true}
-                  withMenu={true}
-                  mode="horizontal"
-                  menuPosition="left-bottom"
-                  onSave={handleSave}
-                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
-                />
-                {/* Przyciemnienie nad zdjęciem, ale pod menu edycji (warstwa 100 w ImageEditorField) — menu widoczne i klikalne. */}
-                <HeroShade style={{ zIndex: 50 }} />
-              </div>
-            </Form>
+            }}
+            onSubmit={() => {}}
+            enableReinitialize
+          >
+            {() => (
+              <Form className="absolute inset-0">
+                <div className="absolute inset-0" style={{ zIndex: 1 }}>
+                  {/* Menu „⋮” w lewym dolnym rogu — w prawym zasłaniają je stałe przyciski strony (edycja, „Zapytaj o termin”). */}
+                  <ImageEditorField
+                    fieldName="heroImage"
+                    image={initialImage}
+                    isAdmin={true}
+                    withMenu={true}
+                    mode="horizontal"
+                    menuPosition="left-bottom"
+                    isLoading={saving}
+                    onSave={handleSave}
+                    onPickFromLibrary={() => setLibraryOpen(true)}
+                    style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
+                  />
+                  {/* Przyciemnienie nad zdjęciem, ale pod menu edycji (warstwa 100 w ImageEditorField) — menu widoczne i klikalne. */}
+                  <HeroShade style={{ zIndex: 50 }} />
+                </div>
+              </Form>
+            )}
+          </Formik>
+          {libraryOpen && (
+            <PortfolioPhotoPicker
+              eventId={null}
+              eventName={null}
+              initialSource="material"
+              sources={['material', 'social']}
+              single
+              title="Zdjęcie hero z biblioteki"
+              pickLabel="Ustaw zdjęcie"
+              note="Na stronę trafi wersja na komputer i na telefon (WebP). Oryginał zostaje w bibliotece."
+              onClose={() => setLibraryOpen(false)}
+              onPick={(source, photos) => void pickFromLibrary(source, photos)}
+            />
           )}
-        </Formik>
+        </>
       ) : (
         <>
           <picture>

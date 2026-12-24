@@ -4239,3 +4239,14 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Serwer: `eventCreateSetup` (`src/lib/native/eventCreate.ts`) — `organizations[].venueLocationId` (tylko hotel; starsze aplikacje pole pomijają).
 - Mac: `EventCreateSheet.swift` (`applyVenue`, `autoLocationID`). Mobile: `EventCreateScreen.tsx` (`applyVenue`), `eventCreateApi.ts`.
 - Strona główna (tryb edycji): menu „⋮” zdjęcia hero w lewym dolnym rogu i nad przyciemnieniem (`Hero.tsx`) — wcześniej zasłonięte.
+
+## u550 — strona główna: zdjęcie hero widoczne, zdjęcie z biblioteki
+
+- Przyciemnienie zdjęcia hero (`Hero.tsx`, `HeroShade`) w stylach z kolorami marki (`--brand-burgundy-*`) — klasa `bg-[#0f1119]/30`
+  była w motywie marki zamieniana na pełny kolor i zasłaniała całe zdjęcie. Dół przechodzi w tło sekcji `HomeIntro` bez progu.
+- Kilka aktywnych wierszy `site_images` hero: strona (`src/app/(public)/page.tsx`) i edycja (`Hero.loadImage`) biorą ten sam —
+  najstarszy (`order_index`, potem `created_at`). Nowe zdjęcie z dysku czyści `mobile_url` (telefon pokazuje nowe zdjęcie).
+- Edycja strony → menu „⋮” zdjęcia hero → „Wybierz z biblioteki” (`ImageEditorField.onPickFromLibrary`): Materiały albo biblioteka
+  social media — `PortfolioPhotoPicker` (`single`, `sources`, `title`, `pickLabel`, `note`), serwer `POST /bridge/native/v1/portfolio`
+  op=siteImage (`portfolioSiteImage`: wersje WebP komputer 2200 px i telefon 800 px w `site-images/hero/`), zapis `desktop_url` + `mobile_url`.
+- Mac i aplikacja: bez zmian (edycja strony tylko w przeglądarce).

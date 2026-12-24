@@ -16,6 +16,7 @@ import {
   Check,
   X,
   MoreVertical,
+  Images as ImagesIcon,
 } from 'lucide-react';
 import React, {
   forwardRef,
@@ -53,6 +54,8 @@ interface ImageEditorFieldProps {
   fillParent?: boolean;
   onImageChange?: (image: IUploadImage | IImage) => void;
   onSave?: (args: { file?: File; image: IUploadImage | IImage }) => Promise<void> | void;
+  /** Pozycja menu „Wybierz z biblioteki” (Materiały, biblioteka social media) — okno wyboru otwiera rodzic. */
+  onPickFromLibrary?: () => void;
 }
 
 export function mergeImagePayload(base: IImage, patch?: Partial<IImage>): IImage {
@@ -81,6 +84,7 @@ export const ImageEditorField = forwardRef<ImageEditorFieldHandle, ImageEditorFi
       onSave,
       fillParent = false,
       onImageChange,
+      onPickFromLibrary,
     },
     ref,
   ) => {
@@ -389,6 +393,20 @@ export const ImageEditorField = forwardRef<ImageEditorFieldHandle, ImageEditorFi
             <UploadCloudIcon size={16} />
             Wgraj zdjęcie
           </button>
+
+          {onPickFromLibrary && (
+            <button
+              type="button"
+              onClick={() => {
+                dropdown.close();
+                onPickFromLibrary();
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[#e5e4e2] hover:bg-[#d3bb73]/10"
+            >
+              <ImagesIcon size={16} />
+              Wybierz z biblioteki
+            </button>
+          )}
 
           <button
             type="button"

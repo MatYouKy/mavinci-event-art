@@ -59,8 +59,9 @@ export default async function HomePage() {
   const [categories, services, portfolioProjects, teamMembers, hero, pageMetadata] = await Promise.all([
     getPremiumConferenceCategoriesCached(), getHeroServicesCached(servicePages),
     getPortfolioProjectsCached(), getTeamMembersCached(),
+    // Przy kilku aktywnych wierszach hero — najstarszy; ta sama kolejność w edycji zdjęcia (`Hero.loadImage`).
     publicSupabase().from('site_images').select('*').eq('section', 'hero')
-      .eq('is_active', true).order('order_index').limit(1).maybeSingle(),
+      .eq('is_active', true).order('order_index').order('created_at').limit(1).maybeSingle(),
     getHomeMetadata(),
   ]);
   const customSchema = {

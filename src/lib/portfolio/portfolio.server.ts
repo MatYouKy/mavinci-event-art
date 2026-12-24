@@ -20,6 +20,7 @@ import {
  * (`/bridge/native/v1/portfolio`). Kopia robocza w `marketing_portfolio_items`, publikacja do `portfolio_projects`
  * funkcjami bazy (`portfolio_item_publish` / `_adopt` / `_sync` / `_unpublish`, migracja 20261121100000). Dostęp: edycja
  * strony (`can_edit_website()`). Zdjęcia: wersje WebP w publicznym buckecie `site-images` (`portfolio/<realizacja>/…`).
+ * Zdjęcie strony z biblioteki (edycja strony — hero strony głównej): `portfolioSiteImage`, wersje WebP w `site-images/hero/`.
  * „Utwórz post”: zdjęcia realizacji → biblioteka social media marki → szkic posta z karuzelą (Social media).
  */
 
@@ -405,22 +406,29 @@ export async function portfolioDelete(ctx: NativeContext, body: Row) {
 
 // Zdjęcia ------------------------------------------------------------------------------------------------------------------
 
-/** Zdjęcie do kopii roboczej: trzy wersje WebP w `site-images/portfolio/<realizacja>/`. Kreator dodaje je do galerii. */
-async function storePhoto(ctx: NativeContext, itemId: string, bytes: Buffer, alt: string): Promise<PortfolioPhoto> {
+/** Wersje WebP zdjęcia (JPEG, PNG albo WebP do 40 MB). */
+async function processPhoto(bytes: Buffer) {
   if (bytes.length > PORTFOLIO_LIMITS.uploadBytes) fail('Zdjęcie może mieć najwyżej 40 MB.', 413);
   const type = sniffImageType(bytes);
   if (!type) fail('Ten plik nie jest zdjęciem JPEG, PNG ani WebP.', 415);
-  const processed = await processPortfolioPhoto(bytes, type);
+  return processPortfolioPhoto(bytes, type);
+}
+
+/** Wersja WebP do publicznego `site-images` → adres na stronie. */
+async function uploadWebp(ctx: NativeContext, path: string, data: Buffer): Promise<string> {
+  const { error } = await ctx.supabase.storage.from(SITE_BUCKET).upload(path, data, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
+  if (error) {
+    console.error('[portfolio] upload', error.message);
+    fail('Nie udało się zapisać zdjęcia na stronie.', 502);
+  }
+  return ctx.supabase.storage.from(SITE_BUCKET).getPublicUrl(path).data.publicUrl;
+}
+
+/** Zdjęcie do kopii roboczej: trzy wersje WebP w `site-images/portfolio/<realizacja>/`. Kreator dodaje je do galerii. */
+async function storePhoto(ctx: NativeContext, itemId: string, bytes: Buffer, alt: string): Promise<PortfolioPhoto> {
+  const processed = await processPhoto(bytes);
   const base = `portfolio/${itemId}/${Date.now()}-${randomBytes(4).toString('hex')}`;
-  const upload = async (suffix: string, data: Buffer) => {
-    const path = `${base}-${suffix}.webp`;
-    const { error } = await ctx.supabase.storage.from(SITE_BUCKET).upload(path, data, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
-    if (error) {
-      console.error('[portfolio] upload', error.message);
-      fail('Nie udało się zapisać zdjęcia na stronie.', 502);
-    }
-    return ctx.supabase.storage.from(SITE_BUCKET).getPublicUrl(path).data.publicUrl;
-  };
+  const upload = (suffix: string, data: Buffer) => uploadWebp(ctx, `${base}-${suffix}.webp`, data);
   const [src, mobile, thumb] = await Promise.all([upload('desktop', processed.desktop), upload('mobile', processed.mobile), upload('thumb', processed.thumb)]);
   return { src, mobile, thumb, alt: alt.trim().replace(/\s+/g, ' ').slice(0, PORTFOLIO_LIMITS.alt), width: processed.width, height: processed.height };
 }
@@ -439,10 +447,8 @@ async function download(ctx: NativeContext, bucket: string, path: string, size: 
   return Buffer.from(await data.arrayBuffer());
 }
 
-/** Zdjęcie z plików wydarzenia, Materiałów albo biblioteki social media (uprawnienia do źródła sprawdza baza). */
-export async function portfolioImport(ctx: NativeContext, body: Row) {
-  await requireEditor(ctx);
-  const row = await itemRow(ctx, body.id);
+/** Bajty zdjęcia z plików wydarzenia, Materiałów albo biblioteki social media (uprawnienia do źródła sprawdza baza). */
+async function sourcePhotoBytes(ctx: NativeContext, body: Row): Promise<Buffer> {
   const fileId = uuidOrNull(body.fileId);
   if (!fileId) fail('Wybierz zdjęcie.', 400);
   let bytes: Buffer;
@@ -464,7 +470,36 @@ export async function portfolioImport(ctx: NativeContext, body: Row) {
   } else {
     fail('Nieznane źródło zdjęcia.', 400);
   }
+  return bytes;
+}
+
+/** Zdjęcie z plików wydarzenia, Materiałów albo biblioteki social media do kopii roboczej realizacji. */
+export async function portfolioImport(ctx: NativeContext, body: Row) {
+  await requireEditor(ctx);
+  const row = await itemRow(ctx, body.id);
+  const bytes = await sourcePhotoBytes(ctx, body);
   return { photo: await storePhoto(ctx, String(row.id), bytes, text(body.alt)) };
+}
+
+/** Miejsca na stronie, do których edytor strony wstawia zdjęcie z biblioteki (folder w `site-images`). */
+const SITE_IMAGE_FOLDERS = ['hero'];
+
+/**
+ * Zdjęcie strony z Materiałów albo biblioteki social media (edycja strony — hero strony głównej): wersje WebP na komputer
+ * (2200 px) i telefon (800 px) w `site-images/<folder>/`. Wiersz `site_images` zapisuje edytor strony, jak przy zdjęciu z dysku.
+ */
+export async function portfolioSiteImage(ctx: NativeContext, body: Row) {
+  await requireEditor(ctx);
+  const folder = SITE_IMAGE_FOLDERS.find((entry) => entry === body.folder);
+  if (!folder) fail('Nieznane miejsce zdjęcia na stronie.', 400);
+  if (body.source !== 'material' && body.source !== 'social') fail('Wybierz zdjęcie z Materiałów albo biblioteki social media.', 400);
+  const processed = await processPhoto(await sourcePhotoBytes(ctx, body));
+  const base = `${folder}/${Date.now()}-${randomBytes(4).toString('hex')}`;
+  const [src, mobile] = await Promise.all([
+    uploadWebp(ctx, `${base}-desktop.webp`, processed.desktop),
+    uploadWebp(ctx, `${base}-mobile.webp`, processed.mobile),
+  ]);
+  return { image: { src, mobile, width: processed.width, height: processed.height } };
 }
 
 async function signed(ctx: NativeContext, bucket: string, paths: string[]) {

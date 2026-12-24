@@ -9,6 +9,7 @@ import { errorMessage, portfolioGet, type PortfolioPhotoOption, type PortfolioPh
 /*
  * Wybór zdjęć do realizacji: pliki powiązanego wydarzenia, Materiały (wyszukiwanie po nazwie) albo biblioteka social media.
  * Zaznaczone zdjęcia serwer zamienia na wersje strony (WebP) — kreator dodaje je do galerii.
+ * Ten sam wybór w edycji strony (zdjęcie hero): `single`, `sources` bez plików eventu, własny tytuł i napis przycisku.
  */
 
 const SOURCES: Array<[PortfolioPhotoSource, string, typeof Images]> = [
@@ -17,12 +18,23 @@ const SOURCES: Array<[PortfolioPhotoSource, string, typeof Images]> = [
   ['social', 'Biblioteka social media', Sparkles],
 ];
 
-export default function PortfolioPhotoPicker({ eventId, eventName, initialSource, onClose, onPick }: {
+export default function PortfolioPhotoPicker({
+  eventId, eventName, initialSource, onClose, onPick, title = 'Dodaj zdjęcia do realizacji', sources, single = false, pickLabel, note,
+}: {
   eventId: string | null;
   eventName: string | null;
   initialSource: PortfolioPhotoSource;
   onClose: () => void;
   onPick: (source: PortfolioPhotoSource, photos: PortfolioPhotoOption[]) => void;
+  title?: string;
+  /** Źródła do wyboru (domyślnie wszystkie). */
+  sources?: PortfolioPhotoSource[];
+  /** Jedno zdjęcie — kliknięcie innego zmienia wybór. */
+  single?: boolean;
+  /** Napis przycisku (domyślnie „Dodaj zaznaczone (N)”). */
+  pickLabel?: string;
+  /** Tekst obok przycisków (domyślnie o trzech rozmiarach WebP). */
+  note?: string;
 }) {
   const [source, setSource] = useState<PortfolioPhotoSource>(initialSource);
   const [query, setQuery] = useState('');
@@ -50,13 +62,15 @@ export default function PortfolioPhotoPicker({ eventId, eventName, initialSource
     return () => { active = false; window.clearTimeout(timer); };
   }, [source, query, eventId]);
 
-  const toggle = (id: string) => setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  const toggle = (id: string) => setSelected((current) => (
+    current.includes(id) ? current.filter((item) => item !== id) : single ? [id] : [...current, id]
+  ));
 
   return (
-    <Modal open onClose={onClose} title="Dodaj zdjęcia do realizacji" scrollBody>
+    <Modal open onClose={onClose} title={title} scrollBody>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          {SOURCES.map(([key, label, Icon]) => (
+          {SOURCES.filter(([key]) => !sources || sources.includes(key)).map(([key, label, Icon]) => (
             <button key={key} type="button" onClick={() => { setSource(key); setSelected([]); }}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm ${source === key ? 'bg-[#d3bb73]/15 text-[#d3bb73]' : 'text-[#e5e4e2]/60 hover:text-[#e5e4e2]'}`}>
               <Icon className="h-4 w-4" />{label}
@@ -86,11 +100,11 @@ export default function PortfolioPhotoPicker({ eventId, eventName, initialSource
           })}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#d3bb73]/10 pt-3">
-          <span className="mr-auto text-xs text-[#e5e4e2]/45">Zdjęcia trafią na stronę w trzech rozmiarach (WebP). Oryginały zostają w źródle.</span>
+          <span className="mr-auto text-xs text-[#e5e4e2]/45">{note ?? 'Zdjęcia trafią na stronę w trzech rozmiarach (WebP). Oryginały zostają w źródle.'}</span>
           <button type="button" className={secondaryButton} onClick={onClose}>Anuluj</button>
           <button type="button" className={primaryButton} disabled={!selected.length}
             onClick={() => onPick(source, selected.map((id) => photos.find((photo) => photo.id === id)).filter((photo): photo is PortfolioPhotoOption => Boolean(photo)))}>
-            Dodaj zaznaczone ({selected.length})
+            {pickLabel ?? `Dodaj zaznaczone (${selected.length})`}
           </button>
         </div>
       </div>

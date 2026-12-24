@@ -3,7 +3,7 @@ import { httpStatus } from '@/lib/social/socialCommon.server';
 import { PORTFOLIO_LIMITS } from '@/lib/portfolio/portfolioShared';
 import {
   portfolioAi, portfolioCreate, portfolioDelete, portfolioDiscard, portfolioEvents, portfolioHome, portfolioImport, portfolioItem,
-  portfolioPhotos, portfolioPublish, portfolioSave, portfolioSocialPost, portfolioUnpublish, portfolioUpload,
+  portfolioPhotos, portfolioPublish, portfolioSave, portfolioSiteImage, portfolioSocialPost, portfolioUnpublish, portfolioUpload,
 } from '@/lib/portfolio/portfolio.server';
 
 export const runtime = 'nodejs';
@@ -20,7 +20,9 @@ export const maxDuration = 300;
  *   import {id, source: event | material | social, fileId, alt?} → `{photo}` |
  *   assist {id, content, eventId, brief, fields[], usePhotos} (asystent AI — propozycje bez zapisu; pola: title, titles,
  *   description, detailedDescription, metaDescription, keywords, tags, city, referenceCities, features, alts — opisy zdjęć bez alt) |
- *   socialPost {id, photos?[], channels?[], companyId?} → `{postId, companyId, photos}` (szkic posta social media z karuzelą).
+ *   socialPost {id, photos?[], channels?[], companyId?} → `{postId, companyId, photos}` (szkic posta social media z karuzelą) |
+ *   siteImage {folder: hero, source: material | social, fileId} → `{image: {src, mobile, width, height}}` (zdjęcie strony
+ *   z biblioteki — edycja strony, hero strony głównej; wiersz `site_images` zapisuje edytor).
  */
 
 const failure = (message: string, status = 400) => nativeJson({ error: message }, status);
@@ -91,6 +93,8 @@ export async function POST(request: Request) {
         return nativeJson(await portfolioAi(ctx, body));
       case 'socialPost':
         return nativeJson(await portfolioSocialPost(ctx, body));
+      case 'siteImage':
+        return nativeJson(await portfolioSiteImage(ctx, body));
       default:
         return failure('Nieznana operacja.');
     }
