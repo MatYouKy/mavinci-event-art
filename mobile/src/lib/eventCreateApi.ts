@@ -63,7 +63,8 @@ const optional = (value: unknown): string | null => (typeof value === 'string' &
 export type CreateContact = { id: string; name: string; type: string; organizationIds: string[] };
 export type CreateSetup = {
   canCreate: boolean;
-  organizations: Array<{ id: string; name: string; alias: string | null }>;
+  /** `venueLocationId` — hotel: jego lokalizacja wpisuje się sama po wyborze klienta. */
+  organizations: Array<{ id: string; name: string; alias: string | null; venueLocationId: string | null }>;
   contacts: CreateContact[];
   /** Kategoria z domyślną marką (np. Wesele → Event Rulers) i czy obowiązkową. */
   categories: Array<{ id: string; name: string; companyId: string | null; companyLocked: boolean }>;
@@ -84,7 +85,9 @@ export async function createSetup(): Promise<CreateSetup> {
   const raw = await get<any>('createSetup');
   return {
     canCreate: raw.canCreate === true,
-    organizations: ((raw.organizations || []) as any[]).map((row) => ({ id: text(row.id), name: text(row.name), alias: optional(row.alias) })),
+    organizations: ((raw.organizations || []) as any[]).map((row) => ({
+      id: text(row.id), name: text(row.name), alias: optional(row.alias), venueLocationId: optional(row.venueLocationId),
+    })),
     contacts: ((raw.contacts || []) as any[]).map(contactOf),
     categories: ((raw.categories || []) as any[]).map((row) => ({
       id: text(row.id), name: text(row.name), companyId: optional(row.companyId), companyLocked: row.companyLocked === true,

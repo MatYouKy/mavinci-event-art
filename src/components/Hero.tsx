@@ -131,18 +131,20 @@ export default function Hero({ initialHeroImage = null }: { initialHeroImage?: S
           {() => (
             <Form className="absolute inset-0">
               <div className="absolute inset-0" style={{ zIndex: 1 }}>
+                {/* Menu „⋮” w lewym dolnym rogu — w prawym zasłaniają je stałe przyciski strony (edycja, „Zapytaj o termin”). */}
                 <ImageEditorField
                   fieldName="heroImage"
                   image={initialImage}
                   isAdmin={true}
                   withMenu={true}
                   mode="horizontal"
-                  menuPosition="right-bottom"
+                  menuPosition="left-bottom"
                   onSave={handleSave}
                   style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
                 />
+                {/* Przyciemnienie nad zdjęciem, ale pod menu edycji (warstwa 100 w ImageEditorField) — menu widoczne i klikalne. */}
+                <HeroShade style={{ zIndex: 50 }} />
               </div>
-              <HeroShade style={{ zIndex: 2 }} />
             </Form>
           )}
         </Formik>

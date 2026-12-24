@@ -123,7 +123,14 @@ interface Organization {
   id: string;
   name: string;
   alias?: string | null;
+  business_type?: string | null;
+  /** Lokalizacja przypisana do organizacji (hotel — miejsce wydarzeń). */
+  location?: { id: string; name: string | null; city: string | null; postal_code: string | null } | null;
 }
+
+/** Tekst pola „Lokalizacja” jak `LocationSelector.handleSelectLocation`. */
+const venueLabel = (location: NonNullable<Organization['location']>) =>
+  `${location.name ?? ''}${location.city ? ', ' + location.city : ''}${location.postal_code ? ', ' + location.postal_code : ''}`;
 
 interface Contact {
   contact_type: string;
@@ -158,6 +165,8 @@ export default function EventWizard({
   const [saveError, setSaveError] = useState<ReturnType<typeof eventSaveError> | null>(null);
   const detailsRef = useRef<HTMLFieldSetElement>(null);
   const saveInFlight = useRef(false);
+  /** Lokalizacja wpisana sama z hotelu-klienta — ręcznie wybrana zostaje przy zmianie klienta, wpisana sama znika. */
+  const autoLocation = useRef<string | null>(null);
   const contactInFlight = useRef(false);
   const [createdEventId, setCreatedEventId] = useState<string | null>(null);
   const [currentEmployeeId, setCurrentEmployeeId] = useState<string | null>(null);
@@ -319,9 +328,36 @@ export default function EventWizard({
     }
   }, [eventData.organization_id, contacts, clientType]);
 
+  /**
+   * Hotel jako klient: jego lokalizacja od razu w polu „Lokalizacja” (tam odbywa się prawie każde wydarzenie). Lokalizacja
+   * wybrana ręcznie zostaje; wpisana sama znika przy zmianie klienta na innego niż hotel.
+   */
+  const withVenue = (list: Organization[], prev: typeof eventData, organizationId: string): typeof eventData => {
+    const automatic = (!prev.location_id && !prev.location) || (Boolean(prev.location_id) && prev.location_id === autoLocation.current);
+    if (!automatic) return prev;
+    const organization = list.find((entry) => entry.id === organizationId);
+    const venue = organization?.business_type === 'hotel' && organization.location?.id ? organization.location : null;
+    if (venue) {
+      autoLocation.current = venue.id;
+      if (prev.location_id === venue.id) return prev;
+      return { ...prev, location: venueLabel(venue), location_id: venue.id, location_room_ids: [], stage_room_id: null };
+    }
+    if (!prev.location_id) return prev;
+    autoLocation.current = null;
+    return { ...prev, location: '', location_id: null, location_room_ids: [], stage_room_id: null };
+  };
+
   const fetchOrganizations = async () => {
-    const { data } = await supabase.from('organizations').select('id, name, alias').order('name');
-    if (data) setOrganizations(data);
+    const { data } = await supabase
+      .from('organizations')
+      .select('id, name, alias, business_type, location:locations(id, name, city, postal_code)')
+      .order('name');
+    if (data) {
+      const list = data as unknown as Organization[];
+      setOrganizations(list);
+      // Klient z karty kontaktu (hotel) — jego lokalizacja od razu w kreatorze.
+      setEventData((prev) => (prev.organization_id ? withVenue(list, prev, prev.organization_id) : prev));
+    }
   };
 
   const fetchCurrentEmployee = async () => {
@@ -932,6 +968,7 @@ export default function EventWizard({
   };
 
   const resetWizard = () => {
+    autoLocation.current = null;
     setValidationSubmitted(false);
     setContactSubmitted(false);
     setSaveError(null);
@@ -1115,7 +1152,7 @@ export default function EventWizard({
                     type="button"
                     onClick={() => {
                       setClientType('business');
-                      setEventData({ ...eventData, organization_id: '', contact_person_id: '' });
+                      setEventData((prev) => withVenue(organizations, { ...prev, organization_id: '', contact_person_id: '' }, ''));
                     }}
                     className={`rounded-lg border-2 p-4 text-left transition-all ${
                       clientType === 'business'
@@ -1136,7 +1173,7 @@ export default function EventWizard({
                     type="button"
                     onClick={() => {
                       setClientType('individual');
-                      setEventData({ ...eventData, organization_id: '', contact_person_id: '' });
+                      setEventData((prev) => withVenue(organizations, { ...prev, organization_id: '', contact_person_id: '' }, ''));
                     }}
                     className={`rounded-lg border-2 p-4 text-left transition-all ${
                       clientType === 'individual'
@@ -1163,11 +1200,7 @@ export default function EventWizard({
                       organizations={organizations}
                       value={eventData.organization_id}
                       onChange={(orgId) => {
-                        setEventData({
-                          ...eventData,
-                          organization_id: orgId,
-                          contact_person_id: '',
-                        });
+                        setEventData((prev) => withVenue(organizations, { ...prev, organization_id: orgId, contact_person_id: '' }, orgId));
                       }}
                     />
                     {fieldError('organization_id')}

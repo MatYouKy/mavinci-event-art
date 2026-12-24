@@ -102,11 +102,43 @@ export default function EventCreateScreen() {
   const initialClient = useRef(false);
   /** Wybrana lokalizacja — sale wczytane dla poprzedniej nie nadpisują bieżącej. */
   const locationRef = useRef<string | null>(null);
+  /** Lokalizacja wpisana sama z hotelu-klienta — ręcznie wybrana zostaje przy zmianie klienta, wpisana sama znika. */
+  const autoLocation = useRef<string | null>(null);
 
   // Kreator oferty jak na Macu: moduł Oferty (podgląd) i tworzenie ofert.
   const canOfferWizard = (hasPermission(employee, 'offers_view') || hasPermission(employee, 'offers_manage'))
     && ['offers_manage', 'events_manage', 'events_create'].some((scope) => hasPermission(employee, scope));
   const update = (change: Partial<Form>) => setForm((current) => ({ ...current, ...change }));
+
+  /** Sale wybranej lokalizacji (odpowiedź dla poprzedniej lokalizacji nie nadpisuje bieżącej). */
+  const loadRooms = (id: string | null) => {
+    setRooms(null);
+    locationRef.current = id;
+    if (!id) return;
+    locationRooms(id)
+      .then((value) => { if (locationRef.current === id) setRooms(value); })
+      .catch(() => { if (locationRef.current === id) setRooms({ error: true, rooms: [] }); });
+  };
+
+  /**
+   * Hotel jako klient: jego lokalizacja od razu w polu „Lokalizacja” (tam odbywa się prawie każde wydarzenie) — jak w CRM
+   * i na Macu. Lokalizacja wybrana ręcznie zostaje; wpisana sama znika przy zmianie klienta na innego niż hotel.
+   */
+  const applyVenue = (list: CreateSetup | null, organizationId: string, current: LocationOption | null) => {
+    if (current && current.id !== autoLocation.current) return;
+    const venueId = list?.organizations.find((entry) => entry.id === organizationId)?.venueLocationId ?? null;
+    const venue = venueId ? list?.locations.find((entry) => entry.id === venueId) ?? null : null;
+    if (venue) {
+      autoLocation.current = venue.id;
+      if (current?.id === venue.id) return;
+      update({ location: venue, roomIds: [], stageRoomId: null });
+      loadRooms(venue.id);
+    } else if (current) {
+      autoLocation.current = null;
+      update({ location: null, roomIds: [], stageRoomId: null });
+      loadRooms(null);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -126,6 +158,7 @@ export default function EventCreateScreen() {
           const own = next.contacts.filter((row) => row.organizationIds.includes(organization));
           const chosen = contact && own.some((row) => row.id === contact) ? contact : own.length === 1 ? own[0].id : '';
           setForm((current) => ({ ...current, clientType: 'business', organizationId: organization, contactId: chosen }));
+          applyVenue(next, organization, null);
         } else if (contact && next.contacts.some((row) => row.id === contact)) {
           setForm((current) => ({ ...current, clientType: 'individual', contactId: contact }));
         }
@@ -160,17 +193,19 @@ export default function EventCreateScreen() {
   const pickOrganization = (id: string) => {
     const own = contacts.filter((contact) => contact.organizationIds.includes(id));
     update({ organizationId: id, contactId: own.length === 1 ? own[0].id : '' });
+    applyVenue(setup, id, form.location);
+  };
+  /** „Zmień” organizację albo inny typ klienta — lokalizacja wpisana sama z hotelu znika. */
+  const clearOrganization = (change: Partial<Form>) => {
+    update({ ...change, organizationId: '', contactId: '' });
+    applyVenue(setup, '', form.location);
   };
 
   const pickLocation = (location: LocationOption) => {
     setLocationOpen(false);
     if (form.location?.id === location.id) return;
     update({ location, roomIds: [], stageRoomId: null });
-    setRooms(null);
-    locationRef.current = location.id;
-    locationRooms(location.id)
-      .then((value) => { if (locationRef.current === location.id) setRooms(value); })
-      .catch(() => { if (locationRef.current === location.id) setRooms({ error: true, rooms: [] }); });
+    loadRooms(location.id);
   };
 
   const category = setup?.categories.find((entry) => entry.id === form.categoryId) ?? null;
@@ -357,7 +392,7 @@ export default function EventCreateScreen() {
   const clientCard = (value: 'business' | 'individual', title: string, subtitle: string, icon: 'briefcase' | 'user') => {
     const active = form.clientType === value;
     return (
-      <TouchableOpacity key={value} onPress={() => { update({ clientType: value, organizationId: '', contactId: '' }); setOrgQuery(''); }}
+      <TouchableOpacity key={value} onPress={() => { clearOrganization({ clientType: value }); setOrgQuery(''); }}
         style={[styles.typeCard, active && styles.typeCardActive]} accessibilityRole="radio" accessibilityState={{ selected: active }}>
         <Feather name={icon} size={22} color={active ? colors.primary.gold : colors.text.tertiary} />
         <Text style={styles.cardTitle}>{title}</Text>
@@ -419,7 +454,7 @@ export default function EventCreateScreen() {
             <View style={styles.chosen}>
               <Feather name="briefcase" size={18} color={colors.primary.gold} />
               <Text style={[styles.text, styles.flex]}>{orgName(selectedOrganization)}</Text>
-              <TouchableOpacity onPress={() => update({ organizationId: '', contactId: '' })} hitSlop={8}><Text style={styles.link}>Zmień</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => clearOrganization({})} hitSlop={8}><Text style={styles.link}>Zmień</Text></TouchableOpacity>
             </View>
           ) : (
             <>

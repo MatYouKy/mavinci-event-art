@@ -12,6 +12,8 @@ struct EventCreateSetup: Decodable {
         var id: String
         var name: String
         var alias: String?
+        /// Hotel: jego lokalizacja wpisuje się sama po wyborze klienta (starszy serwer — brak).
+        var venueLocationId: String?
     }
     struct Contact: Decodable, Identifiable, Hashable {
         var id: String
@@ -295,6 +297,8 @@ struct EventFormField<Content: View>: View {
     @State private var end = EventFormDates.suggestedStart.addingTimeInterval(6 * 3600)
     @State private var locationText = ""
     @State private var locationID: String?
+    /// Lokalizacja wpisana sama z hotelu-klienta — ręcznie wybrana zostaje przy zmianie klienta, wpisana sama znika.
+    @State private var autoLocationID: String?
     @State private var roomIDs: [String] = []
     @State private var stageRoomID: String?
     @State private var rooms: EventLocationRooms?
@@ -507,6 +511,7 @@ struct EventFormField<Content: View>: View {
             contactID = ""
             organizationQuery = ""
             contactQuery = ""
+            applyVenue(organization: nil)
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: symbol).font(.title3).foregroundStyle(selected ? theme.accent : Color.secondary)
@@ -537,7 +542,7 @@ struct EventFormField<Content: View>: View {
                             .foregroundStyle(theme.accent)
                             .help(OrganizationNaming.fullNameHint(name: selected.name, alias: selected.alias) ?? "")
                         Spacer()
-                        Button("Zmień") { organizationID = ""; contactID = "" }.buttonStyle(.link)
+                        Button("Zmień") { organizationID = ""; contactID = ""; applyVenue(organization: nil) }.buttonStyle(.link)
                     }
                 } else {
                     TextField("Wyszukaj organizację po aliasie lub nazwie…", text: $organizationQuery).textFieldStyle(.roundedBorder)
@@ -769,6 +774,25 @@ struct EventFormField<Content: View>: View {
         // Jedyna osoba kontaktowa organizacji — wybrana automatycznie.
         let contacts = setup?.contacts.filter { $0.organizationIds.contains(id) } ?? []
         if contacts.count == 1 { contactID = contacts[0].id }
+        applyVenue(organization: id)
+    }
+
+    /// Hotel jako klient: jego lokalizacja od razu w polu „Lokalizacja” (tam odbywa się prawie każde wydarzenie) — jak
+    /// `EventWizard` w CRM. Lokalizacja wybrana ręcznie zostaje; wpisana sama znika przy zmianie klienta na innego niż hotel.
+    private func applyVenue(organization id: String?) {
+        if let current = locationID, current != autoLocationID { return }
+        let venueID = id.flatMap { orgID in setup?.organizations.first(where: { $0.id == orgID })?.venueLocationId }
+        if let venueID, let venue = setup?.locations.first(where: { $0.id == venueID }) {
+            autoLocationID = venue.id
+            pickLocation(venue)
+        } else if locationID != nil {
+            autoLocationID = nil
+            locationID = nil
+            locationText = ""
+            roomIDs = []
+            stageRoomID = nil
+            rooms = nil
+        }
     }
 
     /// Wybrana kategoria z marką obowiązkową (np. Wesele → Event Rulers).

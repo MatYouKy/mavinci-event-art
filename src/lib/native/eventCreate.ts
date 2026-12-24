@@ -90,7 +90,7 @@ async function categories(ctx: NativeContext) {
 export async function eventCreateSetup(ctx: NativeContext) {
   const s = ctx.supabase;
   const [organizations, contacts, categoryList, companies, locations] = await Promise.all([
-    s.from('organizations').select('id, name, alias').order('name'),
+    s.from('organizations').select('id, name, alias, business_type, location_id').order('name'),
     s.from('contacts').select('id, full_name, contact_type, contact_organizations(organization_id, is_primary, is_current)').order('full_name'),
     categories(ctx),
     accessibleCompanies(ctx),
@@ -99,7 +99,11 @@ export async function eventCreateSetup(ctx: NativeContext) {
   if (contacts.error) fail('Nie udało się wczytać kontaktów i ich organizacji. Otwórz kreator ponownie.');
   return {
     canCreate: eventsAccess(ctx).canCreate,
-    organizations: ((organizations.data || []) as Row[]).map((row) => ({ id: String(row.id), name: String(row.name || ''), alias: row.alias ?? null })),
+    organizations: ((organizations.data || []) as Row[]).map((row) => ({
+      id: String(row.id), name: String(row.name || ''), alias: row.alias ?? null,
+      // Hotel jako klient: jego lokalizacja od razu w kreatorze (Mac, aplikacja — jak `EventWizard` w CRM).
+      venueLocationId: row.business_type === 'hotel' && row.location_id ? String(row.location_id) : null,
+    })),
     contacts: ((contacts.data || []) as Row[]).map((row) => ({
       id: String(row.id),
       name: String(row.full_name || ''),

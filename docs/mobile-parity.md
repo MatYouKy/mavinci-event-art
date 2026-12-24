@@ -4141,3 +4141,13 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Web: `AddSettlementSellerDialog.tsx` — osoby „Z kontaktów”, stawka (wymagana) i sposób wypłaty.
 - Mac: `SettlementSellerSheet` (`EventSettlementTab.swift`) — `tabQuery summary/sellers&contacts=1` (`src/lib/native/eventSettlement.ts`).
 - Mobile: `SettlementAddSellerSheet` (`SettlementEditors.tsx`), `listSellerCandidates` (`eventSettlementApi.ts`).
+
+## u549 — nowy event: lokalizacja hotelu-klienta od razu; strona główna — edycja zdjęcia hero
+
+- Kreator eventu: po wyborze klienta-hotelu (`organizations.business_type = 'hotel'`) jego lokalizacja (`organizations.location_id`)
+  wpisuje się sama w pole „Lokalizacja” (sale do wyboru jak przy ręcznym wyborze). Lokalizacja wybrana ręcznie zostaje przy zmianie
+  klienta; wpisana sama znika po zmianie na klienta innego niż hotel. Bez migracji.
+- Web: `EventWizard.tsx` (`withVenue`, organizacje z `location:locations(…)`).
+- Serwer: `eventCreateSetup` (`src/lib/native/eventCreate.ts`) — `organizations[].venueLocationId` (tylko hotel; starsze aplikacje pole pomijają).
+- Mac: `EventCreateSheet.swift` (`applyVenue`, `autoLocationID`). Mobile: `EventCreateScreen.tsx` (`applyVenue`), `eventCreateApi.ts`.
+- Strona główna (tryb edycji): menu „⋮” zdjęcia hero w lewym dolnym rogu i nad przyciemnieniem (`Hero.tsx`) — wcześniej zasłonięte.
