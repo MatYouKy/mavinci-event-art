@@ -124,6 +124,8 @@ export type SettlementRpc =
   | 'reopen_event_settlement'
   | 'set_event_settlement_seller_rate'
   | 'add_event_settlement_seller'
+  // Osoba z kontaktów jako sprzedawca zewnętrzny (karta sprzedawcy i warunki marki z podaną stawką, u548).
+  | 'add_event_settlement_contact_seller'
   | 'remove_event_settlement_seller'
   | 'set_event_sales_shares'
   // „Nowa pozycja” → Pracownik: powiązanie wpisu czasu pracy z eventem i zasada jako wynagrodzenie w karcie pracownika.
@@ -253,7 +255,12 @@ export async function costInvoiceCandidateFromDocument(documentId: string): Prom
 
 /** Sprzedawca zewnętrzny do dodania (list_event_seller_candidates). */
 export type SellerCandidate = {
-  partnerId: string;
+  /** `contact` — osoba z kontaktów (bez karty sprzedawcy albo bez warunków dla marki eventu): stawka i sposób wypłaty w oknie. */
+  kind: 'partner' | 'contact';
+  partnerId: string | null;
+  contactId: string | null;
+  key: string;
+  note: string | null;
   name: string;
   organization: string | null;
   rate: number | null;
@@ -264,9 +271,13 @@ export type SellerCandidate = {
   inEvent: boolean;
 };
 
-/** „Dodaj sprzedawcę”: podpowiedzi (osoba kontaktowa, kontakt rozliczeniowy, pracownicy klienta) albo wyszukiwanie. */
+/** „Dodaj sprzedawcę”: podpowiedzi (osoba kontaktowa, kontakt rozliczeniowy, pracownicy klienta) albo wyszukiwanie — sprzedawcy i kontakty. */
 export async function listSellerCandidates(eventId: string, search: string): Promise<SellerCandidate[]> {
-  const { data, error } = await supabase.rpc('list_event_seller_candidates', { p_event_id: eventId, p_search: search.trim() || null });
+  const args = { p_event_id: eventId, p_search: search.trim() || null };
+  let reply = await supabase.rpc('list_event_seller_candidates', { ...args, p_include_contacts: true });
+  // Przed migracją z osobami z kontaktów — lista sprzedawców jak dotąd.
+  if (reply.error && isSettlementRpcMissing(reply.error)) reply = await supabase.rpc('list_event_seller_candidates', args);
+  const { data, error } = reply;
   if (error) {
     if (isSettlementRpcMissing(error)) throw new Error(SETTLEMENT_DATABASE_UPDATE_MESSAGE);
     throw new Error(settlementErrorMessage(error, 'Nie udało się wczytać sprzedawców.'));
@@ -274,17 +285,26 @@ export async function listSellerCandidates(eventId: string, search: string): Pro
   if (!Array.isArray(data)) return [];
   return data
     .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object')
-    .map((row) => ({
-      partnerId: String(row.partner_id ?? ''),
-      name: toText(row.name) ?? 'Sprzedawca',
-      organization: toText(row.organization),
-      rate: toNumber(row.rate),
-      paymentMethod: toText(row.payment_method),
-      ready: row.ready === true,
-      suggestion: toText(row.suggestion),
-      inEvent: row.in_event === true,
-    }))
-    .filter((row) => row.partnerId);
+    .map((row): SellerCandidate => {
+      const kind = row.kind === 'contact' ? 'contact' : 'partner';
+      const partnerId = toText(row.partner_id);
+      const contactId = toText(row.contact_id);
+      return {
+        kind,
+        partnerId,
+        contactId,
+        key: kind === 'contact' ? `contact:${contactId ?? ''}` : `partner:${partnerId ?? ''}`,
+        note: toText(row.note),
+        name: toText(row.name) ?? 'Sprzedawca',
+        organization: toText(row.organization),
+        rate: toNumber(row.rate),
+        paymentMethod: toText(row.payment_method),
+        ready: row.ready === true,
+        suggestion: toText(row.suggestion),
+        inEvent: row.in_event === true,
+      };
+    })
+    .filter((row) => (row.kind === 'contact' ? row.contactId : row.partnerId));
 }
 
 /**

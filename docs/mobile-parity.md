@@ -4131,3 +4131,13 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
   i w `calcQuery` / `calcAction` zapytania (`inquiries/route.ts`). „Kopiuj i otwórz” — event na zakładce Kalkulacje, zapytanie na karcie.
 - Mobile (tablet, karta zapytania): `CalculationCopySheet.tsx`, przycisk w `CalculationsList.tsx`, `inquiryCalculations.ts`.
   Telefon i karta eventu w aplikacji mobilnej — bez kalkulacji, bez zmian.
+
+## u548 — podsumowanie eventu: sprzedawca zewnętrzny z kontaktów
+
+- Baza: migracja `20261224224500_settlement_contact_seller.sql` — `list_event_seller_candidates(…, p_include_contacts)` (także osoby
+  z kontaktów i sprzedawcy bez warunków marki eventu; widoczność kontaktu jak `contacts_read_scope`), `add_event_settlement_contact_seller`
+  (karta sprzedawcy bez portalu i warunki marki eventu z podaną stawką i sposobem wypłaty, potem `add_event_settlement_seller`).
+  Starsze wersje aplikacji (bez trzeciego argumentu) dostają listę jak dotąd. Opis: `docs/event-commissions.md`.
+- Web: `AddSettlementSellerDialog.tsx` — osoby „Z kontaktów”, stawka (wymagana) i sposób wypłaty.
+- Mac: `SettlementSellerSheet` (`EventSettlementTab.swift`) — `tabQuery summary/sellers&contacts=1` (`src/lib/native/eventSettlement.ts`).
+- Mobile: `SettlementAddSellerSheet` (`SettlementEditors.tsx`), `listSellerCandidates` (`eventSettlementApi.ts`).

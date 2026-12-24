@@ -995,8 +995,13 @@ const paymentLabel = (method: string | null | undefined) =>
 
 /**
  * „Dodaj sprzedawcę”: sprzedawca zewnętrzny (podpowiedzi: osoba kontaktowa, kontakt rozliczeniowy, pracownicy klienta),
- * stawka % od zysku z karty albo inna dla tego eventu (z powodem) → add_event_settlement_seller.
+ * stawka % od zysku z karty albo inna dla tego eventu (z powodem) → add_event_settlement_seller. Także dowolna osoba
+ * z kontaktów (u548): stawka i sposób wypłaty → kartę sprzedawcy i warunki marki eventu zakłada baza
+ * (add_event_settlement_contact_seller).
  */
+const SELLER_PAYMENT_OPTIONS = (Object.keys(COMMISSION_PAYMENT_LABELS) as CommissionPaymentMethod[])
+  .map((id) => ({ id, label: COMMISSION_PAYMENT_LABELS[id] }));
+
 export function SettlementAddSellerSheet({ visible, eventId, run, onClose }: {
   visible: boolean; eventId: string; run: SettlementRun; onClose: () => void;
 }) {
@@ -1008,6 +1013,7 @@ export function SettlementAddSellerSheet({ visible, eventId, run, onClose }: {
   const [customRate, setCustomRate] = useState(false);
   const [rate, setRate] = useState('');
   const [reason, setReason] = useState('');
+  const [method, setMethod] = useState<CommissionPaymentMethod>('cash_dividend');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const sequence = useRef(0);
@@ -1019,6 +1025,7 @@ export function SettlementAddSellerSheet({ visible, eventId, run, onClose }: {
     setCustomRate(false);
     setRate('');
     setReason('');
+    setMethod('cash_dividend');
     setError('');
   }, [visible]);
 
@@ -1046,10 +1053,37 @@ export function SettlementAddSellerSheet({ visible, eventId, run, onClose }: {
   const close = () => {
     if (!saving) onClose();
   };
+  const fromContacts = selected?.kind === 'contact';
   const hasCardRate = Number(selected?.rate) > 0;
-  const needsRate = selected ? customRate || !hasCardRate : false;
+  const needsRate = selected ? !fromContacts && (customRate || !hasCardRate) : false;
+  const submitContact = async (candidate: SellerCandidate) => {
+    const value = parseSettlementPercent(rate);
+    if (value === null || value <= 0) {
+      setError('Podaj stawkę większą od 0% (najwyżej 100%, do 0,01).');
+      return;
+    }
+    setError('');
+    setSaving(true);
+    try {
+      const ok = await run('Dodaję sprzedawcę…', 'add_event_settlement_contact_seller', {
+        p_event_id: eventId,
+        p_contact_id: candidate.contactId,
+        p_rate: value,
+        p_payment_method: method,
+      }, candidate.partnerId
+        ? 'Sprzedawca dodany do podsumowania — stawka zapisana na jego karcie, prowizja przeliczona.'
+        : 'Sprzedawca dodany do podsumowania — utworzono kartę sprzedawcy, prowizja przeliczona.');
+      if (ok) onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
   const submit = async () => {
     if (!selected || saving) return;
+    if (selected.kind === 'contact') {
+      await submitContact(selected);
+      return;
+    }
     let value: number | null = null;
     if (needsRate) {
       value = parseSettlementPercent(rate);
@@ -1091,7 +1125,7 @@ export function SettlementAddSellerSheet({ visible, eventId, run, onClose }: {
         <>
           <View style={styles.search}>
             <Feather name="search" size={16} color={colors.text.tertiary} />
-            <TextInput value={search} onChangeText={setSearch} placeholder="Imię, nazwisko albo hotel / agencja…" placeholderTextColor={colors.text.tertiary}
+            <TextInput value={search} onChangeText={setSearch} placeholder="Imię, nazwisko albo firma — sprzedawcy i kontakty…" placeholderTextColor={colors.text.tertiary}
               style={styles.searchInput} autoCorrect={false} />
           </View>
           {!search.trim() ? <Text style={kit.muted}>Podpowiedzi: osoba kontaktowa, kontakt rozliczeniowy i pracownicy klienta tego eventu.</Text> : null}
@@ -1100,19 +1134,21 @@ export function SettlementAddSellerSheet({ visible, eventId, run, onClose }: {
             <View style={styles.loading}><ActivityIndicator color={colors.primary.gold} /><Text style={kit.muted}>Szukam sprzedawców…</Text></View>
           ) : !candidates.length && !listError ? (
             <Text style={[kit.muted, styles.empty]}>
-              {search.trim() ? 'Brak aktywnych sprzedawców pasujących do wyszukiwania.'
-                : 'Nikt z osób związanych z eventem nie jest sprzedawcą. Wyszukaj sprzedawcę albo mianuj kontakt sprzedawcą na jego karcie.'}
+              {search.trim() ? 'Brak sprzedawców ani osób w kontaktach pasujących do wyszukiwania.'
+                : 'Brak podpowiedzi dla tego eventu — wyszukaj sprzedawcę albo osobę z kontaktów.'}
             </Text>
           ) : (
             candidates.map((candidate) => {
               const disabled = candidate.inEvent || !candidate.ready;
+              const contact = candidate.kind === 'contact';
               return (
-                <View key={candidate.partnerId} style={styles.pick}>
+                <View key={candidate.key} style={styles.pick}>
                   <TouchableOpacity disabled={disabled} accessibilityRole="button" accessibilityState={{ disabled }}
                     onPress={() => {
                       setSelected(candidate);
                       setCustomRate(false);
                       setRate(candidate.rate != null ? String(candidate.rate).replace('.', ',') : '');
+                      setMethod('cash_dividend');
                       setError('');
                     }}>
                     <View style={styles.pickHead}>
@@ -1121,7 +1157,11 @@ export function SettlementAddSellerSheet({ visible, eventId, run, onClose }: {
                         {candidate.suggestion ? <Text style={styles.accent}>{candidate.suggestion}</Text> : null}
                       </View>
                       <View style={styles.amounts}>
-                        {candidate.inEvent ? <Text style={kit.muted}>Już w podsumowaniu</Text> : candidate.ready ? (
+                        {candidate.inEvent ? <Text style={kit.muted}>Już w podsumowaniu</Text> : contact ? (
+                          <Text style={candidate.ready ? kit.muted : styles.warning}>
+                            {candidate.ready ? (candidate.partnerId ? 'Sprzedawca' : 'Z kontaktów') : 'Karta nieaktywna'}
+                          </Text>
+                        ) : candidate.ready ? (
                           <>
                             <Text style={kit.text}>{Number(candidate.rate) > 0 ? `${formatPercent(candidate.rate)} od zysku` : 'Stawka 0%'}</Text>
                             {candidate.paymentMethod ? <Text style={kit.muted}>{paymentLabel(candidate.paymentMethod)}</Text> : null}
@@ -1130,10 +1170,13 @@ export function SettlementAddSellerSheet({ visible, eventId, run, onClose }: {
                       </View>
                     </View>
                   </TouchableOpacity>
-                  {!candidate.ready && !candidate.inEvent ? (
-                    <TouchableOpacity onPress={() => openInCrmWeb(`/crm/salespeople?seller=${encodeURIComponent(candidate.partnerId)}&section=settings`)}
+                  {contact && candidate.note && !candidate.inEvent ? <Text style={kit.muted}>{candidate.note}</Text> : null}
+                  {!candidate.ready && !candidate.inEvent && candidate.partnerId ? (
+                    <TouchableOpacity onPress={() => openInCrmWeb(`/crm/salespeople?seller=${encodeURIComponent(candidate.partnerId ?? '')}&section=settings`)}
                       accessibilityRole="link">
-                      <Text style={styles.link}>Ustaw % od zysku na karcie sprzedawcy (CRM), potem wróć tutaj.</Text>
+                      <Text style={styles.link}>
+                        {contact ? 'Otwórz kartę sprzedawcy (CRM).' : 'Ustaw % od zysku na karcie sprzedawcy (CRM), potem wróć tutaj.'}
+                      </Text>
                     </TouchableOpacity>
                   ) : null}
                 </View>
@@ -1150,11 +1193,25 @@ export function SettlementAddSellerSheet({ visible, eventId, run, onClose }: {
           <View style={styles.summary}>
             <Text style={kit.text}>{selected.name}{selected.organization ? ` · ${selected.organization}` : ''}</Text>
             <Text style={kit.muted}>
-              {hasCardRate ? `Karta sprzedawcy: ${formatPercent(selected.rate)} od zysku` : 'Karta sprzedawcy: stawka 0%'}
-              {selected.paymentMethod ? ` · ${paymentLabel(selected.paymentMethod)}` : ''}
+              {fromContacts
+                ? selected.partnerId
+                  ? 'Stawka i sposób wypłaty trafią na kartę sprzedawcy dla marki eventu.'
+                  : 'Z kontaktów — powstanie karta sprzedawcy (bez portalu) z tą stawką dla marki eventu.'
+                : `${hasCardRate ? `Karta sprzedawcy: ${formatPercent(selected.rate)} od zysku` : 'Karta sprzedawcy: stawka 0%'}${
+                    selected.paymentMethod ? ` · ${paymentLabel(selected.paymentMethod)}` : ''}`}
             </Text>
           </View>
-          {hasCardRate ? (
+          {fromContacts ? (
+            <>
+              <Label>Stawka (% od zysku) *</Label>
+              <TextInput value={rate} onChangeText={setRate} keyboardType="decimal-pad" editable={!saving} style={kit.input} placeholder="np. 10"
+                placeholderTextColor={colors.text.tertiary} />
+              <Label>Sposób wypłaty</Label>
+              <SelectField value={method} onChange={(value) => setMethod(value as CommissionPaymentMethod)} options={SELLER_PAYMENT_OPTIONS}
+                disabled={saving} />
+            </>
+          ) : null}
+          {!fromContacts && hasCardRate ? (
             <OptionRow value={customRate} onChange={setCustomRate} label="Inna stawka dla tego eventu" hint="Karta sprzedawcy zostaje bez zmian." disabled={saving} />
           ) : null}
           {needsRate ? (

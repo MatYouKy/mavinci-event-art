@@ -46,6 +46,8 @@ const WRITES = new Set([
   // Administrator: zatwierdzenie od razu z wersji roboczej (u499).
   'approve_event_settlement_directly',
   'save_event_settlement_line', 'delete_event_settlement_line', 'link_event_cost_invoice', 'add_event_settlement_seller',
+  // Osoba z kontaktów jako sprzedawca zewnętrzny (karta sprzedawcy i warunki marki z podaną stawką, u548).
+  'add_event_settlement_contact_seller',
   'remove_event_settlement_seller', 'set_event_settlement_seller_rate', 'set_event_sales_shares',
   // „Nowa pozycja” → Pracownik: powiązanie wpisu czasu pracy z eventem i zapis zasady jako wynagrodzenia w karcie pracownika.
   'event_settlement_link_time_entry', 'event_settlement_save_pay_profile',
@@ -78,19 +80,33 @@ const toNumber = (value: unknown): number | null => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-/** „Dodaj sprzedawcę”: `list_event_seller_candidates` (podpowiedzi albo wyszukiwanie). */
+/**
+ * „Dodaj sprzedawcę”: `list_event_seller_candidates` (podpowiedzi albo wyszukiwanie). `contacts=1` (Mac od u548) — także osoby
+ * z kontaktów (`kind: contact`, `partnerId` może być pusty); bez niego lista jak dotąd — starsze wersje Maca bez zmian.
+ */
 async function sellers(ctx: NativeContext, eventId: string, params: URLSearchParams) {
   const search = (params.get('search') || '').trim();
-  const { data, error } = await ctx.supabase.rpc('list_event_seller_candidates', { p_event_id: eventId, p_search: search || null });
+  const withContacts = params.get('contacts') === '1';
+  let reply = await ctx.supabase.rpc('list_event_seller_candidates',
+    withContacts ? { p_event_id: eventId, p_search: search || null, p_include_contacts: true } : { p_event_id: eventId, p_search: search || null });
+  // Przed migracją 20261224224500 funkcja nie ma trzeciego argumentu — lista sprzedawców jak dotąd.
+  if (withContacts && reply.error && MISSING.has(reply.error.code ?? '')) {
+    reply = await ctx.supabase.rpc('list_event_seller_candidates', { p_event_id: eventId, p_search: search || null });
+  }
+  const { data, error } = reply;
   if (error) return { error: message(error, 'Nie udało się wczytać sprzedawców.'), candidates: [] };
+  const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value : null);
   return {
     error: null,
-    candidates: (Array.isArray(data) ? data : []).filter((row: any) => row && row.partner_id).map((row: any) => ({
-      partnerId: String(row.partner_id), name: typeof row.name === 'string' && row.name.trim() ? row.name : 'Sprzedawca',
-      organization: typeof row.organization === 'string' && row.organization.trim() ? row.organization : null, rate: toNumber(row.rate),
-      paymentMethod: typeof row.payment_method === 'string' ? row.payment_method : null, ready: row.ready === true,
-      suggestion: typeof row.suggestion === 'string' ? row.suggestion : null, inEvent: row.in_event === true,
-    })),
+    candidates: (Array.isArray(data) ? data : [])
+      .filter((row: any) => row && (row.partner_id || (withContacts && row.kind === 'contact' && row.contact_id)))
+      .map((row: any) => ({
+        partnerId: row.partner_id ? String(row.partner_id) : null, name: text(row.name) ?? 'Sprzedawca',
+        organization: text(row.organization), rate: toNumber(row.rate),
+        paymentMethod: typeof row.payment_method === 'string' ? row.payment_method : null, ready: row.ready === true,
+        suggestion: text(row.suggestion), inEvent: row.in_event === true,
+        ...(withContacts ? { kind: row.kind === 'contact' ? 'contact' : 'partner', contactId: row.contact_id ? String(row.contact_id) : null, note: text(row.note) } : {}),
+      })),
   };
 }
 

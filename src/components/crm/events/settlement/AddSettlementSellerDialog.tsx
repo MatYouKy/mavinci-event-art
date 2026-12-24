@@ -3,10 +3,11 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Loader2, Search } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
-import { COMMISSION_PAYMENT_LABELS, formatPercent } from '@/lib/events/settlement/eventSettlement';
+import { COMMISSION_PAYMENT_LABELS, formatPercent, type CommissionPaymentMethod } from '@/lib/events/settlement/eventSettlement';
 import EventStepDialog from '../steps/EventStepDialog';
 import type { SettlementMutate } from './useEventSettlement';
 import {
+  isMissingRpc,
   parsePercentInput,
   primaryButtonClass,
   secondaryButtonClass,
@@ -15,7 +16,12 @@ import {
 } from './settlementUi';
 
 type SellerCandidate = {
-  partner_id: string;
+  /** `contact` — osoba z kontaktów (bez karty sprzedawcy albo bez warunków dla marki eventu): stawka i sposób wypłaty w oknie. */
+  kind: 'partner' | 'contact';
+  partner_id: string | null;
+  contact_id: string | null;
+  key: string;
+  note: string | null;
   name: string;
   organization: string | null;
   rate: number | null;
@@ -30,25 +36,37 @@ function parseCandidates(data: unknown): SellerCandidate[] {
   if (!Array.isArray(data)) return [];
   return data
     .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object')
-    .map(row => ({
-      partner_id: String(row.partner_id ?? ''),
-      name: typeof row.name === 'string' && row.name.trim() ? row.name : 'Sprzedawca',
-      organization: typeof row.organization === 'string' && row.organization.trim() ? row.organization : null,
-      rate: typeof row.rate === 'number' ? row.rate : typeof row.rate === 'string' && row.rate !== '' ? Number(row.rate) : null,
-      payment_method: typeof row.payment_method === 'string' ? row.payment_method : null,
-      ready: row.ready === true,
-      suggestion: typeof row.suggestion === 'string' ? row.suggestion : null,
-      in_event: row.in_event === true,
-    }))
-    .filter(row => row.partner_id);
+    .map(row => {
+      const kind: SellerCandidate['kind'] = row.kind === 'contact' ? 'contact' : 'partner';
+      const partnerId = row.partner_id ? String(row.partner_id) : null;
+      const contactId = row.contact_id ? String(row.contact_id) : null;
+      return {
+        kind,
+        partner_id: partnerId,
+        contact_id: contactId,
+        key: kind === 'contact' ? `contact:${contactId ?? ''}` : `partner:${partnerId ?? ''}`,
+        note: typeof row.note === 'string' && row.note.trim() ? row.note : null,
+        name: typeof row.name === 'string' && row.name.trim() ? row.name : 'Sprzedawca',
+        organization: typeof row.organization === 'string' && row.organization.trim() ? row.organization : null,
+        rate: typeof row.rate === 'number' ? row.rate : typeof row.rate === 'string' && row.rate !== '' ? Number(row.rate) : null,
+        payment_method: typeof row.payment_method === 'string' ? row.payment_method : null,
+        ready: row.ready === true,
+        suggestion: typeof row.suggestion === 'string' ? row.suggestion : null,
+        in_event: row.in_event === true,
+      };
+    })
+    .filter(row => (row.kind === 'contact' ? row.contact_id : row.partner_id));
 }
+
+const PAYMENT_METHODS = Object.keys(COMMISSION_PAYMENT_LABELS) as CommissionPaymentMethod[];
 
 const sellerCardHref = (partnerId: string) => `/crm/salespeople?seller=${encodeURIComponent(partnerId)}&section=settings`;
 
 /**
  * „Dodaj sprzedawcę” w podsumowaniu: wybór sprzedawcy zewnętrznego (podpowiedzi: osoba kontaktowa, kontakt
  * rozliczeniowy, pracownicy klienta), stawka % od zysku z karty albo inna dla tego wydarzenia (z powodem)
- * → add_event_settlement_seller. Kwotę liczy baza.
+ * → add_event_settlement_seller. Także dowolna osoba z kontaktów (u548): stawka i sposób wypłaty → karta sprzedawcy
+ * i warunki marki eventu zakłada baza (add_event_settlement_contact_seller). Kwotę liczy baza.
  */
 export default function AddSettlementSellerDialog({
   open,
@@ -72,6 +90,7 @@ export default function AddSettlementSellerDialog({
   const [customRate, setCustomRate] = useState(false);
   const [rate, setRate] = useState('');
   const [reason, setReason] = useState('');
+  const [method, setMethod] = useState<CommissionPaymentMethod>('cash_dividend');
   const [formError, setFormError] = useState('');
   const sequence = useRef(0);
   const saving = busy === 'seller-add';
@@ -83,6 +102,7 @@ export default function AddSettlementSellerDialog({
     setCustomRate(false);
     setRate('');
     setReason('');
+    setMethod('cash_dividend');
     setFormError('');
   }, [open]);
 
@@ -91,10 +111,11 @@ export default function AddSettlementSellerDialog({
     const request = ++sequence.current;
     setLoading(true);
     const timer = window.setTimeout(async () => {
-      const { data, error } = await supabase.rpc('list_event_seller_candidates', {
-        p_event_id: eventId,
-        p_search: search.trim() || null,
-      });
+      const args = { p_event_id: eventId, p_search: search.trim() || null };
+      let reply = await supabase.rpc('list_event_seller_candidates', { ...args, p_include_contacts: true });
+      // Przed migracją z osobami z kontaktów — lista sprzedawców jak dotąd.
+      if (reply.error && isMissingRpc(reply.error)) reply = await supabase.rpc('list_event_seller_candidates', args);
+      const { data, error } = reply;
       if (request !== sequence.current) return;
       setLoading(false);
       if (error) {
@@ -117,6 +138,24 @@ export default function AddSettlementSellerDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!selected || busy) return;
+    if (selected.kind === 'contact') {
+      const contactRate = parsePercentInput(rate);
+      if (contactRate === null || contactRate <= 0) {
+        setFormError('Podaj stawkę większą od 0% (najwyżej 100%, do 0,01).');
+        return;
+      }
+      setFormError('');
+      const ok = await mutate(
+        'seller-add',
+        'add_event_settlement_contact_seller',
+        { p_event_id: eventId, p_contact_id: selected.contact_id, p_rate: contactRate, p_payment_method: method },
+        selected.partner_id
+          ? 'Sprzedawca dodany do podsumowania — stawka zapisana na jego karcie, prowizja przeliczona.'
+          : 'Sprzedawca dodany do podsumowania — utworzono kartę sprzedawcy, prowizja przeliczona.',
+      );
+      if (ok) onClose();
+      return;
+    }
     let value: number | null = null;
     if (customRate || !(Number(selected.rate) > 0)) {
       value = parsePercentInput(rate);
@@ -135,7 +174,7 @@ export default function AddSettlementSellerDialog({
       'add_event_settlement_seller',
       {
         p_event_id: eventId,
-        p_sales_partner_id: selected.partner_id,
+        p_sales_partner_id: selected.partner_id as string,
         p_rate: value,
         p_reason: value === null ? null : reason.trim(),
       },
@@ -144,7 +183,7 @@ export default function AddSettlementSellerDialog({
     if (ok) onClose();
   };
 
-  const needsRate = selected ? customRate || !(Number(selected.rate) > 0) : false;
+  const needsRate = selected ? selected.kind === 'partner' && (customRate || !(Number(selected.rate) > 0)) : false;
 
   return (
     <EventStepDialog
@@ -167,7 +206,7 @@ export default function AddSettlementSellerDialog({
               data-autofocus
               value={search}
               onChange={event => setSearch(event.target.value)}
-              placeholder="Imię, nazwisko albo hotel / agencja…"
+              placeholder="Imię, nazwisko albo firma — sprzedawcy i kontakty…"
               className={`${settlementInputClass} pl-9`}
             />
           </div>
@@ -187,15 +226,16 @@ export default function AddSettlementSellerDialog({
           ) : candidates.length === 0 && !listError ? (
             <p className="py-6 text-center text-sm text-[#e5e4e2]/45">
               {search.trim()
-                ? 'Brak aktywnych sprzedawców pasujących do wyszukiwania.'
-                : 'Nikt z osób związanych z eventem nie jest sprzedawcą. Wyszukaj sprzedawcę albo mianuj kontakt sprzedawcą na jego karcie.'}
+                ? 'Brak sprzedawców ani osób w kontaktach pasujących do wyszukiwania.'
+                : 'Brak podpowiedzi dla tego eventu — wyszukaj sprzedawcę albo osobę z kontaktów.'}
             </p>
           ) : (
             <ul className="max-h-[50dvh] space-y-1.5 overflow-y-auto" aria-busy={loading}>
               {candidates.map(candidate => {
                 const disabled = candidate.in_event || !candidate.ready;
+                const contact = candidate.kind === 'contact';
                 return (
-                  <li key={candidate.partner_id} className="rounded-lg bg-white/[0.03]">
+                  <li key={candidate.key} className="rounded-lg bg-white/[0.03]">
                     <button
                       type="button"
                       disabled={disabled}
@@ -203,6 +243,7 @@ export default function AddSettlementSellerDialog({
                         setSelected(candidate);
                         setCustomRate(false);
                         setRate(candidate.rate != null ? String(candidate.rate).replace('.', ',') : '');
+                        setMethod('cash_dividend');
                         setFormError('');
                       }}
                       className="w-full rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-white/[0.07] disabled:cursor-not-allowed disabled:hover:bg-transparent"
@@ -222,6 +263,10 @@ export default function AddSettlementSellerDialog({
                         <div className="shrink-0 text-right text-xs">
                           {candidate.in_event ? (
                             <p className="text-[#e5e4e2]/50">Już w podsumowaniu</p>
+                          ) : contact ? (
+                            <p className={candidate.ready ? 'text-[#e5e4e2]/55' : 'text-amber-200/85'}>
+                              {candidate.ready ? (candidate.partner_id ? 'Sprzedawca' : 'Z kontaktów') : 'Karta nieaktywna'}
+                            </p>
                           ) : candidate.ready ? (
                             <>
                               <p className="text-sm tabular-nums text-[#e5e4e2]">
@@ -237,7 +282,20 @@ export default function AddSettlementSellerDialog({
                         </div>
                       </div>
                     </button>
-                    {!candidate.ready && !candidate.in_event && (
+                    {contact && candidate.note && !candidate.in_event && (
+                      <p className="px-3 pb-2.5 text-xs text-[#e5e4e2]/50">
+                        {candidate.note}
+                        {!candidate.ready && candidate.partner_id && (
+                          <>
+                            {' — '}
+                            <Link href={sellerCardHref(candidate.partner_id)} className="text-[#d3bb73] underline">
+                              karta sprzedawcy
+                            </Link>
+                          </>
+                        )}
+                      </p>
+                    )}
+                    {!contact && !candidate.ready && !candidate.in_event && candidate.partner_id && (
                       <p className="px-3 pb-2.5 text-xs text-[#e5e4e2]/50">
                         Ustaw % od zysku na{' '}
                         <Link href={sellerCardHref(candidate.partner_id)} className="text-[#d3bb73] underline">
@@ -274,11 +332,46 @@ export default function AddSettlementSellerDialog({
               {selected.organization && <span className="text-[#e5e4e2]/50"> · {selected.organization}</span>}
             </p>
             <p className="mt-0.5 text-xs text-[#e5e4e2]/55">
-              {Number(selected.rate) > 0 ? `Karta sprzedawcy: ${formatPercent(selected.rate)} od zysku` : 'Karta sprzedawcy: stawka 0%'}
-              {selected.payment_method ? ` · ${COMMISSION_PAYMENT_LABELS[selected.payment_method] ?? selected.payment_method}` : ''}
+              {selected.kind === 'contact'
+                ? selected.partner_id
+                  ? 'Stawka i sposób wypłaty trafią na kartę sprzedawcy dla marki eventu.'
+                  : 'Z kontaktów — powstanie karta sprzedawcy (bez portalu) z tą stawką dla marki eventu.'
+                : `${Number(selected.rate) > 0 ? `Karta sprzedawcy: ${formatPercent(selected.rate)} od zysku` : 'Karta sprzedawcy: stawka 0%'}${
+                    selected.payment_method ? ` · ${COMMISSION_PAYMENT_LABELS[selected.payment_method] ?? selected.payment_method}` : ''}`}
             </p>
           </div>
-          {Number(selected.rate) > 0 && (
+          {selected.kind === 'contact' && (
+            <div className="grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
+              <label className="block text-sm text-[#e5e4e2]/70">
+                Stawka (% od zysku) <span className="text-[#d3bb73]">*</span>
+                <input
+                  data-autofocus
+                  inputMode="decimal"
+                  value={rate}
+                  disabled={saving}
+                  onChange={event => setRate(event.target.value)}
+                  placeholder="np. 10"
+                  className={`${settlementInputClass} mt-1`}
+                />
+              </label>
+              <label className="block text-sm text-[#e5e4e2]/70">
+                Sposób wypłaty
+                <select
+                  value={method}
+                  disabled={saving}
+                  onChange={event => setMethod(event.target.value as CommissionPaymentMethod)}
+                  className={`${settlementInputClass} mt-1`}
+                >
+                  {PAYMENT_METHODS.map(value => (
+                    <option key={value} value={value}>
+                      {COMMISSION_PAYMENT_LABELS[value]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+          {selected.kind === 'partner' && Number(selected.rate) > 0 && (
             <label htmlFor={`${id}-custom`} className="flex cursor-pointer items-start gap-3 rounded-lg bg-white/[0.04] px-3 py-2.5">
               <input
                 id={`${id}-custom`}
@@ -330,7 +423,7 @@ export default function AddSettlementSellerDialog({
             <button type="button" disabled={saving} onClick={close} className={secondaryButtonClass}>
               Anuluj
             </button>
-            <button type="submit" disabled={Boolean(busy)} className={primaryButtonClass} data-autofocus={needsRate ? undefined : true}>
+            <button type="submit" disabled={Boolean(busy)} className={primaryButtonClass} data-autofocus={needsRate || selected.kind === 'contact' ? undefined : true}>
               {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
               Dodaj sprzedawcę
             </button>

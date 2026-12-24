@@ -2151,9 +2151,13 @@ private struct SettlementTimeEntriesReply: Decodable {
 
 private struct SellerCandidates: Decodable {
     struct Candidate: Decodable, Identifiable, Hashable {
-        var partnerId: String; var name: String; var organization: String?; var rate: Double?; var paymentMethod: String?
+        var partnerId: String?; var name: String; var organization: String?; var rate: Double?; var paymentMethod: String?
         var ready: Bool; var suggestion: String?; var inEvent: Bool
-        var id: String { partnerId }
+        /// `contact` — osoba z kontaktów (bez karty sprzedawcy albo bez warunków dla marki eventu): stawka i sposób wypłaty
+        /// w oknie, kartę sprzedawcy i warunki marki zakłada baza (`add_event_settlement_contact_seller`, u548).
+        var kind: String?; var contactId: String?; var note: String?
+        var isContact: Bool { kind == "contact" }
+        var id: String { isContact ? "contact:" + (contactId ?? "") : "partner:" + (partnerId ?? "") }
     }
     var error: String?
     var candidates: [Candidate]
@@ -2173,8 +2177,10 @@ private struct SellerCandidates: Decodable {
     @State private var customRate = false
     @State private var rate = ""
     @State private var reason = ""
+    @State private var method = "cash_dividend"
     @State private var error = ""
     @State private var saving = false
+    private static let paymentMethods = ["cash_dividend", "invoice", "payroll", "other"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2189,7 +2195,8 @@ private struct SellerCandidates: Decodable {
             if !search.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
             guard !Task.isCancelled else { return }
             loading = true
-            let reply = try? await store.tabQuery(eventID, "summary", "sellers", ["search": search], as: SellerCandidates.self)
+            // `contacts=1` — także osoby z kontaktów (serwer od u548; starszy serwer odpowiada samą listą sprzedawców).
+            let reply = try? await store.tabQuery(eventID, "summary", "sellers", ["search": search, "contacts": "1"], as: SellerCandidates.self)
             guard !Task.isCancelled else { return }
             loading = false
             candidates = reply?.candidates ?? []
@@ -2199,7 +2206,7 @@ private struct SellerCandidates: Decodable {
 
     private var picker: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Imię, nazwisko albo hotel / agencja…", text: $search).textFieldStyle(.roundedBorder)
+            TextField("Imię, nazwisko albo firma — sprzedawcy i kontakty…", text: $search).textFieldStyle(.roundedBorder)
             if search.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text("Podpowiedzi: osoba kontaktowa, kontakt rozliczeniowy i pracownicy klienta tego eventu.").font(.caption).foregroundStyle(.secondary)
             }
@@ -2208,8 +2215,8 @@ private struct SellerCandidates: Decodable {
                 ProgressView("Szukam sprzedawców…")
             } else if candidates.isEmpty && listError.isEmpty {
                 Text(search.trimmingCharacters(in: .whitespaces).isEmpty
-                     ? "Nikt z osób związanych z eventem nie jest sprzedawcą. Wyszukaj sprzedawcę albo mianuj kontakt sprzedawcą na jego karcie."
-                     : "Brak aktywnych sprzedawców pasujących do wyszukiwania.").font(.callout).foregroundStyle(.secondary)
+                     ? "Brak podpowiedzi dla tego eventu — wyszukaj sprzedawcę albo osobę z kontaktów."
+                     : "Brak sprzedawców ani osób w kontaktach pasujących do wyszukiwania.").font(.callout).foregroundStyle(.secondary)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
@@ -2231,6 +2238,7 @@ private struct SellerCandidates: Decodable {
                 selected = candidate
                 customRate = false
                 rate = SettlementText.percentField(candidate.rate)
+                method = "cash_dividend"
                 error = ""
             } label: {
                 HStack(alignment: .top) {
@@ -2241,7 +2249,10 @@ private struct SellerCandidates: Decodable {
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         if candidate.inEvent { Text("Już w podsumowaniu").font(.caption).foregroundStyle(.secondary) }
-                        else if candidate.ready {
+                        else if candidate.isContact {
+                            Text(candidate.ready ? (candidate.partnerId == nil ? "Z kontaktów" : "Sprzedawca") : "Karta nieaktywna").font(.caption)
+                                .foregroundStyle(candidate.ready ? Color.secondary : CrmTheme.rgb(0xfcd34d))
+                        } else if candidate.ready {
                             Text(rateText).font(.caption)
                             if let method = candidate.paymentMethod { Text(SettlementText.payments[method] ?? method).font(.caption2).foregroundStyle(.secondary) }
                         } else {
@@ -2253,10 +2264,18 @@ private struct SellerCandidates: Decodable {
             }
             .buttonStyle(.plain).disabled(blocked)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
-            if !candidate.ready && !candidate.inEvent {
+            if candidate.isContact, let note = candidate.note, !candidate.inEvent {
+                HStack(spacing: 4) {
+                    Text(note).font(.caption)
+                    if !candidate.ready, let partnerID = candidate.partnerId {
+                        Button("karta sprzedawcy") { state.openCRM("/crm/salespeople?seller=\(partnerID)&section=settings") }.buttonStyle(.link).linkCursor().font(.caption)
+                    }
+                }
+                .foregroundStyle(.secondary)
+            } else if !candidate.ready && !candidate.inEvent, let partnerID = candidate.partnerId {
                 HStack(spacing: 4) {
                     Text("Ustaw % od zysku na").font(.caption)
-                    Button("karcie sprzedawcy") { state.openCRM("/crm/salespeople?seller=\(candidate.partnerId)&section=settings") }.buttonStyle(.link).linkCursor().font(.caption)
+                    Button("karcie sprzedawcy") { state.openCRM("/crm/salespeople?seller=\(partnerID)&section=settings") }.buttonStyle(.link).linkCursor().font(.caption)
                     Text(", potem wróć tutaj.").font(.caption)
                 }
                 .foregroundStyle(.secondary)
@@ -2266,13 +2285,24 @@ private struct SellerCandidates: Decodable {
 
     private func form(_ candidate: SellerCandidates.Candidate) -> some View {
         let hasCardRate = (candidate.rate ?? 0) > 0
-        let needsRate = customRate || !hasCardRate
+        let needsRate = !candidate.isContact && (customRate || !hasCardRate)
         let card: String = hasCardRate ? "Karta sprzedawcy: " + SettlementText.percent(candidate.rate) + " od zysku" : "Karta sprzedawcy: stawka 0%"
+        let contactText = candidate.partnerId == nil
+            ? "Z kontaktów — powstanie karta sprzedawcy (bez portalu) z tą stawką dla marki eventu."
+            : "Stawka i sposób wypłaty trafią na kartę sprzedawcy dla marki eventu."
         return VStack(alignment: .leading, spacing: 10) {
             Button { selected = nil } label: { Label("Wybierz innego sprzedawcę", systemImage: "arrow.left") }.buttonStyle(.link).linkCursor()
             Text(candidate.name + (candidate.organization.map { " · " + $0 } ?? "")).font(.headline)
-            Text(card + (candidate.paymentMethod.map { " · " + (SettlementText.payments[$0] ?? $0) } ?? "")).font(.callout).foregroundStyle(.secondary)
-            if hasCardRate {
+            Text(candidate.isContact ? contactText : card + (candidate.paymentMethod.map { " · " + (SettlementText.payments[$0] ?? $0) } ?? ""))
+                .font(.callout).foregroundStyle(.secondary)
+            if candidate.isContact {
+                TextField("Stawka (% od zysku) *, np. 10", text: $rate).textFieldStyle(.roundedBorder).frame(width: 220)
+                Picker("Sposób wypłaty", selection: $method) {
+                    ForEach(Self.paymentMethods, id: \.self) { value in Text(SettlementText.payments[value] ?? value).tag(value) }
+                }
+                .frame(width: 360)
+            }
+            if !candidate.isContact && hasCardRate {
                 Toggle(isOn: $customRate) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Inna stawka dla tego eventu")
@@ -2295,6 +2325,20 @@ private struct SellerCandidates: Decodable {
     }
 
     private func submit(_ candidate: SellerCandidates.Candidate, _ needsRate: Bool) async {
+        if candidate.isContact {
+            guard let contactID = candidate.contactId else { return }
+            guard let parsed = SettlementText.percentInput(rate), parsed > 0 else { error = "Podaj stawkę większą od 0% (najwyżej 100%, do 0,01)."; return }
+            error = ""
+            saving = true
+            defer { saving = false }
+            let params: [String: JSONValue] = ["p_contact_id": .string(contactID), "p_rate": .number(parsed), "p_payment_method": .string(method)]
+            let success = candidate.partnerId == nil
+                ? "Sprzedawca dodany do podsumowania — utworzono kartę sprzedawcy, prowizja przeliczona."
+                : "Sprzedawca dodany do podsumowania — stawka zapisana na jego karcie, prowizja przeliczona."
+            if await mutate("seller-add", "add_event_settlement_contact_seller", params, success) { dismiss() }
+            return
+        }
+        guard let partnerID = candidate.partnerId else { return }
         var value: Double?
         if needsRate {
             guard let parsed = SettlementText.percentInput(rate), parsed > 0 else { error = "Podaj stawkę większą od 0% (najwyżej 100%, do 0,01)."; return }
@@ -2305,7 +2349,7 @@ private struct SellerCandidates: Decodable {
         saving = true
         defer { saving = false }
         let params: [String: JSONValue] = [
-            "p_sales_partner_id": .string(candidate.partnerId), "p_rate": value.map { JSONValue.number($0) } ?? JSONValue.null,
+            "p_sales_partner_id": .string(partnerID), "p_rate": value.map { JSONValue.number($0) } ?? JSONValue.null,
             "p_reason": value == nil ? JSONValue.null : JSONValue.string(reason.trimmingCharacters(in: .whitespacesAndNewlines)),
         ]
         if await mutate("seller-add", "add_event_settlement_seller", params, "Sprzedawca dodany do podsumowania — prowizja przeliczona.") { dismiss() }
