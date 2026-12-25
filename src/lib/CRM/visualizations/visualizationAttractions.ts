@@ -14,8 +14,9 @@
  * - Żetony (karta „Żetony i karty do gry”, tylko w widoku): kasetka krupiera z 10 rzędami żetonów, przy blackjacku but na karty,
  *   przy ruletce stosy żetonów.
  * - Fotolustro (karta bez wymiarów — 80 × 50 × 165 cm, ze zdjęć): czarna skrzynia z aluminiowymi krawędziami i uchwytami,
- *   przód pochylony o 10° — srebrna rama 7 cm z lustrem; obok lampa błyskowa (Quadralite Move X 200, 34 × 11,4 × 21,9 cm)
- *   z czaszą 41,5 × 17 cm z białym dyfuzorem na statywie, skierowana na miejsce przed lustrem.
+ *   przód pochylony o 10° — srebrna rama 7 cm z lustrem; na wierzchu skrzyni (od u561 — jak na zdjęciu karty, zamiast statywu)
+ *   lampa błyskowa (Quadralite Move X 200, 34 × 11,4 × 21,9 cm) z czaszą 41,5 × 17 cm z białym dyfuzorem na krótkiej sztycy
+ *   z płytką, 12 cm od boku skrzyni (strona z ustawień), skierowana na miejsce przed lustrem.
  * - Ścianka dmuchana (karta Budka4u 300 × 230 × 23 cm): poduszki 17 × 11 na łuku (wklęsła do przodu, głębokość łuku z ustawień)
  *   między wałkami po bokach.
  * Wymiary z karty w granicach `ATTRACTION.limits`; bez wymiarów — z typowych wyżej. Te same liczby: `mavinci_cad/attractions.py`
@@ -70,7 +71,14 @@ export const ATTRACTION = {
   hotCasino: { width: 2, depth: 1, height: 0.78, top: 0.045, border: 0.09, leg: 0.08 },
   texas: { diameter: 1.2, height: 0.78, rail: 0.14, tube: 0.0125, dots: '#e3c84a' },
   mirror: { width: 0.8, depth: 0.5, height: 1.65, tilt: 10, frame: 0.07, slab: 0.03, edge: 0.012, body: '#1a1a1c', trim: '#b9bcc0', frameColor: '#9ea2a6', glass: '#20262e' },
-  lamp: { height: { min: 1.2, max: 3, default: 1.9 }, offset: 0.5, legs: 0.42, head: [0.34, 0.114, 0.219] as V3, dish: { diameter: 0.415, depth: 0.17 }, black: '#1a1a1a', diffuser: '#f4f4f2' },
+  /**
+   * Lampa na wierzchu skrzyni: oś sztycy 12 cm od boku, w połowie wierzchu (od tyłu do ramy lustra); środek głowicy 24 cm nad
+   * wierzchem; płytka 8 × 8 × 0,8 cm, sztyca Ø 32 mm, kołnierz pod głowicą.
+   */
+  lamp: {
+    mount: { inset: 0.12, raise: 0.24, plate: 0.08, plateH: 0.008, post: 0.016 }, head: [0.34, 0.114, 0.219] as V3, dish: { diameter: 0.415, depth: 0.17 },
+    black: '#1a1a1a', diffuser: '#f4f4f2',
+  },
   wall: { width: 3, height: 2.3, thickness: 0.23, curve: { min: 0, max: 1.2, default: 0.6 }, cols: 17, rows: 11, color: '#c9cdd2' },
 } as const;
 
@@ -90,10 +98,9 @@ export interface AttractionSpec {
   wheel: boolean;
   wheelD: number;
   chips: boolean;
-  /** Fotolustro: lampa z czaszą, strona (patrząc na lustro), wysokość środka lampy. */
+  /** Fotolustro: lampa z czaszą na wierzchu skrzyni, strona (patrząc na lustro). */
   lamp: boolean;
   side: LampSide;
-  lampHeight: number;
   /** Ścianka: głębokość łuku osi ścianki [m]. */
   curve: number;
 }
@@ -175,7 +182,6 @@ export function attractionOf(item: Pick<SceneItem, 'params'>, card?: (Pick<Scene
     chips: isGameTable(type) && p.chips !== false,
     lamp: type === 'mirror' && p.lamp !== false,
     side: p.side === 'right' ? 'right' : 'left',
-    lampHeight: clamp(num(p.lamp_height) ?? A.lamp.height.default, A.lamp.height.min, A.lamp.height.max),
     curve,
   };
 }
@@ -192,22 +198,39 @@ export function attractionCards(item: Pick<SceneItem, 'kind' | 'params'>): strin
   return ids;
 }
 
-/** Środek statywu lampy przy fotolustrze (x, y) — z boku skrzyni, po stronie z ustawień (z lewej patrząc na lustro: −y). */
-export function lampSpot(spec: Pick<AttractionSpec, 'w' | 'side'>): P2 {
-  return [-0.05, (spec.side === 'left' ? -1 : 1) * (spec.w / 2 + ATTRACTION.lamp.offset)];
+/** Pochylenie przodu skrzyni fotolustra (tangens) i przednia krawędź wierzchu (x). */
+function mirrorTop(spec: Pick<AttractionSpec, 'd' | 'h'>) {
+  const tan = Math.min(Math.tan((ATTRACTION.mirror.tilt * Math.PI) / 180), (spec.d - 0.1) / spec.h);
+  return { tan, xt: spec.d / 2 - spec.h * tan };
+}
+
+/**
+ * Oś sztycy lampy na wierzchu fotolustra (x, y): w połowie wierzchu (od tyłu skrzyni do ramy lustra), 12 cm od boku po stronie
+ * z ustawień (z lewej patrząc na lustro: −y).
+ */
+export function lampSpot(spec: Pick<AttractionSpec, 'w' | 'd' | 'h' | 'side'>): P2 {
+  const { xt } = mirrorTop(spec);
+  return [(-spec.d / 2 + xt) / 2, (spec.side === 'left' ? -1 : 1) * (spec.w / 2 - ATTRACTION.lamp.mount.inset)];
 }
 
 /** Lampa fotolustra: środek głowicy, kierunek świecenia (na miejsce 1,2 m przed skrzynią, 1,4 m nad podłogą), bok i góra głowicy. */
-function lampAim(spec: Pick<AttractionSpec, 'w' | 'd' | 'side' | 'lampHeight'>) {
+function lampAim(spec: Pick<AttractionSpec, 'w' | 'd' | 'h' | 'side'>) {
   const [lx, ly] = lampSpot(spec);
-  const head: V3 = [lx, ly, spec.lampHeight];
+  const head: V3 = [lx, ly, spec.h + ATTRACTION.lamp.mount.raise];
   const a = unit(sub3([spec.d / 2 + 1.2, 0, 1.4], head));
   const sd = unit(cross(a, [0, 0, 1]));
   return { head, a, sd, up: cross(sd, a) };
 }
 
+/** Środek obręczy czaszy lampy fotolustra i jej promień. */
+function lampDish(spec: Pick<AttractionSpec, 'w' | 'd' | 'h' | 'side'>): { rim: V3; r: number } {
+  const P = ATTRACTION.lamp;
+  const { head, a } = lampAim(spec);
+  return { rim: add(head, scale(a, P.head[0] / 2 + 0.03 + P.dish.depth)), r: P.dish.diameter / 2 };
+}
+
 /** Wierzch lampy fotolustra: obręcz czaszy, uchwyt albo głowica (pochylone w stronę miejsca przed lustrem). */
-function lampTop(spec: Pick<AttractionSpec, 'w' | 'd' | 'side' | 'lampHeight'>): number {
+function lampTop(spec: Pick<AttractionSpec, 'w' | 'd' | 'h' | 'side'>): number {
   const P = ATTRACTION.lamp;
   const { head, a, up } = lampAim(spec);
   const [hl, , hh] = P.head;
@@ -217,7 +240,7 @@ function lampTop(spec: Pick<AttractionSpec, 'w' | 'd' | 'side' | 'lampHeight'>):
   return Math.max(dish, handle, body);
 }
 
-/** Obrys atrakcji w układzie elementu (z lampą fotolustra i łukiem ścianki). */
+/** Obrys atrakcji w układzie elementu (z czaszą lampy na fotolustrze i łukiem ścianki). */
 export function attractionFootprint(spec: AttractionSpec): { x0: number; x1: number; y0: number; y1: number } {
   let x0 = -spec.d / 2;
   let x1 = spec.d / 2;
@@ -226,9 +249,9 @@ export function attractionFootprint(spec: AttractionSpec): { x0: number; x1: num
   if (spec.type === 'mirror') {
     x1 += ATTRACTION.mirror.slab;
     if (spec.lamp) {
-      const [lx, ly] = lampSpot(spec);
-      const r = ATTRACTION.lamp.legs;
-      x0 = Math.min(x0, lx - r); x1 = Math.max(x1, lx + r); y0 = Math.min(y0, ly - r); y1 = Math.max(y1, ly + r);
+      // Czasza wystaje przed wierzch i za bok skrzyni — obrys z obręczy (z zapasem promienia).
+      const { rim, r } = lampDish(spec);
+      x1 = Math.max(x1, rim[0] + r); y0 = Math.min(y0, rim[1] - r); y1 = Math.max(y1, rim[1] + r);
     }
   }
   if (spec.type === 'wall') {
@@ -625,9 +648,8 @@ function mirrorBooth(parts: Pieces, s: AttractionSpec) {
   const W = s.w;
   const D = s.d;
   const H = s.h;
-  const tan = Math.min(Math.tan((M.tilt * Math.PI) / 180), (D - 0.1) / H);
+  const { tan, xt } = mirrorTop(s);
   const tilt = Math.atan(tan);
-  const xt = D / 2 - H * tan;
   // Skrzynia: tył pionowy, przód pochylony.
   const body = parts.of(M.body);
   const side: P2[] = [[-D / 2, 0], [D / 2, 0], [xt, H], [-D / 2, H]];
@@ -666,23 +688,18 @@ function mirrorBooth(parts: Pieces, s: AttractionSpec) {
   if (s.lamp) lamp(parts, s);
 }
 
-/** Lampa błyskowa z czaszą na statywie obok fotolustra, skierowana na miejsce przed lustrem (1,2 m przed skrzynią, 1,4 m). */
+/**
+ * Lampa błyskowa z czaszą na wierzchu fotolustra (jak na zdjęciu karty): płytka i krótka sztyca na wierzchu skrzyni, kołnierz,
+ * głowica skierowana na miejsce przed lustrem (1,2 m przed skrzynią, 1,4 m nad podłogą).
+ */
 function lamp(parts: Pieces, s: AttractionSpec) {
   const P = ATTRACTION.lamp;
+  const K = P.mount;
   const [lx, ly] = lampSpot(s);
-  const H = s.lampHeight;
+  const H = s.h + K.raise;
   const black = parts.of(P.black);
-  const sgn = s.side === 'left' ? -1 : 1;
-  // Statyw: trzy nogi z piasty, kolumna w dwóch odcinkach.
-  black.frustum([lx, ly, 0.5], [lx, ly, 0.62], 0.025, 0.025, 12);
-  for (let i = 0; i < 3; i++) {
-    const a = (sgn * Math.PI) / 2 + (2 * Math.PI * i) / 3;
-    const foot: V3 = [lx + P.legs * Math.cos(a), ly + P.legs * Math.sin(a), 0.01];
-    black.frustum([lx, ly, 0.55], foot, 0.011, 0.011, 8, false);
-    black.frustum([foot[0], foot[1], 0], [foot[0], foot[1], 0.02], 0.015, 0.015, 8);
-  }
-  black.frustum([lx, ly, 0.62], [lx, ly, 1.1], 0.016, 0.016, 12, false);
-  black.frustum([lx, ly, 1.1], [lx, ly, H - 0.13], 0.012, 0.012, 12, false);
+  black.box(lx - K.plate / 2, lx + K.plate / 2, ly - K.plate / 2, ly + K.plate / 2, s.h, s.h + K.plateH);
+  black.frustum([lx, ly, s.h + K.plateH], [lx, ly, H - 0.13], K.post, K.post, 12, false);
   black.frustum([lx, ly, H - 0.13], [lx, ly, H - 0.105], 0.02, 0.02, 12);
   // Głowica (34 × 11,4 × 21,9 cm) z uchwytem, mocowanie i czasza z dyfuzorem.
   const { head, a, sd, up } = lampAim(s);
@@ -769,7 +786,7 @@ function inflatableWall(parts: Pieces, s: AttractionSpec) {
 /** Bryła atrakcji (u477): części według koloru, klucz z rodzaju, wymiarów i ustawień. */
 export function attractionMeshes(spec: AttractionSpec): MeyerMesh[] {
   const id = `attraction:${spec.type}:${mm(spec.w)}:${mm(spec.d)}:${mm(spec.h)}:${spec.color}:${spec.wheel ? 1 : 0}:${mm(spec.wheelD)}:${spec.chips ? 1 : 0}`
-    + `:${spec.lamp ? 1 : 0}:${spec.side}:${mm(spec.lampHeight)}:${mm(spec.curve)}`;
+    + `:${spec.lamp ? 1 : 0}:${spec.side}:${mm(spec.curve)}`;
   return cached(id, () => {
     const parts = new Pieces(`prop:${id}`);
     if (spec.type === 'roulette') rouletteTable(parts, spec);

@@ -838,8 +838,9 @@ W aplikacji na Maca pola liczb mają strzałki góra / dół obok pola (natywny 
 - **Fotolustro**:
   - czarna skrzynia z aluminiowymi krawędziami i uchwytami;
   - przód pochylony o 10° ze srebrną ramą i lustrem;
-  - obok lampa błyskowa Quadralite Move X 200 z czaszą 41,5 cm na statywie, skierowana na miejsce przed lustrem.
-  W panelu: „Lampa z czaszą”, strona (z lewej albo z prawej patrząc na lustro) i wysokość lampy. Lampa i czasza liczą się na liście sprzętu.
+  - na wierzchu skrzyni lampa błyskowa Quadralite Move X 200 z czaszą 41,5 cm na krótkiej sztycy, skierowana na miejsce przed lustrem
+    (od u561 jak na zdjęciu karty; wcześniej statyw obok skrzyni).
+  W panelu: „Lampa z czaszą” i „Lampa na skrzyni” (przy lewym albo prawym boku patrząc na lustro). Lampa i czasza liczą się na liście sprzętu.
 - **Ścianka dmuchana** (karta 300 × 230 × 23 cm):
   - pikowany panel 17 × 11 poduszek między wałkami po bokach;
   - łuk wklęsły do przodu; „Głębokość łuku” 0–1,2 m, domyślnie 0,6 m (oszacowane ze zdjęcia);
@@ -1360,3 +1361,31 @@ Układ wzdłuż blatu (`buffetLayout`): ekspres, szklanki, bemary, patery — w 
   lista sprzętu, `cadScene`), `DjDeskPanel` w `VisualizationEditor.tsx`; Mac: `VisualizationDjDesk.swift` (`SceneDjDesk`),
   `SceneStructures.rp8000`, `djDeskTools`, `loadGearCards`; cad-service: `dj_desk.py`, `structures.rp8000_parts`, test
   `test_dj_gravity_desk`. Siatki CRM ↔ wizualizator zgodne (5 ustawień, wszystkie części); stanowisko „na jednej nodze” bez zmian.
+
+## Fotolustro: lampa na skrzyni; zapis wizualizacji z postępem, ponawianiem i dziennikiem (u561)
+
+- **Lampa fotolustra** (jak na zdjęciu karty „Fotolustro”): Quadralite Move X 200 z czaszą 41,5 cm stoi na wierzchu skrzyni, nie na
+  statywie obok. Płytka 8 × 8 cm i sztyca Ø 32 mm, oś 12 cm od boku w połowie wierzchu (od tyłu skrzyni do ramy lustra), środek
+  głowicy 24 cm nad wierzchem; głowica skierowana na miejsce 1,2 m przed lustrem, 1,4 m nad podłogą (czasza wystaje za bok skrzyni —
+  obrys elementu ją obejmuje). Panel (CRM, Mac): „Lampa z czaszą” i „Lampa na skrzyni” — przy lewym albo prawym boku patrząc na
+  lustro. Pole „Wysokość lampy” usunięte; `lamp_height` ze starszych scen jest pomijane (przy zmianie strony — czyszczone).
+  Kod: `lampSpot`, `lampDish`, `lamp` w `visualizationAttractions.ts`, `VisualizationAttractions.swift` (`lampMount`) i
+  `attractions.py`; siatki CRM ↔ wizualizator zgodne (5 ustawień fotolustra), test `test_attractions`.
+- **Dlaczego zapis „trwał i kończył się błędem”** (dzienniki bazy 25.12): zapisy sceny docierały do bazy w ułamku sekundy (13–19 KB),
+  grafiki ekranów (PNG 2,6–4,2 MB) też. Po każdym zapisie odświeżenie widoków usuwało stare przeliczenia przez `list` z magazynu —
+  ten sprawdza zasady dostępu dla każdego pliku w zasobniku i przy ~2,4 tys. plików kończył się limitem czasu bazy (544 po 30 s).
+  Stare przeliczenia nigdy się nie usuwały (~4,5 GB), a serwer CRM był w tym czasie zajęty przeliczeniem — zapis w trakcie mógł nie
+  doczekać odpowiedzi w aplikacji, choć trafiał do bazy.
+- **Serwer CRM**: migracja `20261225220000_visualization_storage_files.sql` — funkcja `visualization_storage_files(id)` (jedno
+  sprawdzenie prawa zapisu, ścieżki z folderu wizualizacji, porcjami po 1000); usuwanie starych przeliczeń porcjami po 100 przez API
+  magazynu; sprawdzenie, czy wideo jest już w magazynie — tą samą funkcją. Bez migracji — jak dotąd (`list`). Stare przeliczenia
+  danej wizualizacji znikają przy jej następnym przeliczeniu. Ponowiony zapis tej samej sceny (pierwsze zapytanie doszło, odpowiedź
+  nie) — potwierdzenie z aktualną wersją (`repeated`), nie konflikt; inna scena w międzyczasie — konflikt jak dotąd.
+- **Mac — okno oczekiwania**: przy zapisie sceny i wgrywaniu grafiki pasek postępu wysyłania z procentem i rozmiarem, potem „czekam
+  na potwierdzenie serwera…”; po 5 s czas oczekiwania (każde okno oczekiwania w aplikacji). Zerwane połączenie, limit czasu (90 s)
+  albo błąd bramy (502–504, 520–524) — do 3 prób, przerwy 2 s i 5 s („… — ponawiam za 2 s (próba 2 z 3)”). Błąd — przyczyna
+  (komunikat serwera, kod odpowiedzi albo brak połączenia), liczba prób, rozmiar i czas; przycisk „Pokaż dziennik”.
+- **Dziennik na Macu**: `~/Library/Logs/Mavinci/wizualizacje.log` (wiersze JSON, ostatnie ~1 MB) — zapisy (wersja, rozmiar, próby,
+  czas, powtórzony), ponowienia i błędy, konflikty, grafiki, przeliczenia po zapisie i „Przelicz”. Bez treści sceny i bez danych
+  logowania. Kod: `VisualizationLog.swift`, `retrying`, `postTracked` w `VisualizationsStore.swift`, `NativeAPI.post(…, progress:)`
+  i `UploadProgress` w `NativeStore.swift`, `PendingOverlay(progress:detail:)` w `Feedback.swift`.

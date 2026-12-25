@@ -1931,17 +1931,15 @@ struct VisualizationItemPanel: View {
                 }))
                 .disabled(!store.canEdit)
                 if spec.lamp {
-                    Picker("Lampa", selection: Binding(get: { spec.side }, set: { side in
-                        store.update(item.id) { $0.params["side"] = side == .left ? nil : .text(side.rawValue) }
+                    Picker("Lampa na skrzyni", selection: Binding(get: { spec.side }, set: { side in
+                        store.update(item.id) {
+                            $0.params["side"] = side == .left ? nil : .text(side.rawValue)
+                            $0.params["lamp_height"] = nil
+                        }
                     })) {
                         ForEach(A.LampSide.allCases) { Text($0.label).tag($0) }
                     }
                     .disabled(!store.canEdit)
-                    field("Wysokość lampy [m]", Binding(get: { spec.lampHeight }, set: { v in
-                        guard v.isFinite else { return }
-                        let h = (Swift.min(A.lampHeights.upperBound, Swift.max(A.lampHeights.lowerBound, v)) * 100).rounded() / 100
-                        store.update(item.id) { $0.params["lamp_height"] = h == A.lampHeightDefault ? nil : .number(h) }
-                    }), step: 0.05)
                 }
             }
             if spec.kind == .wall {

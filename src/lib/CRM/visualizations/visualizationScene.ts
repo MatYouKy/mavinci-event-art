@@ -3500,7 +3500,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
     }
     if (kind === 'attraction') {
       // Atrakcje (u477): rodzaj, kolor sukna / ścianki, koło na stole (karta, średnica), żetony, lampa fotolustra (karty lampy
-      // i czaszy, strona, wysokość), łuk ścianki.
+      // i czaszy, strona lampy na skrzyni), łuk ścianki.
       const A = ATTRACTION;
       const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
       if (given('type')) {
@@ -3522,8 +3522,8 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         params.side = String(source.side);
       }
       const limits: [string, string, { min: number; max: number }][] = [
-        ['wheel_d', 'średnica koła', { min: A.wheel.min, max: A.wheel.max }], ['lamp_height', 'wysokość lampy', A.lamp.height],
-        ['curve', 'głębokość łuku', A.wall.curve],
+        // Wysokość lampy fotolustra (`lamp_height`, statyw) — od u561 lampa stoi na skrzyni: wartość ze starszych scen pomijana.
+        ['wheel_d', 'średnica koła', { min: A.wheel.min, max: A.wheel.max }], ['curve', 'głębokość łuku', A.wall.curve],
       ];
       for (const [key, label, range] of limits) {
         if (!given(key)) continue;
@@ -4352,7 +4352,7 @@ export function cadScene(
         const a = attractionOf(item, entry);
         Object.assign(params, {
           type: a.type, w: round(a.w, 4), d: round(a.d, 4), h: round(a.h, 4), color: a.color, wheel: a.wheel, wheel_d: round(a.wheelD, 4), chips: a.chips,
-          lamp: a.lamp, side: a.side, lamp_height: round(a.lampHeight, 4), curve: round(a.curve, 4),
+          lamp: a.lamp, side: a.side, curve: round(a.curve, 4),
         });
         break;
       }

@@ -269,7 +269,10 @@ struct RootView: View {
                     }
                     .overlay {
                         // Wskaźnik zapisu w oknie, w którym zaczęła się czynność — pozostałe okna działają dalej.
-                        if let text = state.pending ?? (state.acting ? "Zapisywanie…" : nil), state.showsBusy(in: nav) { PendingOverlay(text: text) }
+                        if let text = state.pending ?? (state.acting ? "Zapisywanie…" : nil), state.showsBusy(in: nav) {
+                            PendingOverlay(text: text, progress: state.pending == nil ? nil : state.pendingProgress,
+                                           detail: state.pending == nil ? nil : state.pendingDetail)
+                        }
                     }
                     .overlay { SnackbarHost() }
                     .overlay {

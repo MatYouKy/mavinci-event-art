@@ -1781,11 +1781,11 @@ def test_attractions():
 
     def spec(**kw):
         base = {"type": "roulette", "w": 2.45, "d": 1.45, "h": 0.9, "color": "#1f4e8c", "wheel": True, "wheel_d": 0.8, "chips": True, "lamp": False,
-                "side": "left", "lamp_height": 1.9, "curve": 0.0}
+                "side": "left", "curve": 0.0}
         base.update(kw)
         return base
 
-    for bad in ({"type": "bingo"}, {"w": 9.0}, {"color": "blue"}, {"side": "up"}, {"wheel": "tak"}, {"lamp_height": 5.0}, {"curve": 2.0}):
+    for bad in ({"type": "bingo"}, {"w": 9.0}, {"color": "blue"}, {"side": "up"}, {"wheel": "tak"}, {"curve": 2.0}):
         with pytest.raises(ValueError):
             attractions.check_spec(spec(**bad))
     assert attractions.check_spec(spec(type="wall", w=1.2, d=0.3, h=2.0, curve=1.2, color="#c9cdd2"))["curve"] == pytest.approx(0.45)
@@ -1802,11 +1802,18 @@ def test_attractions():
         assert -1e-6 < pts[:, 2].min() < 0.011, case["type"]
         for _, _, nrm in parts:
             assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-6), case["type"]
-    # Ruletka: wierzch wieżyczki koła (80 cm) nad blatem przy wałku; lampa fotolustra z lewej (−y).
+    # Ruletka: wierzch wieżyczki koła (80 cm) nad blatem przy wałku; lampa fotolustra (od u561) na wierzchu skrzyni z lewej (−y):
+    # płytka sztycy na wierzchu, sztyca 12 cm od boku, czasza wystaje za bok skrzyni; wartość ``lamp_height`` ze starszej sceny
+    # pomijana.
     table = np.concatenate([p for _, p, _ in attractions.attraction_parts(attractions.check_spec(spec()))])
     assert float(table[:, 2].max()) == pytest.approx(0.85 + attractions.wheel_height(0.8), abs=1e-6)
     booth = np.concatenate([p for _, p, _ in attractions.attraction_parts(attractions.check_spec(cases[6]))])
-    assert float(booth[:, 1].min()) == pytest.approx(-(0.4 + 0.5 + 0.42), abs=0.02)
+    lx, ly = attractions.lamp_spot(attractions.check_spec(cases[6]))
+    assert ly == pytest.approx(-(0.4 - 0.12)) and -0.25 < lx < 0.0
+    assert float(booth[:, 2].min()) == pytest.approx(0.0, abs=1e-6) and 1.65 + 0.24 < float(booth[:, 2].max()) < 1.65 + 0.24 + 0.25
+    assert -0.4 - 0.2 < float(booth[:, 1].min()) < -0.4 and float(booth[:, 1].max()) == pytest.approx(0.4 + 0.012, abs=1e-6)
+    old = dict(cases[6], lamp_height=2.5)
+    assert attractions.attraction_parts(attractions.check_spec(old))[0][1].tolist() == attractions.attraction_parts(attractions.check_spec(cases[6]))[0][1].tolist()
 
     scene = Scene(name="kasyno", catalog={})
     scene.add(Item("attraction", "Ruletka", x=1.0, params=spec()))

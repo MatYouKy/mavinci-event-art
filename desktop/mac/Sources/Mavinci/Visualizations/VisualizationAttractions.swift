@@ -67,8 +67,10 @@ enum SceneAttractions {
     static let texas = (diameter: 1.2, height: 0.78, rail: 0.14, tube: 0.0125, dots: "#e3c84a")
     static let mirror = (width: 0.8, depth: 0.5, height: 1.65, tilt: 10.0, frame: 0.07, slab: 0.03, edge: 0.012, body: "#1a1a1c", trim: "#b9bcc0",
                          frameColor: "#9ea2a6", glass: "#20262e")
-    static let lampHeights = 1.2...3.0, lampHeightDefault = 1.9
-    static let lamp = (offset: 0.5, legs: 0.42, length: 0.34, width: 0.114, height: 0.219, dish: 0.415, dishDepth: 0.17, black: "#1a1a1a", diffuser: "#f4f4f2")
+    /// Lampa na wierzchu skrzyni (od u561, jak na zdjęciu karty): oś sztycy 12 cm od boku w połowie wierzchu, środek głowicy 24 cm nad
+    /// wierzchem, płytka 8 × 8 × 0,8 cm, sztyca Ø 32 mm.
+    static let lampMount = (inset: 0.12, raise: 0.24, plate: 0.08, plateH: 0.008, post: 0.016)
+    static let lamp = (length: 0.34, width: 0.114, height: 0.219, dish: 0.415, dishDepth: 0.17, black: "#1a1a1a", diffuser: "#f4f4f2")
     static let wallColor = "#c9cdd2"
     static let wall = (width: 3.0, height: 2.3, thickness: 0.23, curve: 0.0...1.2, curveDefault: 0.6, cols: 17, rows: 11)
 
@@ -97,7 +99,6 @@ enum SceneAttractions {
         var chips: Bool
         var lamp: Bool
         var side: LampSide
-        var lampHeight: Double
         var curve: Double
     }
 
@@ -168,8 +169,7 @@ enum SceneAttractions {
                     wheel: kind == .roulette && p["wheel"]?.bool != false, wheelD: wheelDiameter,
                     chips: kind.gameTable && p["chips"]?.bool != false,
                     lamp: kind == .mirror && p["lamp"]?.bool != false,
-                    side: p["side"]?.string == "right" ? .right : .left,
-                    lampHeight: clamp(p["lamp_height"]?.number ?? lampHeightDefault, lampHeights), curve: curve)
+                    side: p["side"]?.string == "right" ? .right : .left, curve: curve)
     }
 
     /// Karty z magazynu doliczane do listy sprzętu (jak `attractionCards` w CRM): koło na ruletce, lampa i czasza przy fotolustrze.
@@ -183,18 +183,31 @@ enum SceneAttractions {
         return ids
     }
 
-    /// Środek statywu lampy przy fotolustrze (z lewej patrząc na lustro: −y).
+    /// Pochylenie przodu skrzyni fotolustra (tangens) i przednia krawędź wierzchu (x).
+    private static func mirrorTop(_ spec: Spec) -> (tan: Double, xt: Double) {
+        let t = Swift.min(tan(mirror.tilt * Double.pi / 180), (spec.d - 0.1) / spec.h)
+        return (t, spec.d / 2 - spec.h * t)
+    }
+
+    /// Oś sztycy lampy na wierzchu fotolustra: w połowie wierzchu, 12 cm od boku po stronie z ustawień (z lewej patrząc na lustro: −y).
     static func lampSpot(_ spec: Spec) -> SIMD2<Double> {
-        SIMD2(-0.05, (spec.side == .left ? -1 : 1) * (spec.w / 2 + lamp.offset))
+        SIMD2((-spec.d / 2 + mirrorTop(spec).xt) / 2, (spec.side == .left ? -1 : 1) * (spec.w / 2 - lampMount.inset))
     }
 
     /// Lampa: środek głowicy, kierunek świecenia (1,2 m przed skrzynią, 1,4 m nad podłogą), bok i góra głowicy.
     private static func lampAim(_ spec: Spec) -> (head: V3, a: V3, sd: V3, up: V3) {
         let spot = lampSpot(spec)
-        let head = V3(spot.x, spot.y, spec.lampHeight)
+        let head = V3(spot.x, spot.y, spec.h + lampMount.raise)
         let a = unit(V3(spec.d / 2 + 1.2, 0, 1.4) - head)
         let sd = unit(cross(a, V3(0, 0, 1)))
         return (head, a, sd, cross(sd, a))
+    }
+
+    /// Środek obręczy czaszy lampy fotolustra i jej promień.
+    private static func lampDish(_ spec: Spec) -> (rim: V3, r: Double) {
+        let aim = lampAim(spec)
+        let rim: V3 = aim.a * (lamp.length / 2 + 0.03 + lamp.dishDepth)
+        return (aim.head + rim, lamp.dish / 2)
     }
 
     /// Wierzch lampy fotolustra: obręcz czaszy, uchwyt albo głowica.
@@ -213,9 +226,9 @@ enum SceneAttractions {
         if spec.kind == .mirror {
             x1 += mirror.slab
             if spec.lamp {
-                let spot = lampSpot(spec)
-                x0 = Swift.min(x0, spot.x - lamp.legs); x1 = Swift.max(x1, spot.x + lamp.legs)
-                y0 = Swift.min(y0, spot.y - lamp.legs); y1 = Swift.max(y1, spot.y + lamp.legs)
+                let dish = lampDish(spec)
+                x1 = Swift.max(x1, dish.rim.x + dish.r)
+                y0 = Swift.min(y0, dish.rim.y - dish.r); y1 = Swift.max(y1, dish.rim.y + dish.r)
             }
         }
         if spec.kind == .wall {
@@ -600,9 +613,8 @@ enum SceneAttractions {
     private static func buildMirror(_ parts: Parts, _ s: Spec) {
         let M = mirror
         let W = s.w, D = s.d, H = s.h
-        let tanT = Swift.min(tan(M.tilt * Double.pi / 180), (D - 0.1) / H)
+        let (tanT, xt) = mirrorTop(s)
         let tilt = atan(tanT)
-        let xt = D / 2 - H * tanT
         let body = parts.of(M.body)
         let side = [P2(-D / 2, 0), P2(D / 2, 0), P2(xt, H), P2(-D / 2, H)]
         for sy in [-1.0, 1.0] { body.flat(side.map { V3($0.x, sy * W / 2, $0.y) }, V3(0, sy, 0)) }
@@ -641,21 +653,14 @@ enum SceneAttractions {
     }
 
     private static func buildLamp(_ parts: Parts, _ s: Spec) {
-        let P = lamp
+        let P = lamp, K = lampMount
         let spot = lampSpot(s)
         let lx = spot.x, ly = spot.y
-        let H = s.lampHeight
+        let H = s.h + K.raise
         let blackP = parts.of(P.black)
-        let sgn: Double = s.side == .left ? -1 : 1
-        blackP.frustum(V3(lx, ly, 0.5), V3(lx, ly, 0.62), 0.025, 0.025, 12)
-        for i in 0..<3 {
-            let a = sgn * Double.pi / 2 + 2 * Double.pi * Double(i) / 3
-            let foot = V3(lx + P.legs * cos(a), ly + P.legs * sin(a), 0.01)
-            blackP.frustum(V3(lx, ly, 0.55), foot, 0.011, 0.011, 8, caps: false)
-            blackP.frustum(V3(foot.x, foot.y, 0), V3(foot.x, foot.y, 0.02), 0.015, 0.015, 8)
-        }
-        blackP.frustum(V3(lx, ly, 0.62), V3(lx, ly, 1.1), 0.016, 0.016, 12, caps: false)
-        blackP.frustum(V3(lx, ly, 1.1), V3(lx, ly, H - 0.13), 0.012, 0.012, 12, caps: false)
+        let plate = K.plate / 2
+        blackP.box(lx - plate, lx + plate, ly - plate, ly + plate, s.h, s.h + K.plateH)
+        blackP.frustum(V3(lx, ly, s.h + K.plateH), V3(lx, ly, H - 0.13), K.post, K.post, 12, caps: false)
         blackP.frustum(V3(lx, ly, H - 0.13), V3(lx, ly, H - 0.105), 0.02, 0.02, 12)
         let aim = lampAim(s)
         let head = aim.head, a = aim.a, sd = aim.sd, up = aim.up
@@ -764,7 +769,7 @@ enum SceneAttractions {
     static func meshes(_ spec: Spec) -> [StructureMesh] {
         let mm = SceneStructures.mm
         let id = "attraction:\(spec.kind.rawValue):\(mm(spec.w)):\(mm(spec.d)):\(mm(spec.h)):\(spec.color):\(spec.wheel ? 1 : 0):\(mm(spec.wheelD))"
-            + ":\(spec.chips ? 1 : 0):\(spec.lamp ? 1 : 0):\(spec.side.rawValue):\(mm(spec.lampHeight)):\(mm(spec.curve))"
+            + ":\(spec.chips ? 1 : 0):\(spec.lamp ? 1 : 0):\(spec.side.rawValue):\(mm(spec.curve))"
         return SceneStructures.cached(id) {
             let parts = Parts()
             switch spec.kind {

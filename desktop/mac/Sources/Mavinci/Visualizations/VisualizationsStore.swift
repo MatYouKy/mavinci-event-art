@@ -496,8 +496,12 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// i zapisana na serwerze — ścieżka w magazynie wizualizacji; `nil` — błąd (komunikat w pasku).
     private func uploadGraphic(_ url: URL, longEdge: Int = SceneGraphics.maxPixels) async -> String? {
         guard let workspace, let id = openedID else { return nil }
+        let started = Date()
+        var attempts = 0
+        var size = 0
         do {
             let reply = try await workspace.withPending("Wgrywanie grafiki…") { () async throws -> [String: JSONValue] in
+                workspace.pendingDetail = "Przygotowanie obrazu (najdłuższy bok do \(longEdge) px)…"
                 // PNG większy niż 12 MB (np. zdjęcie 3840 px na ekran LED) — mniejszy o 20%, aż się zmieści.
                 let prepared = await Task.detached(priority: .userInitiated, operation: { () -> Data? in
                     var side = longEdge
@@ -516,15 +520,24 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                 guard png.count <= SceneGraphics.maxBytes else {
                     throw NativeFailure(status: 413, message: "Grafika jest za duża (najwyżej 12 MB po przygotowaniu).", fieldErrors: [:])
                 }
-                let reply = try await self.postGraphic(id, png: png)
+                size = png.count
+                let reply = try await self.retrying("grafika", ["id": id, "bajty": png.count], attempts: &attempts) { attempt in
+                    try await self.postGraphic(id, png: png, attempt: attempt, tracked: true)
+                }
                 if let path = reply["path"]?.text.nonEmpty, let image = SceneGraphicFile.image(png) { self.graphicImages[path] = image }
                 return reply
             }
+            VisualizationLog.write("grafika", ["id": id, "bajty": size, "proby": attempts, "sekundy": Self.seconds(since: started)])
             guard openedID == id, let path = reply["path"]?.text.nonEmpty else { return nil }
             if let address = reply["url"]?.text.nonEmpty, let link = URL(string: address) { graphicURLs[path] = link }
             return path
         } catch {
-            workspace.error = failureText(error, "Nie udało się wgrać grafiki.")
+            VisualizationLog.write("grafika-blad", [
+                "id": id, "bajty": size, "proby": attempts, "sekundy": Self.seconds(since: started), "blad": Self.reason(error),
+                "status": (error as? NativeFailure)?.status ?? (error as? URLError)?.code.rawValue ?? 0,
+            ])
+            if attempts == 0 { workspace.error = failureText(error, "Nie udało się wgrać grafiki.") }
+            else { showFailure(transferFailureText(error, "Nie udało się wgrać grafiki", attempts: attempts, bytes: size, since: started)) }
             return nil
         }
     }
@@ -916,8 +929,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         update(itemID) { $0.params["mirror"] = nil }
     }
 
-    /// Plik PNG w treści żądania (`?op=graphic&id=…`, bez JSON) — jak w CRM.
-    private func postGraphic(_ id: String, png: Data) async throws -> [String: JSONValue] {
+    /// Plik PNG w treści żądania (`?op=graphic&id=…`, bez JSON) — jak w CRM. Od u561 (`tracked`) z postępem wysyłania w oknie
+    /// oczekiwania (grafika ekranu).
+    private func postGraphic(_ id: String, png: Data, attempt: Int = 1, tracked: Bool = false) async throws -> [String: JSONValue] {
         guard let api, var components = URLComponents(string: api.base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/bridge/native/v1/visualizations") else {
             throw AppError.configuration
         }
@@ -929,12 +943,21 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         request.setValue("image/png", forHTTPHeaderField: "Content-Type")
         request.setValue("mac", forHTTPHeaderField: "X-Mavinci-Client")
         request.setValue("Bearer \(try await api.backend.token())", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await URLSession.shared.upload(for: request, from: png)
+        let prefix = attempt > 1 ? "Próba \(attempt) z \(Self.maxAttempts): " : ""
+        let total = Self.bytesText(png.count)
+        if tracked {
+            workspace?.pendingProgress = nil
+            workspace?.pendingDetail = "\(prefix)wysyłanie — grafika, \(total)…"
+        }
+        let progress: UploadProgress? = tracked ? UploadProgress({ [weak self] sent in
+            Task { @MainActor in self?.showSent(sent, prefix: prefix, what: "grafika", total: total) }
+        }) : nil
+        let (data, response) = try await URLSession.shared.upload(for: request, from: png, delegate: progress)
         guard let http = response as? HTTPURLResponse else { throw AppError.invalidResponse }
         if http.statusCode == 401 { throw AppError.unauthorized }
         let object = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
         guard (200..<300).contains(http.statusCode) else {
-            throw NativeFailure(status: http.statusCode, message: object["error"]?.text.nonEmpty ?? "Nie udało się wgrać grafiki.", fieldErrors: [:])
+            throw NativeFailure(status: http.statusCode, message: object["error"]?.text.nonEmpty ?? "Nie udało się wgrać grafiki (\(http.statusCode)).", fieldErrors: [:])
         }
         return object
     }
@@ -2774,18 +2797,32 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
 
     /// Zapis sceny („Zapisz”, ⌘S) — z salą bez rzutu, osią i przejściem; z wersją sceny, od której zaczęła się edycja.
     /// `true` — zapisane albo nie było czego zapisywać. Wersja zapisana w międzyczasie gdzie indziej — pytanie (`conflictOpen`).
+    /// Od u561: postęp w oknie oczekiwania (wysyłanie sceny, potem czekanie na serwer z czasem), do 3 prób przy zerwanym
+    /// połączeniu albo błędzie bramy (serwer od u561 rozpoznaje ponowiony zapis tej samej sceny) i wpis w dzienniku
+    /// (`VisualizationLog`); błąd — z przyczyną, liczbą prób i rozmiarem sceny, przycisk „Pokaż dziennik”.
     @discardableResult func save() async -> Bool {
         guard let workspace, let id = openedID, !saving else { return false }
         let snapshot = currentDoc
         guard snapshot != savedDoc else { return true }
         saving = true
         defer { saving = false }
+        let started = Date()
+        let base = revision
+        var attempts = 0
+        var size = 0
         do {
             let scene = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(snapshot))
-            let base = revision
-            let reply = try await workspace.withPending("Zapisuję wizualizację…") {
-                try await self.post("update", ["id": .string(id), "revision": .number(Double(base)), "scene": scene])
+            let body: [String: JSONValue] = ["id": .string(id), "revision": .number(Double(base)), "scene": scene]
+            size = (try? JSONEncoder().encode(body).count) ?? 0
+            let reply = try await workspace.withPending("Zapisuję wizualizację…") { () async throws -> [String: JSONValue] in
+                try await self.retrying("zapis", ["id": id, "wersja": base, "bajty": size], attempts: &attempts) { attempt in
+                    try await self.postTracked("update", body, bytes: size, what: "scena", attempt: attempt)
+                }
             }
+            VisualizationLog.write("zapis", [
+                "id": id, "wersja": base, "nowa_wersja": reply["revision"]?.number ?? -1, "bajty": size, "proby": attempts,
+                "sekundy": Self.seconds(since: started), "powtorzony": reply["repeated"]?.flag == true,
+            ])
             guard openedID == id else { return true }
             revision = Int(reply["revision"]?.number ?? Double(revision))
             // Akceptacja ekranu przez klienta wobec zapisanej sceny (u496): zmiana ekranu po akceptacji — klient akceptuje od nowa.
@@ -2798,11 +2835,115 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             if !snapshot.items.isEmpty { scheduleRefresh() }
             return true
         } catch let failure as NativeFailure where failure.status == 409 {
+            VisualizationLog.write("zapis-konflikt", ["id": id, "wersja": base, "bajty": size, "proby": attempts, "sekundy": Self.seconds(since: started)])
             conflictOpen = true
             return false
         } catch {
-            workspace.error = failureText(error, "Nie udało się zapisać wizualizacji.")
+            VisualizationLog.write("zapis-blad", [
+                "id": id, "wersja": base, "bajty": size, "proby": attempts, "sekundy": Self.seconds(since: started),
+                "blad": Self.reason(error), "status": (error as? NativeFailure)?.status ?? (error as? URLError)?.code.rawValue ?? 0,
+            ])
+            showFailure(transferFailureText(error, "Nie udało się zapisać wizualizacji", attempts: attempts, bytes: size, since: started))
             return false
+        }
+    }
+
+    // MARK: Zapis z postępem, ponawianie i dziennik (u561)
+
+    /// Do 3 prób; przerwy przed 2. i 3. próbą.
+    private static let maxAttempts = 3
+    private static let retryDelays: [Double] = [2, 5]
+    /// Czekanie na odpowiedź przy zapisie sceny i grafiki (dłużej niż brama CRM — jej 504 mówi więcej niż limit czasu tutaj).
+    private static let transferTimeout: TimeInterval = 90
+
+    static func seconds(since date: Date) -> Double { (Date().timeIntervalSince(date) * 10).rounded() / 10 }
+
+    static func bytesText(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
+
+    /// Zerwane połączenie, limit czasu albo błąd bramy przed serwerem CRM — warto ponowić (zapis tej samej sceny jest bezpieczny).
+    static func retryable(_ error: Error) -> Bool {
+        if let failure = error as? URLError {
+            let codes: [URLError.Code] = [.timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost,
+                                          .dnsLookupFailed, .badServerResponse, .resourceUnavailable, .internationalRoamingOff, .dataNotAllowed]
+            return codes.contains(failure.code)
+        }
+        if let failure = error as? NativeFailure { return [502, 503, 504].contains(failure.status) || (520...524).contains(failure.status) }
+        return false
+    }
+
+    /// Przyczyna błędu w jednym zdaniu (do komunikatu i dziennika).
+    static func reason(_ error: Error) -> String {
+        if let failure = error as? NativeFailure { return failure.message }
+        if let failure = error as? URLError {
+            if failure.code == .timedOut { return "Serwer CRM nie odpowiedział w wyznaczonym czasie (limit czasu połączenia)" }
+            return "Brak połączenia z serwerem CRM (\(failure.localizedDescription))"
+        }
+        if let failure = error as? LocalizedError, let text = failure.errorDescription { return text }
+        return String(describing: error)
+    }
+
+    /// Komunikat błędu wysyłki: błąd danych od serwera (4xx) — jego treść jak dotąd; inny — przyczyna, próby, rozmiar i czas.
+    private func transferFailureText(_ error: Error, _ title: String, attempts: Int, bytes: Int, since: Date) -> String {
+        if let failure = error as? NativeFailure, (400..<500).contains(failure.status) { return failure.message }
+        if let failure = error as? AppError, failure != .invalidResponse { return failure.errorDescription ?? title + "." }
+        let reason = Self.reason(error).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let tries = attempts == 1 ? "1 próba" : "\(attempts) próby"
+        return "\(title): \(reason). \(tries), \(Self.bytesText(bytes)), \(Int(Self.seconds(since: since).rounded())) s."
+    }
+
+    /// Błąd w pasku z przyciskiem „Pokaż dziennik” (`VisualizationLog`).
+    private func showFailure(_ text: String) {
+        guard let workspace else { return }
+        workspace.error = text
+        workspace.snack = Snack(kind: .error, text: text, action: Snack.Action(title: "Pokaż dziennik") { VisualizationLog.reveal() })
+    }
+
+    /// Ponawianie czynności przy błędzie z `retryable`: etap w oknie oczekiwania („… — ponawiam za 2 s (próba 2 z 3)”) i wpis
+    /// w dzienniku. `attempts` — liczba wykonanych prób (także po błędzie).
+    private func retrying<T>(_ event: String, _ fields: [String: Any], attempts: inout Int, _ work: (Int) async throws -> T) async throws -> T {
+        while true {
+            attempts += 1
+            do {
+                return try await work(attempts)
+            } catch let error where attempts < Self.maxAttempts && Self.retryable(error) {
+                let wait = Self.retryDelays[Swift.min(attempts - 1, Self.retryDelays.count - 1)]
+                var entry = fields
+                entry["proba"] = attempts
+                entry["blad"] = Self.reason(error)
+                entry["czekam_s"] = wait
+                VisualizationLog.write(event + "-ponowienie", entry)
+                workspace?.pendingProgress = nil
+                let reason = Self.reason(error).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+                workspace?.pendingDetail = "\(reason) — ponawiam za \(Int(wait)) s (próba \(attempts + 1) z \(Self.maxAttempts))."
+                try await Task.sleep(for: .seconds(wait))
+            }
+        }
+    }
+
+    /// Zapytanie z postępem w oknie oczekiwania: wysyłanie (pasek z procentem), potem czekanie na potwierdzenie serwera.
+    private func postTracked(_ op: String, _ body: [String: JSONValue], bytes: Int, what: String, attempt: Int) async throws -> [String: JSONValue] {
+        guard let api else { throw AppError.configuration }
+        var payload = body
+        payload["op"] = .string(op)
+        let prefix = attempt > 1 ? "Próba \(attempt) z \(Self.maxAttempts): " : ""
+        let total = Self.bytesText(bytes)
+        workspace?.pendingProgress = nil
+        workspace?.pendingDetail = "\(prefix)wysyłanie — \(what), \(total)…"
+        let data = try await api.post("/visualizations", payload, timeout: Self.transferTimeout) { [weak self] sent in
+            Task { @MainActor in self?.showSent(sent, prefix: prefix, what: what, total: total) }
+        }
+        return (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
+    }
+
+    /// Etap wysyłki w oknie oczekiwania: pasek do końca wysyłania, potem czekanie na serwer (czas liczy okno).
+    private func showSent(_ sent: Double, prefix: String, what: String, total: String) {
+        guard let workspace, workspace.pending != nil else { return }
+        if sent >= 1 {
+            workspace.pendingProgress = nil
+            workspace.pendingDetail = "\(prefix)\(what) wysłana (\(total)) — czekam na potwierdzenie serwera…"
+        } else {
+            workspace.pendingProgress = sent
+            workspace.pendingDetail = "\(prefix)wysyłanie — \(what), \(Int((sent * 100).rounded()))% z \(total)…"
         }
     }
 
@@ -3003,8 +3144,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             else { workspace.succeed("Wizualizacja przeliczona") }
         } catch {
             let text = failureText(error, "Nie udało się przeliczyć wizualizacji.")
+            VisualizationLog.write("przeliczenie-blad", ["id": id, "blad": Self.reason(error), "tryb": "przelicz"])
             buildFailures[id] = text
-            workspace.error = text
+            showFailure(text)
         }
         await finishRefresh()
     }
@@ -3035,14 +3177,19 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             return
         }
         refreshingID = id
+        let started = Date()
         do {
             _ = try await buildInBackground(id)
+            VisualizationLog.write("przeliczenie", ["id": id, "sekundy": Self.seconds(since: started), "tryb": "po zapisie"])
             buildFailures[id] = nil
             if openedID == id { await loadDetail(id, keepItems: true) }
         } catch {
             let text = failureText(error, "Nie udało się odświeżyć widoków — użyj „Przelicz”.")
+            VisualizationLog.write("przeliczenie-blad", ["id": id, "sekundy": Self.seconds(since: started), "blad": Self.reason(error), "tryb": "po zapisie"])
             buildFailures[id] = text
-            if openedID == id { workspace?.snack = Snack(kind: .info, text: text) }
+            if openedID == id {
+                workspace?.snack = Snack(kind: .info, text: text, action: Snack.Action(title: "Pokaż dziennik") { VisualizationLog.reveal() })
+            }
         }
         await finishRefresh()
     }

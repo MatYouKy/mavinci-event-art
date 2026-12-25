@@ -1212,7 +1212,7 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         # w CRM; spód na ``z``.
         spec = attractions.check_spec(p, item.name)
         key = geo.register(_key("attraction", *(spec[k] for k in ("type", "w", "d", "h", "color", "wheel", "wheel_d", "chips", "lamp", "side",
-                                                                  "lamp_height", "curve"))),
+                                                                  "curve"))),
                            lambda: attractions.attraction_mesh(spec))
         part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["attraction"])
         return out

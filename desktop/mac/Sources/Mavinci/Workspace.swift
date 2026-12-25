@@ -21,6 +21,10 @@ import Network
     @Published var snack: Snack? { didSet { if snack != nil { snackWindow = activeNavigation.id } } }
     /// Trwająca czynność (modalny wskaźnik postępu z opisem).
     @Published var pending: String? { didSet { if pending != nil && oldValue == nil { busyWindow = activeNavigation.id } } }
+    /// Postęp trwającej czynności (0…1 — pasek zamiast kręciołka) i etap pod opisem (u561, zapis wizualizacji i grafiki);
+    /// zerowane przez `withPending`.
+    @Published var pendingProgress: Double?
+    @Published var pendingDetail: String?
     let native = NativeStore()
     /// Wiadomości (`/crm/messages`) — stan zachowany przy przełączaniu sekcji.
     let messages = MessagesStore()
@@ -602,7 +606,7 @@ import Network
         closeWindowWorkspaces()
         for nav in windowNavigations where nav !== activeNavigation { nav.window?.close() }
         verifiedConnection = false; offline = false; syncing = false; acting = false; editing = false; refreshQueued = false
-        moduleErrors = [:]; compatibilityMode = false; notice = nil; snack = nil; pending = nil
+        moduleErrors = [:]; compatibilityMode = false; notice = nil; snack = nil; pending = nil; pendingProgress = nil; pendingDetail = nil
         if forget { native.clear() } else { native.close() }
         messages.reset(); meetings.reset(); inquiries.reset(); companyTasks.reset(); myTasks.reset(); contacts.reset(); team.reset(); warehouse.reset(); contracts.reset(); products.reset(); offers.reset(); events.reset(); eventCards.reset(); sellers.reset(); chat.reset(); appleCalendar.reset(); fleet.reset(); clientRentals.reset(); purchases.reset(); timeTracking.reset(); databases.reset(); locations.reset(); website.reset(); mailCampaigns.reset(); social.reset(); portfolio.reset(); articles.reset(); showcase.reset(); visualizations.reset(); materials.reset(); drive.reset(); finance.reset()
         navigation = []; dashboard = nil; dashboardLoadedAt = nil; dashboardError = nil

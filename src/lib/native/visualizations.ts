@@ -809,6 +809,14 @@ export async function updateVisualization(ctx: NativeContext, body: Row) {
   if (!data?.length) {
     const current = await readRow(ctx, id);
     if (patch.scene !== undefined && current.revision !== Number(body.revision)) {
+      // Ponowiony zapis tej samej sceny (u561): pierwsze zapytanie doszło do bazy, ale odpowiedź nie dotarła do aplikacji
+      // (zerwane połączenie, limit czasu) — zapisana scena jest już ta sama, więc to nie konflikt, tylko potwierdzenie.
+      if (Object.keys(patch).every((key) => key === 'scene') && sameJson(current.scene, patch.scene) && canEditRow(await rights(ctx), current, ctx)) {
+        return {
+          ok: true, revision: current.revision as number, repeated: true,
+          screenApproval: screenApprovalState(current.screen_approval, patch.scene as VisualizationScene),
+        };
+      }
       fail('Ktoś zmienił tę wizualizację w międzyczasie — wczytaj ją ponownie.', 409, { conflict: true, revision: current.revision });
     }
     fail('Nie masz uprawnień do zmiany tej wizualizacji.', 403);
@@ -820,8 +828,59 @@ export async function updateVisualization(ctx: NativeContext, body: Row) {
   };
 }
 
+/** Ta sama treść JSON bez względu na kolejność kluczy (jsonb w bazie układa klucze po swojemu); pola `undefined` pomijane. */
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map((v) => (v === undefined ? 'null' : canonicalJson(v))).join(',')}]`;
+  const entries = Object.entries(value as Row).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+}
+
+function sameJson(a: unknown, b: unknown) {
+  return canonicalJson(a) === canonicalJson(b);
+}
+
+/** Pliki jednej porcji usuwania z magazynu; ścieżki z bazy porcjami (limit wierszy odpowiedzi API). */
+const REMOVE_CHUNK = 100;
+const FILES_PAGE = 1000;
+
+/**
+ * Ścieżki plików wizualizacji w magazynie (`<id>/…`). Od u561 przez funkcję `visualization_storage_files` (jedno sprawdzenie
+ * prawa zapisu i wyszukanie po prefiksie) — `list` z magazynu sprawdza zasady dostępu dla każdego pliku w zasobniku i przy
+ * ponad 2 tys. plików przekraczał limit czasu bazy (544 po 30 s), więc stare przeliczenia nigdy się nie usuwały. `null` — bez
+ * migracji 20261225220000 (wtedy jak dotąd `list`).
+ */
+async function storageFiles(ctx: NativeContext, id: string): Promise<string[] | null> {
+  const names: string[] = [];
+  for (let from = 0; from < FILES_PAGE * 50; from += FILES_PAGE) {
+    const { data, error } = await ctx.supabase.rpc('visualization_storage_files', { p_visualization: id }).range(from, from + FILES_PAGE - 1);
+    if (error) {
+      if (['PGRST202', '42883'].includes(error.code || '')) return null;
+      throw error;
+    }
+    const page = ((data as unknown[] | null) || [])
+      .map((row) => (typeof row === 'string' ? row : String((row as Row)?.visualization_storage_files ?? '')));
+    names.push(...page.filter((name) => name.startsWith(`${id}/`)));
+    if (page.length < FILES_PAGE) break;
+  }
+  return names;
+}
+
 async function removeFolder(ctx: NativeContext, prefix: string, keep: string[] = []) {
   const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
+  const listed = await storageFiles(ctx, prefix);
+  if (listed) {
+    // Jak dotąd: pliki z folderów (`<id>/<folder>/…`), bez folderów z `keep`.
+    const names = listed.filter((name) => {
+      const rest = name.slice(prefix.length + 1);
+      return rest.includes('/') && !keep.includes(rest.split('/')[0]);
+    });
+    for (let i = 0; i < names.length; i += REMOVE_CHUNK) {
+      const { error } = await bucket.remove(names.slice(i, i + REMOVE_CHUNK));
+      if (error) throw error;
+    }
+    return;
+  }
   const { data: folders } = await bucket.list(prefix, { limit: 1000 });
   for (const folder of folders || []) {
     if (keep.includes(folder.name)) continue;
@@ -899,8 +958,11 @@ export async function prepareVisualizationVideo(ctx: NativeContext, body: Row) {
   if (bytes > VIDEO_MAX_BYTES) fail(`Wideo jest za duże (najwyżej ${Math.round(VIDEO_MAX_BYTES / 1024 / 1024)} MB).`, 413);
   const path = `${VIDEO_FOLDER}/${hash}.mp4`;
   const bucket = ctx.supabase.storage.from(VISUALIZATION_BUCKET);
-  const { data: found } = await bucket.list(`${row.id}/${VIDEO_FOLDER}`, { search: `${hash}.mp4`, limit: 1 });
-  if ((found || []).some((f) => f.name === `${hash}.mp4`)) return { ok: true, path, exists: true, uploadUrl: null };
+  const listed = await storageFiles(ctx, String(row.id)).catch(() => null);
+  const exists = listed
+    ? listed.includes(`${row.id}/${path}`)
+    : ((await bucket.list(`${row.id}/${VIDEO_FOLDER}`, { search: `${hash}.mp4`, limit: 1 })).data || []).some((f) => f.name === `${hash}.mp4`);
+  if (exists) return { ok: true, path, exists: true, uploadUrl: null };
   const { data, error } = await bucket.createSignedUploadUrl(`${row.id}/${path}`, { upsert: true });
   if (error || !data?.signedUrl) fail(`Nie udało się przygotować wysłania wideo: ${error?.message ?? 'brak adresu'}.`);
   return { ok: true, path, exists: false, uploadUrl: data!.signedUrl };

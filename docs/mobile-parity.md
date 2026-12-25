@@ -4308,3 +4308,13 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
   stół z półkami (wysokość blatu i półek), na blacie DDJ-FLX10, DJM-900NXS z dwoma RP-8000 MK2 albo nic, laptop na półce; karty urządzeń
   z magazynu na liście sprzętu. cad-service: `dj_desk.py`. Migracja karty stołu: `20261225210000_equipment_gravity_fdjt01.sql`.
   Mobile: brak edytora wizualizacji — bez zmian.
+
+## u561 — wizualizator: lampa fotolustra na skrzyni; zapis z postępem, ponawianiem i dziennikiem
+
+- CRM, Mac i cad-service: lampa z czaszą przy fotolustrze stoi na wierzchu skrzyni (jak na zdjęciu karty), „Lampa na skrzyni” — lewy
+  albo prawy bok; pole „Wysokość lampy” usunięte (`lamp_height` pomijane).
+- Serwer CRM (CRM i Mac): ponowiony zapis tej samej sceny — potwierdzenie zamiast konfliktu; stare przeliczenia usuwane przez funkcję
+  `visualization_storage_files` (migracja `20261225220000_visualization_storage_files.sql`) zamiast `list` z magazynu (limit czasu).
+- Mac: okno oczekiwania z paskiem postępu i czasem, do 3 prób zapisu i wgrywania grafiki, błąd z przyczyną i „Pokaż dziennik”
+  (`~/Library/Logs/Mavinci/wizualizacje.log`). CRM w przeglądarce: zapis bez zmian w interfejsie (serwer jak wyżej).
+  Mobile: brak edytora wizualizacji — bez zmian.

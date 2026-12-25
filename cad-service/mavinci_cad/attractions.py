@@ -1,10 +1,11 @@
 """Atrakcje (u477, rodzaj ``attraction``) — te same liczby i bryły co ``visualizationAttractions.ts`` w CRM
 i ``VisualizationAttractions.swift`` na Macu: stół do ruletki z kołem, koło ruletki, stoły Hot Casino (blackjack, poker), stół
-okrągły Texas Hold'em, fotolustro z lampą i czaszą na statywie, ścianka dmuchana. Bryła przodem w +x (gracze, osoby przed
+okrągły Texas Hold'em, fotolustro z lampą i czaszą na wierzchu skrzyni (od u561, jak na zdjęciu karty), ścianka dmuchana. Bryła przodem w +x (gracze, osoby przed
 lustrem), środek obrysu w (0, 0), podłoga w z = 0.
 
 Wymiary i ustawienia przychodzą z CRM już rozstrzygnięte (``w``, ``d``, ``h`` — z karty albo typowe; ``color``, ``wheel``,
-``wheel_d``, ``chips``, ``lamp``, ``side``, ``lamp_height``, ``curve``); tu tylko sprawdzenie zakresów i budowa siatki.
+``wheel_d``, ``chips``, ``lamp``, ``side``, ``curve``; ``lamp_height`` ze starszych wersji — pomijane); tu tylko sprawdzenie
+zakresów i budowa siatki.
 """
 
 from __future__ import annotations
@@ -30,8 +31,10 @@ A = {
     "texas": {"rail": 0.14, "tube": 0.0125, "dots": "#e3c84a"},
     "mirror": {"tilt": 10.0, "frame": 0.07, "slab": 0.03, "edge": 0.012, "body": "#1a1a1c", "trim": "#b9bcc0", "frame_color": "#9ea2a6",
                "glass": "#20262e"},
-    "lamp": {"height": (1.2, 3.0), "offset": 0.5, "legs": 0.42, "head": (0.34, 0.114, 0.219), "dish": (0.415, 0.17), "black": "#1a1a1a",
-             "diffuser": "#f4f4f2"},
+    # Lampa na wierzchu skrzyni: oś sztycy 12 cm od boku w połowie wierzchu, środek głowicy 24 cm nad wierzchem, płytka 8 × 8 × 0,8 cm,
+    # sztyca Ø 32 mm.
+    "lamp": {"mount": {"inset": 0.12, "raise": 0.24, "plate": 0.08, "plate_h": 0.008, "post": 0.016}, "head": (0.34, 0.114, 0.219),
+             "dish": (0.415, 0.17), "black": "#1a1a1a", "diffuser": "#f4f4f2"},
     "wall": {"curve": (0.0, 1.2), "cols": 17, "rows": 11},
 }
 
@@ -75,7 +78,7 @@ def check_spec(p: dict, name: str = "Atrakcja") -> dict:
     return {
         "type": kind, "w": w, "d": d, "h": number("h", *L["h"]), "color": color.lower(),
         "wheel": flag("wheel"), "wheel_d": number("wheel_d", 0.4, 1.0), "chips": flag("chips"),
-        "lamp": flag("lamp"), "side": side, "lamp_height": number("lamp_height", *A["lamp"]["height"]),
+        "lamp": flag("lamp"), "side": side,
         "curve": min(number("curve", *A["wall"]["curve"]), max(0.0, (w - d) / 2)),
     }
 
@@ -432,13 +435,21 @@ def _texas_table(parts: _Pieces, s: dict) -> None:
 
 # --- fotolustro z lampą ---------------------------------------------------------------------------------------------------------
 
+def _mirror_top(s: dict):
+    """Pochylenie przodu skrzyni fotolustra (tangens) i przednia krawędź wierzchu (x)."""
+    tan = min(math.tan(A["mirror"]["tilt"] * math.pi / 180), (s["d"] - 0.1) / s["h"])
+    return tan, s["d"] / 2 - s["h"] * tan
+
+
 def lamp_spot(s: dict):
-    return (-0.05, (-1 if s["side"] == "left" else 1) * (s["w"] / 2 + A["lamp"]["offset"]))
+    """Oś sztycy lampy na wierzchu fotolustra: w połowie wierzchu, 12 cm od boku po stronie ``side`` (z lewej — −y)."""
+    _tan, xt = _mirror_top(s)
+    return ((-s["d"] / 2 + xt) / 2, (-1 if s["side"] == "left" else 1) * (s["w"] / 2 - A["lamp"]["mount"]["inset"]))
 
 
 def _lamp_aim(s: dict):
     lx, ly = lamp_spot(s)
-    head = (lx, ly, s["lamp_height"])
+    head = (lx, ly, s["h"] + A["lamp"]["mount"]["raise"])
     a = _unit(_sub((s["d"] / 2 + 1.2, 0.0, 1.4), head))
     sd = _unit(_cross(a, (0.0, 0.0, 1.0)))
     return head, a, sd, _cross(sd, a)
@@ -447,9 +458,8 @@ def _lamp_aim(s: dict):
 def _mirror_booth(parts: _Pieces, s: dict) -> None:
     M = A["mirror"]
     W, D, H = s["w"], s["d"], s["h"]
-    tan = min(math.tan(M["tilt"] * math.pi / 180), (D - 0.1) / H)
+    tan, xt = _mirror_top(s)
     tilt = math.atan(tan)
-    xt = D / 2 - H * tan
     body = parts.of(M["body"])
     side = [(-D / 2, 0.0), (D / 2, 0.0), (xt, H), (-D / 2, H)]
     for sy in (-1, 1):
@@ -491,19 +501,16 @@ def _mirror_booth(parts: _Pieces, s: dict) -> None:
 
 
 def _lamp(parts: _Pieces, s: dict) -> None:
+    """Lampa z czaszą na wierzchu fotolustra (jak ``lamp`` w CRM): płytka i krótka sztyca, kołnierz, głowica skierowana na miejsce
+    przed lustrem."""
     P = A["lamp"]
+    K = P["mount"]
     lx, ly = lamp_spot(s)
-    H = s["lamp_height"]
+    H = s["h"] + K["raise"]
     black = parts.of(P["black"])
-    sgn = -1 if s["side"] == "left" else 1
-    black.frustum((lx, ly, 0.5), (lx, ly, 0.62), 0.025, 0.025, 12)
-    for i in range(3):
-        a = sgn * math.pi / 2 + 2 * math.pi * i / 3
-        foot = (lx + P["legs"] * math.cos(a), ly + P["legs"] * math.sin(a), 0.01)
-        black.frustum((lx, ly, 0.55), foot, 0.011, 0.011, 8, False)
-        black.frustum((foot[0], foot[1], 0.0), (foot[0], foot[1], 0.02), 0.015, 0.015, 8)
-    black.frustum((lx, ly, 0.62), (lx, ly, 1.1), 0.016, 0.016, 12, False)
-    black.frustum((lx, ly, 1.1), (lx, ly, H - 0.13), 0.012, 0.012, 12, False)
+    half = K["plate"] / 2
+    black.box(lx - half, lx + half, ly - half, ly + half, s["h"], s["h"] + K["plate_h"])
+    black.frustum((lx, ly, s["h"] + K["plate_h"]), (lx, ly, H - 0.13), K["post"], K["post"], 12, False)
     black.frustum((lx, ly, H - 0.13), (lx, ly, H - 0.105), 0.02, 0.02, 12)
     head, a, sd, up = _lamp_aim(s)
     hl, hw, hh = P["head"]

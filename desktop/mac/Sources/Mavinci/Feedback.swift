@@ -17,10 +17,11 @@ extension Workspace {
     func succeed(_ text: String) {
         snack = Snack(kind: .success, text: testMode == nil ? text : "Tryb testowy: zapis sprawdzony i wycofany — nic nie zostało zmienione.")
     }
-    /// Czynność z modalnym wskaźnikiem postępu — okno jest zablokowane, dopóki serwer nie odpowie.
+    /// Czynność z modalnym wskaźnikiem postępu — okno jest zablokowane, dopóki serwer nie odpowie. Postęp i etap
+    /// (`pendingProgress`, `pendingDetail`) ustawia czynność; tu zerowane na początku i na końcu.
     func withPending<T>(_ text: String, _ work: () async throws -> T) async rethrows -> T {
-        pending = text
-        defer { pending = nil }
+        pending = text; pendingProgress = nil; pendingDetail = nil
+        defer { pending = nil; pendingProgress = nil; pendingDetail = nil }
         return try await work()
     }
 }
@@ -100,17 +101,28 @@ struct SnackbarView: View {
 }
 
 /// Modalny wskaźnik trwającej czynności: przyciemnione tło blokuje kliknięcia od razu, okienko pojawia się po chwili (bez migania przy szybkich czynnościach).
+/// Od u561: pasek postępu (`progress`), etap pod opisem (`detail`) i czas oczekiwania po 5 s.
 struct PendingOverlay: View {
     let text: String
+    var progress: Double? = nil
+    var detail: String? = nil
     @State private var visible = false
+    @State private var started = Date()
     var body: some View {
         ZStack {
             Color.black.opacity(visible ? 0.22 : 0.001).ignoresSafeArea().contentShape(Rectangle())
             if visible {
                 VStack(spacing: 14) {
-                    ProgressView().controlSize(.large)
+                    if let progress {
+                        ProgressView(value: Swift.min(1, Swift.max(0, progress))).progressViewStyle(.linear).frame(width: 260)
+                    } else {
+                        ProgressView().controlSize(.large)
+                    }
                     Text(text).font(.headline).multilineTextAlignment(.center)
-                    Text("Proszę czekać — czekamy na potwierdzenie serwera.").font(.caption).foregroundStyle(.secondary)
+                    TimelineView(.periodic(from: started, by: 1)) { context in
+                        Text(caption(at: context.date)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).monospacedDigit()
+                            .frame(maxWidth: 380).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding(.horizontal, 32).padding(.vertical, 26)
                 .frame(minWidth: 280)
@@ -125,5 +137,11 @@ struct PendingOverlay: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(text)
+    }
+
+    private func caption(at now: Date) -> String {
+        let base = detail ?? "Proszę czekać — czekamy na potwierdzenie serwera."
+        let seconds = Int(now.timeIntervalSince(started))
+        return seconds >= 5 ? "\(base) · \(seconds) s" : base
     }
 }

@@ -5221,16 +5221,13 @@ function AttractionPanel({ item, entry, canEdit, onChange, onEquipment, cards }:
             onCommit={(v) => set({ wheel_d: v === A.wheel.diameter ? null : v })} />
         )}
         {spec.type === 'mirror' && spec.lamp && (
-          <>
-            <label className="block">
-              <span className={label}>Lampa</span>
-              <select className={inputClass} disabled={!canEdit} value={spec.side} onChange={(e) => set({ side: e.target.value === 'left' ? null : (e.target.value as LampSide) })}>
-                {LAMP_SIDES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-              </select>
-            </label>
-            <RoomDimension text="Wysokość lampy" value={spec.lampHeight} min={A.lamp.height.min} max={A.lamp.height.max} disabled={!canEdit}
-              onCommit={(v) => set({ lamp_height: v === A.lamp.height.default ? null : v })} />
-          </>
+          <label className="block">
+            <span className={label}>Lampa na skrzyni</span>
+            <select className={inputClass} disabled={!canEdit} value={spec.side}
+              onChange={(e) => set({ side: e.target.value === 'left' ? null : (e.target.value as LampSide), lamp_height: null })}>
+              {LAMP_SIDES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+          </label>
         )}
         {spec.type === 'wall' && (
           <RoomDimension text="Głębokość łuku" value={spec.curve} min={A.wall.curve.min} max={A.wall.curve.max} disabled={!canEdit}

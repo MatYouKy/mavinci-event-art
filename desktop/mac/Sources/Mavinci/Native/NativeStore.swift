@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import os
 
 /// Błąd natywnego API CRM: komunikat dla pracownika i błędy przy polach formularza (klucze jak ścieżki pól, np. `lines.0.quantity`).
 struct NativeFailure: Error, LocalizedError {
@@ -22,10 +23,18 @@ struct NativeAPI {
     func post(_ path: String, _ body: [String: JSONValue], timeout: TimeInterval? = nil) async throws -> Data {
         try await send(path, method: "POST", body: body, timeout: timeout)
     }
+    /// POST z postępem wysyłania treści (`sent` 0…1, najwyżej 4 razy na sekundę) — zapis wizualizacji (u561).
+    func post(_ path: String, _ body: [String: JSONValue], timeout: TimeInterval? = nil, progress: @escaping @Sendable (Double) -> Void) async throws -> Data {
+        var req = try await request(path, method: "POST", timeout: timeout)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload = try JSONEncoder().encode(body)
+        let (data, response) = try await Self.session.upload(for: req, from: payload, delegate: UploadProgress(progress))
+        return try Self.checked(data, response)
+    }
     func get(_ path: String) async throws -> Data {
         try await send(path, method: "GET", body: nil, timeout: nil)
     }
-    private func send(_ path: String, method: String, body: [String: JSONValue]?, timeout: TimeInterval?) async throws -> Data {
+    private func request(_ path: String, method: String, timeout: TimeInterval?) async throws -> URLRequest {
         guard let url = URL(string: base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/bridge/native/v1" + path) else { throw AppError.configuration }
         var req = URLRequest(url: url)
         if let timeout { req.timeoutInterval = timeout }
@@ -33,8 +42,16 @@ struct NativeAPI {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("mac", forHTTPHeaderField: "X-Mavinci-Client")
         req.setValue("Bearer \(try await backend.token())", forHTTPHeaderField: "Authorization")
+        return req
+    }
+    private func send(_ path: String, method: String, body: [String: JSONValue]?, timeout: TimeInterval?) async throws -> Data {
+        var req = try await request(path, method: method, timeout: timeout)
         if let body { req.httpBody = try JSONEncoder().encode(body); req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await Self.session.data(for: req)
+        return try Self.checked(data, response)
+    }
+    /// Odpowiedź serwera CRM: treść przy 2xx, inaczej błąd z komunikatem serwera (401 — sesja wygasła).
+    private static func checked(_ data: Data, _ response: URLResponse) throws -> Data {
         guard let http = response as? HTTPURLResponse else { throw AppError.invalidResponse }
         if (200..<300).contains(http.statusCode) { return data }
         if http.statusCode == 401 { throw AppError.unauthorized }
@@ -52,6 +69,26 @@ struct NativeAPI {
         ]
         let reply = try await post("/docs/action", body)
         return (try? JSONDecoder().decode([String: JSONValue].self, from: reply)) ?? [:]
+    }
+}
+
+/// Postęp wysyłania treści żądania (delegat zadania `URLSession`, jak `MaterialsTransfer`): ułamek 0…1 najwyżej 4 razy na sekundę
+/// i na koniec treści (u561 — zapis wizualizacji i grafiki ekranów).
+final class UploadProgress: NSObject, URLSessionTaskDelegate {
+    private let report: @Sendable (Double) -> Void
+    private let last = OSAllocatedUnfairLock(initialState: Date.distantPast)
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
+                    totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let complete = totalBytesSent >= totalBytesExpectedToSend
+        let due = last.withLock { previous -> Bool in
+            let now = Date()
+            guard complete || now.timeIntervalSince(previous) >= 0.25 else { return false }
+            previous = now
+            return true
+        }
+        if due { report(Swift.min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend))) }
     }
 }
 
