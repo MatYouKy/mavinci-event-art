@@ -2889,6 +2889,11 @@ enum SceneGeometry {
     static func mirrorBallMotor(_ item: SceneItem, diameter: Double) -> SceneStructures.MirrorBall.Motor? {
         SceneStructures.MirrorBall.motor(diameter, on: item.params["motor"]?.bool != false)
     }
+    /// Łańcuch kuli (u555, jak `mirrorBallChainOf` w CRM): parametr `chain` [m], 0–5 m (domyślnie 0 — kula tuż pod silnikiem).
+    static func mirrorBallChain(_ item: SceneItem) -> Double {
+        let v = item.number("chain", 0)
+        return v.isFinite ? Swift.min(SceneStructures.MirrorBall.chainMax, Swift.max(0, v)) : 0
+    }
 
     /// Krzesła bloku w rzędach w układzie elementu (jak `seatingChairs` w CRM): pierwszy rząd w x = 0, kolejne do tyłu,
     /// miejsca w poprzek z przejściem w środku; łuk — rzędy na okręgach wokół punktu przed blokiem, przodem do niego.
@@ -3580,9 +3585,9 @@ extension SceneGeometry {
         case .speaker_line:
             add(.box, 0, 0, 0.02, 0.08, item.number("length", 8), 0.03)
         case .mirror_ball:
-            // Kula lustrzana (u452): lusterka, pręt i silnik; punkt zawieszenia na wysokości elementu.
+            // Kula lustrzana (u452): lusterka, pręt, silnik i łańcuch (u555); punkt zawieszenia na wysokości elementu.
             let d = mirrorBallDiameter(item, entry)
-            parts(SceneStructures.mirrorBall(d, motor: mirrorBallMotor(item, diameter: d)), 0, 0, item.z)
+            parts(SceneStructures.mirrorBall(d, motor: mirrorBallMotor(item, diameter: d), chain: mirrorBallChain(item)), 0, 0, item.z)
         case .stanchion:
             // Słupki z kordonem (u454): słupki w rzędzie, kordony między nimi.
             parts(SceneStructures.stanchion(SceneStructures.Stanchion.of(item)), 0, 0, item.z)

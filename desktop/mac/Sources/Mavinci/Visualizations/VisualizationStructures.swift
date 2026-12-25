@@ -3184,7 +3184,8 @@ extension SceneStructures {
     /// Kula lustrzana (u452, jak `MIRROR_BALL` w CRM; karty „Kula disco 15 / 20 / 40 / 50 / 75 cm”): kula z płaskich lusterek w pasach
     /// równoleżnikowych (cztery odcienie srebra, ciemna fuga pod spodem), pręt i silnik z magazynu — do kul mniejszych niż 40 cm Varytec
     /// Mirror Ball Motor 20 kg (19 × 19 × 13,3 cm z karty), od 40 cm Stairville MBM40D (28,5 × 23,5 × 19 cm z karty); bez silnika — ucho.
-    /// Punkt zawieszenia (wierzch silnika) w (0, 0, 0), kula pod nim.
+    /// Punkt zawieszenia (wierzch silnika) w (0, 0, 0), kula pod nim. Łańcuch (u555, jak `MIRROR_BALL.chain`): kula niżej o długość
+    /// łańcucha, 0–5 m — ogniwa 32 × 14 mm z drutu 4 mm na przemian obrócone o 90°, krótszy niż ogniwo — dłuższy pręt.
     enum MirrorBall {
         enum Motor: String {
             case small, large
@@ -3193,12 +3194,14 @@ extension SceneStructures {
         }
         static let rod = 0.05, rodRadius = 0.005, eye = 0.04, maxBands = 36, minTile = 0.012, grout = 0.985, gap = 0.08, largeFrom = 0.4
         static let tileColors = ["#eef1f5", "#d3d8df", "#aab1bb", "#c2c8d0"]
-        static let groutColor = "#3a3d42", rodColor = "#8a8f96", motorColor = "#1c1c1f"
+        static let groutColor = "#3a3d42", rodColor = "#8a8f96", motorColor = "#1c1c1f", chainColor = "#9aa0a7"
+        /// Łańcuch: najdłuższy [m], ogniwo — długość, szerokość, drut, skok.
+        static let chainMax = 5.0, chainLink = 0.032, chainWidth = 0.014, chainWire = 0.004, chainPitch = 0.024
 
         /// Silnik kuli o średnicy `d` (`nil` — bez silnika).
         static func motor(_ d: Double, on: Bool) -> Motor? { on ? (d >= largeFrom ? .large : .small) : nil }
-        /// Wysokość od spodu kuli do punktu zawieszenia.
-        static func height(_ d: Double, motor: Motor?) -> Double { d + (motor.map { rod + $0.size.h } ?? eye) }
+        /// Wysokość od spodu kuli do punktu zawieszenia (z łańcuchem — u555).
+        static func height(_ d: Double, motor: Motor?, chain: Double = 0) -> Double { d + (motor.map { rod + $0.size.h } ?? eye) + chain }
 
         /// Karta kuli lustrzanej z magazynu (nazwa, marka albo model), jak `isMirrorBallCard` w CRM.
         static func isCard(_ entry: SceneCatalogEntry) -> Bool {
@@ -3243,14 +3246,16 @@ extension SceneStructures {
         }
     }
 
-    /// Siatki kuli lustrzanej (u452, jak `mirrorBallMeshes` w CRM): średnica `d`, silnik; punkt zawieszenia w (0, 0, 0).
-    static func mirrorBall(_ d: Double, motor: MirrorBall.Motor?) -> [StructureMesh] {
-        let id = "mirror-ball:\(mm(d)):\(motor?.rawValue ?? "none")"
+    /// Siatki kuli lustrzanej (u452, jak `mirrorBallMeshes` w CRM): średnica `d`, silnik, łańcuch (u555); punkt zawieszenia w (0, 0, 0).
+    static func mirrorBall(_ d: Double, motor: MirrorBall.Motor?, chain: Double = 0) -> [StructureMesh] {
+        let id = "mirror-ball:\(mm(d)):\(motor?.rawValue ?? "none")" + (chain > 0 ? ":\(mm(chain))" : "")
         return cached(id) {
             let B = MirrorBall.self
             let parts = Pieces("prop:\(id)")
             let r = d / 2
-            let top = motor.map { B.rod + $0.size.h } ?? B.eye
+            // Spód silnika (bez silnika — punkt zawieszenia): stąd łańcuch w dół, pod nim pręt (ucho) i kula.
+            let hang = motor?.size.h ?? 0
+            let top = (motor.map { B.rod + $0.size.h } ?? B.eye) + chain
             let cz = -top - r
             func at(_ lat: Double, _ lon: Double, _ radius: Double) -> SIMD3<Double> {
                 SIMD3(radius * cos(lat) * cos(lon), radius * cos(lat) * sin(lon), cz + radius * sin(lat))
@@ -3270,14 +3275,27 @@ extension SceneStructures {
                 let w = t.dLon / 2 * keep
                 parts.of(B.tileColors[B.shade(t.band, t.k)]).flat([at(a, t.lon - w, r), at(a, t.lon + w, r), at(b, t.lon + w, r), at(b, t.lon - w, r)], t.n)
             }
-            // Pręt i silnik (albo ucho) nad kulą.
-            let rod = parts.of(B.rodColor)
+            // Pręt (albo ucho) nad kulą, silnik i łańcuch między nimi (krótszy niż ogniwo — pręt do silnika).
+            // Liczba ogniw: połówki w górę — ten sam wzór co w CRM i w plikach wizualizatora.
+            let links = chain >= B.chainLink ? Swift.max(1, Int(((chain - 2 * B.chainWire) / B.chainPitch + 0.5).rounded(.down))) : 0
+            parts.of(B.rodColor).frustum(SIMD3(0, 0, cz + g), SIMD3(0, 0, -hang - (links > 0 ? chain : 0)), B.rodRadius, B.rodRadius, 12)
             if let motor {
                 let m = motor.size
-                rod.frustum(SIMD3(0, 0, cz + g), SIMD3(0, 0, -m.h), B.rodRadius, B.rodRadius, 12)
                 parts.of(B.motorColor).box(-m.d / 2, m.d / 2, -m.w / 2, m.w / 2, -m.h, 0)
-            } else {
-                rod.frustum(SIMD3(0, 0, cz + g), SIMD3(0, 0, 0), B.rodRadius, B.rodRadius, 12)
+            }
+            if links > 0 {
+                // Ogniwa zachodzą na siebie o grubość drutu z każdej strony; co drugie obrócone o 90° — łańcuch kończy się równo na pręcie.
+                let steel = parts.of(B.chainColor)
+                let pitch = (chain - 2 * B.chainWire) / Double(links)
+                let a = B.chainWidth / 2, t = B.chainWire / 2, w = B.chainWire
+                for i in 0..<links {
+                    let z1 = -hang - Double(i) * pitch
+                    let z0 = z1 - pitch - 2 * w
+                    let bars = [(-a, -a + w, z0, z1), (a - w, a, z0, z1), (-a + w, a - w, z1 - w, z1), (-a + w, a - w, z0, z0 + w)]
+                    for (u0, u1, b0, b1) in bars {
+                        if i % 2 == 1 { steel.box(-t, t, u0, u1, b0, b1) } else { steel.box(u0, u1, -t, t, b0, b1) }
+                    }
+                }
             }
             return parts.done()
         }

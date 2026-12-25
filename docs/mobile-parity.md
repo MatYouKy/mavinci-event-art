@@ -4278,3 +4278,8 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - CRM (`SelectionMove` w `VisualizationEditor.tsx`) i Mac (`SelectionMoveTools` w `VisualizationEditorView.swift`): panel „Zaznaczenie” —
   „Przesuń całość o [m]” ← → ↑ ↓, Wyżej / Niżej, „Obróć wokół środka o [°]” ↺ ↻; środek obrotu nie przesuwa się przy kolejnych obrotach
   (`selectionPivot` = `SceneGroups.pivot`). Mobile: brak edytora wizualizacji — bez zmian.
+
+## u555 — wizualizator: kula lustrzana na łańcuchu
+
+- CRM (`MirrorBallPanel`) i Mac (`mirrorBallTools`): pole „Łańcuch pod silnikiem [m]” (0–5 m) i „Spód kuli na X m”; bryła, odbicia
+  i pliki wizualizatora (cad-service `chain`) z tą samą geometrią ogniw. Mobile: brak edytora wizualizacji — bez zmian.

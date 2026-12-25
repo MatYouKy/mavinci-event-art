@@ -2522,6 +2522,35 @@ def test_mirror_ball():
         expand_scene(scene)
 
 
+def test_mirror_ball_chain():
+    """Łańcuch kuli (u555, jak ``mirrorBallMeshes`` w CRM): kula niżej o długość łańcucha, silnik na wysokości zawieszenia, ogniwa
+    od spodu silnika do pręta kuli; krótszy niż ogniwo — pręt; bez silnika — od punktu zawieszenia; poza 0–5 m — błąd."""
+    from mavinci_cad.structures import MIRROR_BALL, mirror_ball_height, mirror_ball_parts
+
+    scene = Scene(name="kula")
+    scene.add(Item("mirror_ball", "Na łańcuchu", x=2.0, y=1.0, z=4.0, params={"diameter": 0.5, "motor": "large", "chain": 1.2}))
+    scene.add(Item("mirror_ball", "Krótki", x=4.0, y=1.0, z=4.0, params={"diameter": 0.3, "motor": "small", "chain": 0.02}))
+    scene.add(Item("mirror_ball", "Bez silnika", x=6.0, y=1.0, z=4.0, params={"diameter": 0.3, "motor": "none", "chain": 0.75}))
+    parts, geo = expand_scene(scene)
+    bounds = {}
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        bounds[part.item.name] = mesh.bounds
+    assert mirror_ball_height(0.5, "large", 1.2) == pytest.approx(mirror_ball_height(0.5, "large") + 1.2)
+    for name, d, motor, chain in (("Na łańcuchu", 0.5, "large", 1.2), ("Krótki", 0.3, "small", 0.02), ("Bez silnika", 0.3, None, 0.75)):
+        lo, hi = bounds[name]
+        assert (float(lo[2]), float(hi[2])) == pytest.approx((4.0 - mirror_ball_height(d, motor, chain), 4.0), abs=1e-4)
+    steel = [pos for color, pos, _nrm in mirror_ball_parts(0.5, "large", 1.2) if color == MIRROR_BALL["colors"]["chain"]]
+    assert len(steel) == 1
+    h = MIRROR_BALL["motors"]["large"]["h"]
+    assert (float(steel[0][:, 2].min()), float(steel[0][:, 2].max())) == pytest.approx((-h - 1.2, -h), abs=1e-6)
+    assert not [color for color, _pos, _nrm in mirror_ball_parts(0.3, "small", 0.02) if color == MIRROR_BALL["colors"]["chain"]]
+    scene.items[0].params["chain"] = 6
+    with pytest.raises(ValueError):
+        expand_scene(scene)
+
+
 def test_dj_booth_one_leg():
     """Stanowisko „na jednej nodze” (u450, jak ``djBoothMeshes`` w CRM): blat z karty (wierzch na wysokości karty), w nim 2 × RP-8000
     MK2 i DJM-900NXS wierzchem 3 mm nad blatem, DDJ-XP2 na plexi z tyłu (od widowni), plexi półprzezroczyste; inne stanowisko —

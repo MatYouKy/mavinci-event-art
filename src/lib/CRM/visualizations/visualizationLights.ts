@@ -9,8 +9,8 @@
  */
 
 import {
-  AIM_LIMITS, clampAim, defaultAim, fixtureBeam, fixtureKind, fixtureLook, fixtureMount, fixtureSpec, matrixModel, matrixWallOf, mirrorBallDiameter, mirrorBallHeight,
-  mirrorBallMotorOf, mirrorBallTiles, type FixtureAim, type FixtureLook,
+  AIM_LIMITS, clampAim, defaultAim, fixtureBeam, fixtureKind, fixtureLook, fixtureMount, fixtureSpec, matrixModel, matrixWallOf, mirrorBallChainOf, mirrorBallDiameter,
+  mirrorBallHeight, mirrorBallMotorOf, mirrorBallTiles, type FixtureAim, type FixtureLook,
 } from './visualizationStructures';
 import type { SceneCatalogEntry, SceneItem, SceneParamValue } from './visualizationScene';
 import { liveCellIndex, mixLiveCells } from './visualizationLive';
@@ -369,8 +369,8 @@ function mirrorBallSpot(item: SceneItem, entry: SceneCatalogEntry | null): Mirro
   const t = (item.rotation * Math.PI) / 180;
   const c = Math.cos(t);
   const s = Math.sin(t);
-  // Punkt zawieszenia na wysokości elementu, kula pod silnikiem (jak `mirrorBallMeshes`).
-  const center: V3 = [item.x, item.y, item.z - mirrorBallHeight(d, mirrorBallMotorOf(item, d)) + d / 2];
+  // Punkt zawieszenia na wysokości elementu, kula pod silnikiem i łańcuchem (jak `mirrorBallMeshes`).
+  const center: V3 = [item.x, item.y, item.z - mirrorBallHeight(d, mirrorBallMotorOf(item, d), mirrorBallChainOf(item)) + d / 2];
   const normals = mirrorBallTiles(d).map(({ n }): V3 => [n[0] * c - n[1] * s, n[0] * s + n[1] * c, n[2]]);
   return { id: item.id, center, r: d / 2, normals };
 }

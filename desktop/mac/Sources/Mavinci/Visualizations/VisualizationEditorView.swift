@@ -1744,10 +1744,13 @@ struct VisualizationItemPanel: View {
     /// Kratownica: pozioma (odcinki z karty w jednej linii) albo wieża — odcinki z magazynu od dołu, podstawa przy podłodze, płyta
     /// 31 × 31 cm na górze pod lampę.
     /// Kula lustrzana (u452, jak `MirrorBallPanel` w CRM): karta z magazynu (średnica z karty) albo bez karty (średnica do wpisania)
-    /// i silnik obrotowy — Varytec do kul mniejszych niż 40 cm, Stairville MBM40D od 40 cm.
+    /// i silnik obrotowy — Varytec do kul mniejszych niż 40 cm, Stairville MBM40D od 40 cm; łańcuch pod silnikiem (u555) — kula niżej,
+    /// silnik zostaje na wysokości zawieszenia; pod spodem wysokość spodu kuli.
     @ViewBuilder private var mirrorBallTools: some View {
         let d = SceneGeometry.mirrorBallDiameter(item, entry?.catalog)
         let motor = SceneGeometry.mirrorBallMotor(item, diameter: d)
+        let chain = SceneGeometry.mirrorBallChain(item)
+        let bottom = ((item.z - SceneStructures.MirrorBall.height(d, motor: motor, chain: chain)) * 1000).rounded() / 1000
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(entry?.catalog.name ?? "Bez karty").font(.callout)
@@ -1765,6 +1768,13 @@ struct VisualizationItemPanel: View {
             }))
             .disabled(!store.canEdit)
             .help(motor?.label ?? "")
+            field(motor == nil ? "Łańcuch [m]" : "Łańcuch pod silnikiem [m]", Binding(get: { chain }, set: { v in
+                let value = Swift.min(SceneStructures.MirrorBall.chainMax, Swift.max(0, v))
+                store.update(item.id) { $0.params["chain"] = .number((value * 1000).rounded() / 1000) }
+            }), step: 0.05)
+            Text("Spód kuli na \(format(bottom)) m" + (bottom < 0 ? " — pod podłogą" : ""))
+                .font(.caption)
+                .foregroundStyle(bottom < 0 ? Color.orange : Color.secondary)
         }
     }
 

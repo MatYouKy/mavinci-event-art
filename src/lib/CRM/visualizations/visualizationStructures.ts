@@ -974,6 +974,8 @@ export function djBoothMeshes(w: number, d: number, h: number): MeyerMesh[] {
  * do kul mniejszych niż 40 cm Varytec Mirror Ball Motor 20 kg (19 × 19 × 13,3 cm z karty), od 40 cm Stairville MBM40D
  * (28,5 × 23,5 × 19 cm z karty, „do dużej kuli lustrzanej”); bez silnika — ucho do zawieszenia. Punkt zawieszenia (wierzch silnika)
  * na wysokości elementu, kula pod nim. Lusterek tyle, by bok miał ok. 1/30 średnicy (najmniej 1,2 cm), najwyżej 36 pasów.
+ * Łańcuch (u555): kula niżej pod silnikiem (albo pod punktem zawieszenia bez silnika) o długość łańcucha, 0–5 m — ogniwa stalowe
+ * 32 × 14 mm z drutu 4 mm na przemian obrócone o 90°, krótszy niż ogniwo — dłuższy pręt.
  */
 export const MIRROR_BALL = {
   rod: 0.05,
@@ -988,7 +990,8 @@ export const MIRROR_BALL = {
     large: { label: 'Stairville MBM40D', w: 0.285, d: 0.235, h: 0.19 },
   },
   largeFrom: 0.4,
-  colors: { tiles: ['#eef1f5', '#d3d8df', '#aab1bb', '#c2c8d0'], grout: '#3a3d42', rod: '#8a8f96', motor: '#1c1c1f' },
+  chain: { max: 5, link: 0.032, width: 0.014, wire: 0.004, pitch: 0.024 },
+  colors: { tiles: ['#eef1f5', '#d3d8df', '#aab1bb', '#c2c8d0'], grout: '#3a3d42', rod: '#8a8f96', motor: '#1c1c1f', chain: '#9aa0a7' },
 } as const;
 export type MirrorBallMotor = keyof typeof MIRROR_BALL.motors;
 
@@ -1011,9 +1014,15 @@ export function mirrorBallDiameter(item: Pick<SceneItem, 'params'>, entry: Pick<
 /** Silnik kuli (u452): z parametru `motor` (domyślnie jest), rodzaj ze średnicy (`mirrorBallMotor`). */
 export const mirrorBallMotorOf = (item: Pick<SceneItem, 'params'>, d: number): MirrorBallMotor | null => mirrorBallMotor(d, item.params.motor !== false);
 
-/** Wysokość od spodu kuli do punktu zawieszenia. */
-export const mirrorBallHeight = (d: number, motor: MirrorBallMotor | null) =>
-  d + (motor ? MIRROR_BALL.rod + MIRROR_BALL.motors[motor].h : MIRROR_BALL.eye);
+/** Łańcuch kuli (u555): długość z parametru `chain` [m], 0–5 m (domyślnie 0 — kula tuż pod silnikiem). */
+export function mirrorBallChainOf(item: Pick<SceneItem, 'params'>): number {
+  const raw = typeof item.params.chain === 'number' ? item.params.chain : Number(item.params.chain);
+  return Number.isFinite(raw) ? Math.min(MIRROR_BALL.chain.max, Math.max(0, raw)) : 0;
+}
+
+/** Wysokość od spodu kuli do punktu zawieszenia (z łańcuchem — u555). */
+export const mirrorBallHeight = (d: number, motor: MirrorBallMotor | null, chain = 0) =>
+  d + (motor ? MIRROR_BALL.rod + MIRROR_BALL.motors[motor].h : MIRROR_BALL.eye) + chain;
 
 /**
  * Lusterka kuli (u452/u453): normalna każdego lusterka w układzie kuli (środek w 0), pasy równoleżnikowe od bieguna do bieguna;
@@ -1046,13 +1055,16 @@ export function mirrorTileShade(band: number, k: number): number {
   return h % 4;
 }
 
-/** Siatki kuli lustrzanej (u452): średnica `d`, silnik; punkt zawieszenia w (0, 0, 0), kula pod nim. */
-export function mirrorBallMeshes(d: number, motor: MirrorBallMotor | null): MeyerMesh[] {
-  return cached(`mirror-ball:${mm(d)}:${motor ?? 'none'}`, () => {
+/** Siatki kuli lustrzanej (u452): średnica `d`, silnik, łańcuch (u555); punkt zawieszenia w (0, 0, 0), kula pod nim. */
+export function mirrorBallMeshes(d: number, motor: MirrorBallMotor | null, chain = 0): MeyerMesh[] {
+  const id = `mirror-ball:${mm(d)}:${motor ?? 'none'}${chain > 0 ? `:${mm(chain)}` : ''}`;
+  return cached(id, () => {
     const B = MIRROR_BALL;
-    const parts = new Pieces(`prop:mirror-ball:${mm(d)}:${motor ?? 'none'}`);
+    const parts = new Pieces(`prop:${id}`);
     const r = d / 2;
-    const top = motor ? B.rod + B.motors[motor].h : B.eye;
+    // Spód silnika (bez silnika — punkt zawieszenia): stąd łańcuch w dół, pod nim pręt (ucho) i kula.
+    const hang = motor ? B.motors[motor].h : 0;
+    const top = (motor ? B.rod + B.motors[motor].h : B.eye) + chain;
     const cz = -top - r;
     const at = (lat: number, lon: number, radius: number): V3 => [
       radius * Math.cos(lat) * Math.cos(lon), radius * Math.cos(lat) * Math.sin(lon), cz + radius * Math.sin(lat),
@@ -1075,14 +1087,32 @@ export function mirrorBallMeshes(d: number, motor: MirrorBallMotor | null): Meye
       const w = (t.dLon / 2) * g;
       parts.of(shade).flat([at(a, t.lon - w, r), at(a, t.lon + w, r), at(b, t.lon + w, r), at(b, t.lon - w, r)], t.n);
     }
-    // Pręt i silnik (albo ucho) nad kulą.
-    const rod = parts.of(B.colors.rod);
+    // Pręt (albo ucho) nad kulą, silnik i łańcuch między nimi (krótszy niż ogniwo — pręt do silnika).
+    const C = B.chain;
+    // Liczba ogniw: połówki w górę — ten sam wzór na Macu i w plikach wizualizatora.
+    const links = chain >= C.link ? Math.max(1, Math.floor((chain - 2 * C.wire) / C.pitch + 0.5)) : 0;
+    parts.of(B.colors.rod).frustum([0, 0, cz + r * B.grout], [0, 0, -hang - (links ? chain : 0)], B.rodRadius, B.rodRadius, 12);
     if (motor) {
       const m = B.motors[motor];
-      rod.frustum([0, 0, cz + r * B.grout], [0, 0, -m.h], B.rodRadius, B.rodRadius, 12);
       parts.of(B.colors.motor).box(-m.d / 2, m.d / 2, -m.w / 2, m.w / 2, -m.h, 0);
-    } else {
-      rod.frustum([0, 0, cz + r * B.grout], [0, 0, 0], B.rodRadius, B.rodRadius, 12);
+    }
+    if (links) {
+      // Ogniwa zachodzą na siebie o grubość drutu z każdej strony; co drugie obrócone o 90° — łańcuch kończy się równo na pręcie.
+      const steel = parts.of(B.colors.chain);
+      const pitch = (chain - 2 * C.wire) / links;
+      const a = C.width / 2;
+      const t = C.wire / 2;
+      for (let i = 0; i < links; i++) {
+        const z1 = -hang - i * pitch;
+        const z0 = z1 - pitch - 2 * C.wire;
+        const bars: [number, number, number, number][] = [
+          [-a, -a + C.wire, z0, z1], [a - C.wire, a, z0, z1], [-a + C.wire, a - C.wire, z1 - C.wire, z1], [-a + C.wire, a - C.wire, z0, z0 + C.wire],
+        ];
+        for (const [u0, u1, b0, b1] of bars) {
+          if (i % 2) steel.box(-t, t, u0, u1, b0, b1);
+          else steel.box(u0, u1, -t, t, b0, b1);
+        }
+      }
     }
     return parts.done();
   });

@@ -6,7 +6,8 @@
  */
 
 import {
-  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, mirrorBallDiameter, mirrorBallMotorOf, roomBounds, sceneKindInfo,
+  CHAIR_ZONE_M, DEFAULT_CEILING_M, canHaveGraphic, floorColor, isTrussTower, itemFloor, mirrorBallChainOf, mirrorBallDiameter, mirrorBallMotorOf, roomBounds,
+  sceneKindInfo,
   seatingChairs, speakerCabinets, speakerLaid, speakerPole,
   speakerStack, speakerStackOf, stageCover, stageCoverColor, stageCoverSides, stageTopColor, stageTopCover, stageDecks, trussCornerOf,
   trussCornerPlane, trussLine, trussTower,
@@ -440,9 +441,9 @@ export function sceneItemSolids(
       break;
     }
     case 'mirror_ball': {
-      // Kula lustrzana (u452): lusterka, pręt i silnik; punkt zawieszenia na wysokości elementu.
+      // Kula lustrzana (u452): lusterka, pręt, silnik i łańcuch (u555); punkt zawieszenia na wysokości elementu.
       const d = mirrorBallDiameter(item, entry);
-      parts(mirrorBallMeshes(d, mirrorBallMotorOf(item, d)), 0, 0, item.z);
+      parts(mirrorBallMeshes(d, mirrorBallMotorOf(item, d), mirrorBallChainOf(item)), 0, 0, item.z);
       break;
     }
     case 'stanchion':

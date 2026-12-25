@@ -2180,13 +2180,17 @@ def dj_booth_mesh(w: float, d: float, h: float) -> trimesh.Trimesh:
 
 # Jak ``MIRROR_BALL`` w CRM: kula z płaskich lusterek w pasach równoleżnikowych (cztery odcienie srebra, ciemna fuga pod spodem), pręt
 # i silnik z magazynu — do kul mniejszych niż 40 cm Varytec Mirror Ball Motor 20 kg (19 × 19 × 13,3 cm z karty), od 40 cm Stairville
-# MBM40D (28,5 × 23,5 × 19 cm z karty); bez silnika — ucho. Punkt zawieszenia (wierzch silnika) w (0, 0, 0), kula pod nim.
+# MBM40D (28,5 × 23,5 × 19 cm z karty); bez silnika — ucho. Punkt zawieszenia (wierzch silnika) w (0, 0, 0), kula pod nim. Łańcuch
+# (u555, jak ``MIRROR_BALL.chain``): kula niżej pod silnikiem o długość łańcucha, 0–5 m — ogniwa 32 × 14 mm z drutu 4 mm na przemian
+# obrócone o 90°, krótszy niż ogniwo — dłuższy pręt.
 MIRROR_BALL = {
     "rod": 0.05, "rod_radius": 0.005, "eye": 0.04, "max_bands": 36, "min_tile": 0.012, "grout": 0.985, "gap": 0.08,
     "motors": {"small": {"label": "Varytec Mirror Ball Motor 20 kg", "w": 0.19, "d": 0.19, "h": 0.133},
                "large": {"label": "Stairville MBM40D", "w": 0.285, "d": 0.235, "h": 0.19}},
     "large_from": 0.4,
-    "colors": {"tiles": ["#eef1f5", "#d3d8df", "#aab1bb", "#c2c8d0"], "grout": "#3a3d42", "rod": "#8a8f96", "motor": "#1c1c1f"},
+    "chain": {"max": 5.0, "link": 0.032, "width": 0.014, "wire": 0.004, "pitch": 0.024},
+    "colors": {"tiles": ["#eef1f5", "#d3d8df", "#aab1bb", "#c2c8d0"], "grout": "#3a3d42", "rod": "#8a8f96", "motor": "#1c1c1f",
+               "chain": "#9aa0a7"},
 }
 
 
@@ -2216,18 +2220,24 @@ def mirror_ball_tiles(d: float):
     return out
 
 
-def mirror_ball_height(d: float, motor: str | None) -> float:
-    return d + (MIRROR_BALL["rod"] + MIRROR_BALL["motors"][motor]["h"] if motor else MIRROR_BALL["eye"])
+def mirror_ball_height(d: float, motor: str | None, chain: float = 0.0) -> float:
+    """Od spodu kuli do punktu zawieszenia (z łańcuchem — u555)."""
+    return d + (MIRROR_BALL["rod"] + MIRROR_BALL["motors"][motor]["h"] if motor else MIRROR_BALL["eye"]) + chain
 
 
-def mirror_ball_parts(d: float, motor: str | None):
-    """Części kuli lustrzanej (u452, jak ``mirrorBallMeshes`` w CRM): średnica ``d``, silnik ``small`` / ``large`` / ``None``."""
+def mirror_ball_parts(d: float, motor: str | None, chain: float = 0.0):
+    """Części kuli lustrzanej (u452, jak ``mirrorBallMeshes`` w CRM): średnica ``d``, silnik ``small`` / ``large`` / ``None``,
+    łańcuch ``chain`` [m] między silnikiem (albo punktem zawieszenia) a kulą (u555)."""
     B = MIRROR_BALL
     if motor is not None and motor not in B["motors"]:
         raise ValueError("motor musi być 'small', 'large' albo brak.")
+    if not 0 <= chain <= B["chain"]["max"]:
+        raise ValueError(f"łańcuch kuli od 0 do {B['chain']['max']:g} m.")
     parts = _Pieces()
     r = d / 2
-    top = B["rod"] + B["motors"][motor]["h"] if motor else B["eye"]
+    # Spód silnika (bez silnika — punkt zawieszenia): stąd łańcuch w dół, pod nim pręt (ucho) i kula.
+    hang = B["motors"][motor]["h"] if motor else 0.0
+    top = (B["rod"] + B["motors"][motor]["h"] if motor else B["eye"]) + chain
     cz = -top - r
 
     def at(lat: float, lon: float, radius: float):
@@ -2244,18 +2254,33 @@ def mirror_ball_parts(d: float, motor: str | None):
         a, b = lat - dlat / 2 * keep, lat + dlat / 2 * keep
         w = dlon / 2 * keep
         parts.of(B["colors"]["tiles"][mirror_tile_shade(j, k)]).flat([at(a, lon - w, r), at(a, lon + w, r), at(b, lon + w, r), at(b, lon - w, r)], n)
-    rod = parts.of(B["colors"]["rod"])
+    # Pręt (albo ucho) nad kulą, silnik i łańcuch między nimi (krótszy niż ogniwo — pręt do silnika).
+    C = B["chain"]
+    # Liczba ogniw: połówki w górę (nie do parzystej jak ``round``) — ten sam wzór co w CRM i na Macu.
+    links = max(1, math.floor((chain - 2 * C["wire"]) / C["pitch"] + 0.5)) if chain >= C["link"] else 0
+    rod_top = -hang - (chain if links else 0.0)
+    parts.of(B["colors"]["rod"]).frustum((0.0, 0.0, cz + g), (0.0, 0.0, rod_top), B["rod_radius"], B["rod_radius"], 12)
     if motor:
         m = B["motors"][motor]
-        rod.frustum((0.0, 0.0, cz + g), (0.0, 0.0, -m["h"]), B["rod_radius"], B["rod_radius"], 12)
         parts.of(B["colors"]["motor"]).box(-m["d"] / 2, m["d"] / 2, -m["w"] / 2, m["w"] / 2, -m["h"], 0.0)
-    else:
-        rod.frustum((0.0, 0.0, cz + g), (0.0, 0.0, 0.0), B["rod_radius"], B["rod_radius"], 12)
+    if links:
+        # Ogniwa zachodzą na siebie o grubość drutu z każdej strony; co drugie obrócone o 90° — łańcuch kończy się równo na pręcie.
+        steel = parts.of(B["colors"]["chain"])
+        pitch = (chain - 2 * C["wire"]) / links
+        a, t, w = C["width"] / 2, C["wire"] / 2, C["wire"]
+        for i in range(links):
+            z1 = -hang - i * pitch
+            z0 = z1 - pitch - 2 * w
+            for u0, u1, b0, b1 in ((-a, -a + w, z0, z1), (a - w, a, z0, z1), (-a + w, a - w, z1 - w, z1), (-a + w, a - w, z0, z0 + w)):
+                if i % 2:
+                    steel.box(-t, t, u0, u1, b0, b1)
+                else:
+                    steel.box(u0, u1, -t, t, b0, b1)
     return parts.done()
 
 
-def mirror_ball_mesh(d: float, motor: str | None) -> trimesh.Trimesh:
-    return to_mesh(mirror_ball_parts(d, motor))
+def mirror_ball_mesh(d: float, motor: str | None, chain: float = 0.0) -> trimesh.Trimesh:
+    return to_mesh(mirror_ball_parts(d, motor, chain))
 
 
 # Schody sceniczne (u458, jak ``STAIRS`` / ``stairsMeshes`` w CRM; Alustage SM-04 — zdjęcie karty i producenta): stopnie jako moduły

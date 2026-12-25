@@ -1162,7 +1162,8 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         return out
 
     if item.kind == "mirror_ball":
-        # Kula lustrzana (u452, structures.py): średnica i silnik z CRM; z — punkt zawieszenia (wierzch silnika), kula pod nim.
+        # Kula lustrzana (u452, structures.py): średnica, silnik i łańcuch (u555) z CRM; z — punkt zawieszenia (wierzch silnika), kula
+        # pod nim (z łańcuchem — niżej o jego długość).
         d = _num(p.get("diameter", entry.size_m["w"] if entry and entry.size_m else 0.5), "diameter")
         if not 0.1 <= d <= 1.5:
             raise ValueError(f"{item.name}: średnica kuli od 0,1 do 1,5 m.")
@@ -1170,7 +1171,11 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         motor = None if motor in (None, "none") else motor
         if motor not in (None, *structures.MIRROR_BALL["motors"]):
             raise ValueError(f"{item.name}: motor musi być 'small', 'large' albo 'none'.")
-        key = geo.register(_key("mirror-ball", d, motor or "none"), lambda: structures.mirror_ball_mesh(d, motor))
+        chain = _num(p.get("chain", 0.0), "chain")
+        if not 0 <= chain <= structures.MIRROR_BALL["chain"]["max"]:
+            raise ValueError(f"{item.name}: łańcuch kuli od 0 do {structures.MIRROR_BALL['chain']['max']:g} m.")
+        names = ("mirror-ball", d, motor or "none") + ((chain,) if chain > 0 else ())
+        key = geo.register(_key(*names), lambda: structures.mirror_ball_mesh(d, motor, chain))
         part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["mirror"])
         return out
     if item.kind == "stanchion":

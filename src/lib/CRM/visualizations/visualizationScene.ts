@@ -35,7 +35,8 @@ import {
   barStandOffset, barUprightBounds, barUprightHeight, fixtureMount,
   BEE_EYE_K10, BSW_350, bswHeight, bswModel, headModel, headModelHeight, headModelSize, GRAVITY_POLE_RANGE, TRUSS, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, beeEyeHeight, beeEyeModel, defaultAim, fixtureKind,
   fixtureSpec, gravityPoleFor, GRAVITY, GRAVITY_PLATE_TOP, STAND_POLES, STAND_POLE_KINDS, gravityPole, type StandPole,
-  MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight, portmanModel,
+  MIRROR_BALL, MIRROR_BALL_LIMITS, STANCHION, STANCHION_POSTS, STANCHION_ROPES, mirrorBallChainOf, mirrorBallDiameter, mirrorBallMotorOf, portmanHeight,
+  portmanModel,
   stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type StairsCover, type TowerBase, type TrussBase,
   TRUSS_CORNER, trussCornerPoint, type TrussCornerKind, type TrussCornerPlane,
   TV, TV_STANDS, tvCardInches, tvFootprint, tvSpec, tvTop, type TvLibrary, type TvSpec,
@@ -2945,7 +2946,7 @@ const standCardIds = (item: SceneItem) => (onFixtureStand(item)
   ? [item.params.stand_base_id, item.params.stand_pole_id].filter((v): v is string => typeof v === 'string' && UUID.test(v)) : []);
 
 /** Kula lustrzana (u452): średnica i silnik — w `visualizationStructures.ts` (u453: potrzebne też światłom, bez zapętlenia modułów). */
-export { MIRROR_BALL_LIMITS, mirrorBallDiameter, mirrorBallMotorOf };
+export { MIRROR_BALL_LIMITS, mirrorBallChainOf, mirrorBallDiameter, mirrorBallMotorOf };
 
 /**
  * Wysokość powierzchni pod punktem (stoły, bufety, scena, dekoracje — np. stolik koktajlowy); 0 — podłoga. Dla dekoracji
@@ -3297,7 +3298,7 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       }
     }
     if (kind === 'mirror_ball') {
-      // Kula lustrzana (u452): średnica bez karty, silnik.
+      // Kula lustrzana (u452): średnica bez karty, silnik, łańcuch pod silnikiem (u555).
       if (source.diameter !== undefined && source.diameter !== null && source.diameter !== '') {
         const d = Number(source.diameter);
         if (!Number.isFinite(d) || d < MIRROR_BALL_LIMITS.min || d > MIRROR_BALL_LIMITS.max) {
@@ -3306,6 +3307,13 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         params.diameter = round(d, 3);
       }
       if (source.motor !== undefined) params.motor = source.motor !== false;
+      if (source.chain !== undefined && source.chain !== null && source.chain !== '') {
+        const c = Number(source.chain);
+        if (!Number.isFinite(c) || c < 0 || c > MIRROR_BALL.chain.max) {
+          return { scene: null, error: `${info.label}: łańcuch od 0 do ${MIRROR_BALL.chain.max} m.` };
+        }
+        params.chain = round(c, 3);
+      }
     }
     if (kind === 'stanchion') {
       // Słupki z kordonem (u454): kolor kordonu i słupków (liczba i rozstaw — w `SCENE_NUMBER_PARAMS`).
@@ -4159,9 +4167,10 @@ export function cadScene(
         });
         break;
       case 'mirror_ball': {
-        // Kula lustrzana (u452): średnica (z karty albo z parametru) i silnik; z — punkt zawieszenia.
+        // Kula lustrzana (u452): średnica (z karty albo z parametru), silnik i łańcuch (u555); z — punkt zawieszenia.
         const d = mirrorBallDiameter(item, entry);
-        Object.assign(params, { diameter: round(d, 3), motor: mirrorBallMotorOf(item, d) ?? 'none' });
+        const chain = mirrorBallChainOf(item);
+        Object.assign(params, { diameter: round(d, 3), motor: mirrorBallMotorOf(item, d) ?? 'none', ...(chain > 0 ? { chain: round(chain, 3) } : {}) });
         break;
       }
       case 'stanchion': {

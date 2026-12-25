@@ -111,7 +111,7 @@ import {
 import {
   GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, MIRROR_BALL, STANCHION_POSTS, STANCHION_ROPES, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole,
   STAND_POLES, STAND_POLE_KINDS, STAND_SOCKETS, type StandPole, barUprightHeight, fixtureKind, fixtureMount, MATRIX_WALL, matrixWallOf,
-  isMirrorBallCard, isStanchionCard, stanchionOf, towerSegmentKey,
+  isMirrorBallCard, isStanchionCard, mirrorBallChainOf, mirrorBallHeight, stanchionOf, towerSegmentKey,
   type TrussBase, TV, TV_MOUNTS, TV_STANDS, TV_STAND_KEYS, isTvCard, isTvStandCard, tvCardInches, tvStandModel, tvStandRange, type TvMount,
   type TvStandKey,
 } from '@/lib/CRM/visualizations/visualizationStructures';
@@ -4901,13 +4901,16 @@ function TableDressingPanel({ item, canEdit, onChange, ware, owned, nameOf, onWa
 
 /**
  * Kula lustrzana (u452): karta z magazynu (średnica z karty) albo bez karty (średnica do wpisania) i silnik obrotowy — Varytec
- * do kul mniejszych niż 40 cm, Stairville MBM40D od 40 cm.
+ * do kul mniejszych niż 40 cm, Stairville MBM40D od 40 cm; łańcuch pod silnikiem (u555) — kula niżej, silnik zostaje na wysokości
+ * zawieszenia; pod spodem wysokość spodu kuli.
  */
 function MirrorBallPanel({ item, entry, canEdit, onChange, onEquipment }: {
   item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void; onEquipment: () => void;
 }) {
   const d = mirrorBallDiameter(item, entry?.catalog ?? null);
   const motor = mirrorBallMotorOf(item, d);
+  const chain = mirrorBallChainOf(item);
+  const bottom = Math.round((item.z - mirrorBallHeight(d, motor, chain)) * 1000) / 1000;
   return (
     <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
       <div>
@@ -4932,6 +4935,17 @@ function MirrorBallPanel({ item, entry, canEdit, onChange, onEquipment }: {
           onChange={(e) => onChange({ params: { ...item.params, motor: e.target.checked } })} />
         Silnik obrotowy
       </label>
+      <label className="block">
+        <span className={label}>{motor ? 'Łańcuch pod silnikiem [m]' : 'Łańcuch [m]'}</span>
+        <input type="number" className={inputClass} disabled={!canEdit} min={0} max={MIRROR_BALL.chain.max} step={0.05} value={chain}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (Number.isFinite(v) && v >= 0 && v <= MIRROR_BALL.chain.max) onChange({ params: { ...item.params, chain: Math.round(v * 1000) / 1000 } });
+          }} />
+      </label>
+      <p className={`text-xs ${bottom < 0 ? 'text-amber-300' : 'text-[#e5e4e2]/60'}`}>
+        Spód kuli na {metres(bottom)}{bottom < 0 ? ' — pod podłogą' : ''}
+      </p>
     </div>
   );
 }

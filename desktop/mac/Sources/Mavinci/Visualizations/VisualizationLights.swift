@@ -384,8 +384,9 @@ enum SceneLights {
         let d = SceneGeometry.mirrorBallDiameter(item, entry)
         let t = item.rotation * .pi / 180
         let c = cos(t), s = sin(t)
-        // Punkt zawieszenia na wysokości elementu, kula pod silnikiem (jak `SceneStructures.mirrorBall`).
-        let height = SceneStructures.MirrorBall.height(d, motor: SceneGeometry.mirrorBallMotor(item, diameter: d))
+        // Punkt zawieszenia na wysokości elementu, kula pod silnikiem i łańcuchem (jak `SceneStructures.mirrorBall`).
+        let height = SceneStructures.MirrorBall.height(d, motor: SceneGeometry.mirrorBallMotor(item, diameter: d),
+                                                       chain: SceneGeometry.mirrorBallChain(item))
         let normals = SceneStructures.MirrorBall.tiles(d).map { SIMD3<Double>($0.n.x * c - $0.n.y * s, $0.n.x * s + $0.n.y * c, $0.n.z) }
         return Ball(id: item.id, center: SIMD3(item.x, item.y, item.z - height + d / 2), r: d / 2, normals: normals)
     }
