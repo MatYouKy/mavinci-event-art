@@ -1201,6 +1201,33 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         apply(ScenePole.moveRiders(items, next, id: id, entry: { self.entry($0) }))
     }
 
+    /// Bawiący się goście (u559, jak `fitDancers` w CRM): środek, kierunek i wymiary parkietu pod środkiem elementu; `false` — brak
+    /// parkietu pod nim albo już tak.
+    @discardableResult
+    func fitDancers(_ id: String) -> Bool {
+        guard let item = items.first(where: { $0.id == id }), let fit = SceneDancers.danceFloorFit(items, item.x, item.y) else { return false }
+        let spec = SceneDancers.of(item)
+        if fit.x == item.x && fit.y == item.y && fit.z == item.z && fit.rotation == item.rotation && fit.length == spec.length && fit.width == spec.width {
+            return false
+        }
+        update(id) {
+            $0.x = fit.x
+            $0.y = fit.y
+            $0.z = fit.z
+            $0.rotation = fit.rotation
+            $0.params["length"] = .number(fit.length)
+            $0.params["width"] = .number(fit.width)
+        }
+        return true
+    }
+
+    /// Czy „Na cały parkiet” coś zmieni (jak warunek `fitDancers`).
+    func canFitDancers(_ item: SceneItem) -> Bool {
+        guard let fit = SceneDancers.danceFloorFit(items, item.x, item.y) else { return false }
+        let spec = SceneDancers.of(item)
+        return !(fit.x == item.x && fit.y == item.y && fit.z == item.z && fit.rotation == item.rotation && fit.length == spec.length && fit.width == spec.width)
+    }
+
     /// Skrzynia stosu wskazana w widoku (u437): kliknięcie albo prawy przycisk na skrzyni głośnika.
     func focusCabinet(_ id: String, _ index: Int) {
         cabinetClicks += 1
@@ -1344,6 +1371,15 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         let stageHeight = stage?.number("height", 0) ?? 0
         let rotation = kind == .stage ? 0 : kind == .seating ? SceneGeometry.normalize((stage?.rotation ?? 0) + 180) : stage?.rotation ?? 0
         var item = SceneGeometry.newItem(kind, at: point, rotation: rotation, entry: picked, stageHeight: stageHeight, preset: preset)
+        // Bawiący się goście (u559): na parkiecie pod punktem — cały parkiet, stopy na wierzchu płyty.
+        let floorFit = kind == .dancers ? SceneDancers.danceFloorFit(items, item.x, item.y) : nil
+        if let fit = floorFit {
+            item.x = fit.x
+            item.y = fit.y
+            item.rotation = fit.rotation
+            item.params["length"] = .number(fit.length)
+            item.params["width"] = .number(fit.width)
+        }
         // Scena przy ścianie (u465): tyłem do niej, przodem do sali.
         if kind == .stage {
             let placed = SceneLayout.stagePlacement(item.x, item.y, depth: item.number("depth", 4), walls: wallSegments)
@@ -1352,6 +1388,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         if kind == .table_round || kind == .table_rect { item.name = "Stół \(items.filter { $0.kind == .table_round || $0.kind == .table_rect }.count + 1)" }
         if kind == .buffet { item.name = "Bufet \(items.filter { $0.kind == .buffet }.count + 1)" }
         if kind.stackable { item.z = SceneGeometry.surfaceTop(item.x, item.y, items: items) }
+        if let fit = floorFit { item.z = Swift.max(item.z, fit.z) }
         // Scenografia (u523): góra nad ekranem — na wysokości boków nad podłogą albo sceną.
         if kind == .scenery, SceneScenery.of(item).top { item.z = ((item.z + SceneScenery.topZ) * 1000).rounded() / 1000 }
         // Wieża (u430): na podłodze albo na scenie pod punktem; podstawa aluminiowa z magazynu.

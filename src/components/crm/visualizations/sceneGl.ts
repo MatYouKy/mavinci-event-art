@@ -1486,11 +1486,13 @@ export class SceneRenderer {
       // Świecące szkło (tryb świateł): alfa 2 — w shaderze sam kolor, rysowane z bryłami nieprzezroczystymi.
       if (glow) color = [color[0], color[1], color[2], 2];
       if (solid.mesh) {
-        // Siatka w swoim układzie: przesunięcie, obrót i pochylenie (skrzynie Meyer Sound) bez skali.
+        // Siatka w swoim układzie: przesunięcie, obrót i pochylenie (skrzynie Meyer Sound); skala tylko z `mesh.scale` (u559 —
+        // wzrost bawiących się gości).
         const clear = color[3] < 1;
         const key = `${solid.mesh.key}${clear ? ':clear' : ''}`;
         const group = meshGroups.get(key) ?? { part: solid.mesh.part, clear, data: [] };
-        group.data.push(...solidMatrix({ ...solid, center: solid.mesh.origin, size: [1, 1, 1] }), ...color);
+        const k = solid.mesh.scale ?? 1;
+        group.data.push(...solidMatrix({ ...solid, center: solid.mesh.origin, size: [k, k, k] }), ...color);
         meshGroups.set(key, group);
         continue;
       }

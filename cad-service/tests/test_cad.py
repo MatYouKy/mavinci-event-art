@@ -2433,6 +2433,46 @@ def test_falling_star():
     assert all(p.layer == "Efekty i dodatki" for p in out)
 
 
+def test_dancers():
+    """Bawiący się goście (u559, jak ``visualizationDancers.ts``): lista osób z CRM — obrys parkietu na podłodze, postać w skali
+    wzrostu w miejscu osoby, obrócona o jej kierunek, stopy na ``z``; postawy taneczne (solo, pary), kobieta w sukience albo
+    w spodniach; zła lista — błąd."""
+    from mavinci_cad import dancers, people
+
+    rows = [[1.0, -0.5, 90.0, 1.9, "m", "up", 0, "#9fb8d6"], [-1.0, 0.5, 0.0, 1.62, "f", "closed_woman", 1, "#b3202a"],
+            [0.0, 0.0, 180.0, 1.82, "m", "closed_man", 0, "#1d1d21"]]
+    spec = dancers.check_spec({"length": 6.0, "width": 4.0, "people": rows})
+    assert [d["body"] for d in spec["people"]] == ["male", "female", "male"] and spec["people"][1]["dress"] is True
+    for bad in ({"length": 0.5}, {"people": [[0, 0, 0, 1.4, "m", "up", 0, "#000000"]]}, {"people": [[0, 0, 0, 1.8, "x", "up", 0, "#000000"]]},
+                {"people": [[0, 0, 0, 1.8, "m", "salsa", 0, "#000000"]]}, {"people": [[9, 0, 0, 1.8, "m", "up", 0, "#000000"]]},
+                {"people": [[0, 0, 0, 1.8, "m", "up", True, "#000000"]]}, {"people": [[0, 0, 0, 1.8, "m", "up", 0, "red"]]}):
+        with pytest.raises(ValueError):
+            dancers.check_spec({"length": 6.0, "width": 4.0, "people": rows, **bad})
+    border = dancers.border_mesh(6.0, 4.0)
+    assert border.bounds.flatten().tolist() == pytest.approx([-3.0, -2.0, 0.0, 3.0, 2.0, 0.006])
+    # Postawy: ręce w górze — dłonie nad głową; sukienka — ubranie do kolan, bez spodni.
+    up = np.concatenate([p for _, p, _ in people.dancer_parts("up", "male", False)])
+    assert up[:, 2].max() > 2.0
+    dressed = {c for c, _, _ in people.dancer_parts("sway", "female", True)}
+    assert people.P["pants"] not in dressed and people.DANCER_OUTFIT in dressed
+    assert people.P["pants"] in {c for c, _, _ in people.dancer_parts("sway", "female", False)}
+    tall = dancers.person_mesh({"pose": "sway", "body": "male", "dress": False, "color": "#9fb8d6", "height": 1.9})
+    base = dancers.person_mesh({"pose": "sway", "body": "male", "dress": False, "color": "#9fb8d6", "height": people.BASE})
+    assert tall.bounds[1][2] == pytest.approx(base.bounds[1][2] * 1.9 / people.BASE) and tall.bounds[0][2] == pytest.approx(0.0, abs=1e-9)
+
+    scene = Scene(name="parkiet", catalog={})
+    scene.add(Item("dancers", "Bawiący się goście", x=2.0, y=1.0, z=0.02, params={"length": 6.0, "width": 4.0, "count": 3, "people": rows}))
+    parts, geo = expand_scene(scene)
+    assert len(parts) == 4 and all(p.layer == "Parkiet" for p in parts) and not [p for p in parts if p.catalog]
+    first = geo.mesh(parts[1].geom_key).copy()
+    first.apply_transform(parts[1].matrix)
+    # Osoba 1: (1, −0,5) w układzie parkietu w (2, 1), przodem w +y (90°), stopy na 2 cm.
+    assert float(first.bounds[0][2]) == pytest.approx(0.02, abs=1e-6)
+    center = (first.bounds[0] + first.bounds[1]) / 2
+    assert abs(center[0] - 3.0) < 0.35 and abs(center[1] - 0.5) < 0.35
+    assert parts[1].geom_key != parts[3].geom_key
+
+
 def structures_plate_top() -> float:
     from mavinci_cad.structures import GRAVITY_PLATE_TOP
     return GRAVITY_PLATE_TOP

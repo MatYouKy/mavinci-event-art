@@ -1140,6 +1140,8 @@ final class VisualizationSCNView: SCNView {
                 let node = SCNNode(geometry: geometry)
                 node.position = Self.scn(origin.x, origin.y, origin.z)
                 node.eulerAngles = SCNVector3(x: 0, y: CGFloat(solid.yaw * .pi / 180), z: CGFloat(-solid.pitch * .pi / 180))
+                // Wzrost bawiącego się gościa (u559): skala całej siatki.
+                if solid.meshScale != 1 { node.scale = SCNVector3(x: CGFloat(solid.meshScale), y: CGFloat(solid.meshScale), z: CGFloat(solid.meshScale)) }
                 node.categoryBitMask = Self.itemMask
                 if opacity < 1 { node.renderingOrder = 5 }
                 root.addChildNode(node)

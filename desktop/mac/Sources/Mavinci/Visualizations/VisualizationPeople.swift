@@ -10,6 +10,9 @@ import Foundation
 // 132 × 32 cm, klawisze na 1 m. Kolor ubrania (`color`) i instrumentu (`accent`: korpus gitary / basu, kotły perkusji) z ustawień.
 // Od u476 postać kobiety (`body: "female"`, domyślnie 168 cm): węższe ramiona, talia i szersze biodra, długie włosy; wokalistka
 // w sukience do kolan (nogi w kolorze skóry, mniejsze buty), pozostałe role — w spodniach.
+// Od u559 postacie tańczące (`dancerMeshes`, bawiący się goście na parkiecie, jak w CRM): bez instrumentów, postawy taneczne — solo
+// (ręce w górze, pięść w górze, klaskanie, kołysanie, „disco point”, krok z wymachem rąk) i w parze (trzymanie taneczne, wolny taniec);
+// kobieta w sukience albo w spodniach; siatka w skali 178 cm, ubranie w kolorze `dancerOutfit` — podmieniany na kolor osoby.
 
 enum ScenePeople {
     enum Role: String, CaseIterable, Identifiable {
@@ -264,9 +267,10 @@ enum ScenePeople {
 
     /// Postać: głowa z włosami i nosem, szyja, tułów (koszulka; miednica — spodnie), ręce, nogi, buty; kobieta (u476) — długie
     /// włosy, węższe ramiona, wokalistka w sukience do kolan (tułów i spódnica w kolorze ubrania, nogi w kolorze skóry).
-    private static func figure(_ parts: Parts, _ spec: Spec, _ p: Pose) {
+    private static func figure(_ parts: Parts, _ spec: Spec, _ p: Pose, dressed: Bool? = nil) {
         let female = spec.body == .female
-        let dress = female && spec.role == .vocalist
+        // Tańcząca kobieta (u559) — sukienka z `dressed`.
+        let dress = dressed ?? (female && spec.role == .vocalist)
         let skinP = parts.of(skin), hairP = parts.of(female ? hairFemale : hair), shirt = parts.of(spec.color)
         let pantsP = dress ? skinP : parts.of(pants)
         let shoesP = parts.of(shoes)
@@ -495,6 +499,54 @@ enum ScenePeople {
             case .drummer: drumKit(parts, spec)
             }
             return parts.done("prop:\(id)", scale: spec.height / base)
+        }
+    }
+
+    // MARK: Postacie tańczące (u559)
+
+    /// Postawy solo (w miejscu i w grupach) i kolor ubrania w siatce postaci tańczącej (jak `SOLO_POSES`, `DANCER_OUTFIT` w CRM).
+    static let soloPoses = ["up", "pump", "clap", "sway", "point", "swing"]
+    static let dancerOutfit = "#808081"
+    /// Postawy taneczne w skali 178 cm (jak `DANCE_POSES` w CRM): ręce — łokieć, nadgarstek, czubek dłoni; nogi — biodro, kolano,
+    /// kostka. Pary: partner przodem do partnerki — trzymanie taneczne 38 cm, wolny taniec 32 cm.
+    private static let dancePoses: [String: (arms: [[V3]], legs: [[V3]])] = [
+        "up": (arms: [[V3(0.016, 0.353, 1.663), V3(0.07, 0.349, 1.907), V3(0.09, 0.394, 2.038)], [V3(0.016, -0.353, 1.663), V3(0.07, -0.349, 1.907), V3(0.09, -0.394, 2.038)]],
+                 legs: [[V3(0, 0.09, 0.93), V3(0.05, 0.1, 0.5), V3(0, 0.12, 0.085)], [V3(0, -0.09, 0.93), V3(0.05, -0.1, 0.5), V3(0, -0.12, 0.085)]]),
+        "pump": (arms: [[V3(0.022, 0.266, 1.173), V3(0.25, 0.22, 1.08), V3(0.387, 0.206, 1.053)], [V3(0.021, -0.341, 1.672), V3(0.094, -0.326, 1.91), V3(0.12, -0.366, 2.042)]],
+                 legs: [[V3(0, 0.09, 0.93), V3(0.02, 0.1, 0.5), V3(0, 0.11, 0.085)], [V3(0, -0.09, 0.93), V3(0.02, -0.1, 0.5), V3(0, -0.11, 0.085)]]),
+        "clap": (arms: [[V3(0.22, 0.237, 1.275), V3(0.3, 0.05, 1.42), V3(0.338, 0.006, 1.547)], [V3(0.22, -0.237, 1.275), V3(0.3, -0.05, 1.42), V3(0.338, -0.006, 1.547)]],
+                 legs: [[V3(0, 0.09, 0.93), V3(0.02, 0.1, 0.5), V3(0, 0.11, 0.085)], [V3(0, -0.09, 0.93), V3(0.02, -0.1, 0.5), V3(0, -0.11, 0.085)]]),
+        "sway": (arms: [[V3(0.061, 0.28, 1.184), V3(0.28, 0.16, 1.18), V3(0.417, 0.16, 1.207)], [V3(0.062, -0.281, 1.184), V3(0.28, -0.16, 1.2), V3(0.416, -0.16, 1.234)]],
+                 legs: [[V3(0, 0.09, 0.93), V3(0.09, 0.11, 0.5), V3(0.02, 0.11, 0.085)], [V3(0, -0.09, 0.93), V3(0.02, -0.1, 0.5), V3(0, -0.11, 0.085)]]),
+        "point": (arms: [[V3(-0.056, 0.31, 1.196), V3(0.02, 0.21, 0.98), V3(0.074, 0.102, 0.908)], [V3(0.065, -0.379, 1.632), V3(0.13, -0.47, 1.855), V3(0.165, -0.547, 1.967)]],
+                 legs: [[V3(0, 0.09, 0.93), V3(0.04, 0.17, 0.5), V3(0.05, 0.25, 0.085)], [V3(0, -0.09, 0.93), V3(0.02, -0.1, 0.5), V3(0, -0.11, 0.085)]]),
+        "swing": (arms: [[V3(0.18, 0.244, 1.234), V3(0.42, 0.22, 1.3), V3(0.559, 0.22, 1.314)], [V3(-0.014, -0.245, 1.167), V3(-0.2, -0.24, 1), V3(-0.252, -0.24, 0.87)]],
+                 legs: [[V3(0, 0.09, 0.93), V3(0.12, 0.1, 0.5), V3(0.16, 0.11, 0.085)], [V3(0, -0.09, 0.93), V3(-0.04, -0.1, 0.5), V3(-0.12, -0.11, 0.085)]]),
+        "closed_man": (arms: [[V3(-0.034, 0.352, 1.218), V3(0.16, 0.42, 1.36), V3(0.174, 0.42, 1.499)], [V3(0.202, -0.24, 1.254), V3(0.4, -0.12, 1.16), V3(0.457, 0.008, 1.16)]],
+                 legs: [[V3(0, 0.09, 0.93), V3(0.02, 0.1, 0.5), V3(0, 0.11, 0.085)], [V3(0, -0.09, 0.93), V3(0.02, -0.1, 0.5), V3(0, -0.11, 0.085)]]),
+        "closed_woman": (arms: [[V3(0.212, 0.329, 1.328), V3(0.3, 0.17, 1.5), V3(0.408, 0.17, 1.59)], [V3(0.023, -0.384, 1.244), V3(0.2, -0.4, 1.42), V3(0.214, -0.4, 1.559)]],
+                 legs: [[V3(0, 0.09, 0.93), V3(0.02, 0.1, 0.5), V3(0, 0.11, 0.085)], [V3(0, -0.09, 0.93), V3(0.02, -0.1, 0.5), V3(0, -0.11, 0.085)]]),
+        "slow_man": (arms: [[V3(0.098, 0.249, 1.186), V3(0.24, 0.16, 1), V3(0.33, 0.052, 1)], [V3(0.098, -0.249, 1.186), V3(0.24, -0.16, 1), V3(0.33, -0.052, 1)]],
+                 legs: [[V3(0, 0.09, 0.93), V3(0.02, 0.1, 0.5), V3(0, 0.11, 0.085)], [V3(0, -0.09, 0.93), V3(0.02, -0.1, 0.5), V3(0, -0.11, 0.085)]]),
+        "slow_woman": (arms: [[V3(0.221, 0.327, 1.343), V3(0.22, 0.15, 1.52), V3(0.334, 0.093, 1.577)], [V3(0.221, -0.327, 1.343), V3(0.22, -0.15, 1.52), V3(0.334, -0.093, 1.577)]],
+                 legs: [[V3(0, 0.09, 0.93), V3(0.02, 0.1, 0.5), V3(0, 0.11, 0.085)], [V3(0, -0.09, 0.93), V3(0.02, -0.1, 0.5), V3(0, -0.11, 0.085)]]),
+    ]
+    /// Postawa taneczna: tułów, szyja i głowa jak w postawie stojącej.
+    private static func dancePose(_ name: String) -> Pose {
+        guard let d = dancePoses[name] ?? dancePoses["sway"] else { return pose(.dj) }
+        var p = standing((d.arms[0][0], d.arms[0][1], d.arms[0][2]), (d.arms[1][0], d.arms[1][1], d.arms[1][2]))
+        p.legs = d.legs.map { Leg(hip: $0[0], knee: $0[1], ankle: $0[2]) }
+        return p
+    }
+
+    /// Bryła postaci tańczącej (jak `dancerMeshes` w CRM) w skali 178 cm: postawa, postać, sukienka; ubranie w kolorze `dancerOutfit`.
+    static func dancerMeshes(_ pose: String, _ body: Body, _ dress: Bool) -> [StructureMesh] {
+        let dressed = dress && body == .female
+        let id = "dancer:\(pose):\(body.rawValue):\(dressed ? 1 : 0)"
+        return SceneStructures.cached(id) {
+            let parts = Parts()
+            figure(parts, Spec(role: .dj, body: body, height: base, color: dancerOutfit, accent: dancerOutfit), dancePose(pose), dressed: dressed)
+            return parts.done("prop:\(id)", scale: 1)
         }
     }
 

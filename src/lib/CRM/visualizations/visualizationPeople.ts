@@ -8,6 +8,10 @@
  * 132 × 32 cm, klawisze na 1 m. Kolor ubrania (`color`) i instrumentu (`accent`: korpus gitary / basu, kotły perkusji) z ustawień.
  * Od u476 postać kobiety (`body: 'female'`, domyślnie 168 cm): węższe ramiona, talia i szersze biodra, długie włosy; wokalistka
  * w sukience do kolan (nogi w kolorze skóry, mniejsze buty), pozostałe role — w spodniach.
+ * Od u559 postacie tańczące (`dancerMeshes`, bawiący się goście na parkiecie): bez instrumentów, postawy taneczne `DANCE_POSES` —
+ * solo (ręce w górze, pięść w górze, klaskanie, kołysanie, „disco point”, krok z wymachem rąk) i w parze (trzymanie taneczne, wolny
+ * taniec — on z dłońmi na talii, ona z dłońmi na jego ramionach); kobieta w sukience albo w spodniach. Siatka w skali postaci 178 cm
+ * (wzrost — skala całej postaci), ubranie (koszula, bluzka, sukienka) w kolorze `DANCER_OUTFIT` — podmieniany na kolor osoby.
  * Te same liczby: `mavinci_cad/people.py` w wizualizatorze i `VisualizationPeople.swift` na Macu.
  */
 
@@ -210,11 +214,14 @@ function pose(role: PersonRole): Pose {
   }
 }
 
-/** Postać: głowa z włosami i nosem, szyja, tułów (klatka, talia — koszulka; miednica — spodnie), ręce, nogi, buty. */
-function figure(parts: Pieces, spec: PersonSpec, p: Pose) {
+/**
+ * Postać: głowa z włosami i nosem, szyja, tułów (klatka, talia — koszulka; miednica — spodnie), ręce, nogi, buty; `dressed` (u559,
+ * tańcząca kobieta) — w sukience niezależnie od roli.
+ */
+function figure(parts: Pieces, spec: PersonSpec, p: Pose, dressed?: boolean) {
   const female = spec.body === 'female';
   // Wokalistka (u476) w sukience: tułów i spódnica w kolorze ubrania, nogi w kolorze skóry.
-  const dress = female && spec.role === 'vocalist';
+  const dress = dressed ?? (female && spec.role === 'vocalist');
   const skin = parts.of(PEOPLE.skin);
   const hair = parts.of(female ? PEOPLE.hairFemale : PEOPLE.hair);
   const shirt = parts.of(spec.color);
@@ -456,6 +463,85 @@ export function personMeshes(spec: PersonSpec): MeyerMesh[] {
     else if (spec.role === 'keyboardist') keyboard(parts, spec);
     else drumKit(parts, spec);
     return scaled(parts.done(), spec.height / PEOPLE.base);
+  });
+}
+
+// MARK: Postacie tańczące (u559)
+
+export type DancePose = 'up' | 'pump' | 'clap' | 'sway' | 'point' | 'swing' | 'closed_man' | 'closed_woman' | 'slow_man' | 'slow_woman';
+/** Postawy solo (w miejscu i w grupach). */
+export const SOLO_POSES: readonly DancePose[] = ['up', 'pump', 'clap', 'sway', 'point', 'swing'];
+/** Kolor ubrania w siatce postaci tańczącej — podmieniany na kolor osoby. */
+export const DANCER_OUTFIT = '#808081';
+
+type Joint3 = readonly [number, number, number];
+type Chain = readonly [Joint3, Joint3, Joint3];
+/**
+ * Postawy taneczne w skali postaci 178 cm (lewa strona — +y): ręce — łokieć, nadgarstek, czubek dłoni (ramię 28 cm, przedramię
+ * 25 cm, dłoń 14 cm), nogi — biodro, kolano, kostka. Pary: partner przodem do partnerki — trzymanie taneczne 38 cm (jego lewa dłoń
+ * trzyma jej prawą w górze, prawa na jej plecach, jej lewa na jego prawym ramieniu), wolny taniec 32 cm.
+ */
+export const DANCE_POSES: Record<DancePose, { arms: readonly [Chain, Chain]; legs: readonly [Chain, Chain] }> = {
+  up: {
+    arms: [[[0.016, 0.353, 1.663], [0.07, 0.349, 1.907], [0.09, 0.394, 2.038]], [[0.016, -0.353, 1.663], [0.07, -0.349, 1.907], [0.09, -0.394, 2.038]]],
+    legs: [[[0, 0.09, 0.93], [0.05, 0.1, 0.5], [0, 0.12, 0.085]], [[0, -0.09, 0.93], [0.05, -0.1, 0.5], [0, -0.12, 0.085]]],
+  },
+  pump: {
+    arms: [[[0.022, 0.266, 1.173], [0.25, 0.22, 1.08], [0.387, 0.206, 1.053]], [[0.021, -0.341, 1.672], [0.094, -0.326, 1.91], [0.12, -0.366, 2.042]]],
+    legs: [[[0, 0.09, 0.93], [0.02, 0.1, 0.5], [0, 0.11, 0.085]], [[0, -0.09, 0.93], [0.02, -0.1, 0.5], [0, -0.11, 0.085]]],
+  },
+  clap: {
+    arms: [[[0.22, 0.237, 1.275], [0.3, 0.05, 1.42], [0.338, 0.006, 1.547]], [[0.22, -0.237, 1.275], [0.3, -0.05, 1.42], [0.338, -0.006, 1.547]]],
+    legs: [[[0, 0.09, 0.93], [0.02, 0.1, 0.5], [0, 0.11, 0.085]], [[0, -0.09, 0.93], [0.02, -0.1, 0.5], [0, -0.11, 0.085]]],
+  },
+  sway: {
+    arms: [[[0.061, 0.28, 1.184], [0.28, 0.16, 1.18], [0.417, 0.16, 1.207]], [[0.062, -0.281, 1.184], [0.28, -0.16, 1.2], [0.416, -0.16, 1.234]]],
+    legs: [[[0, 0.09, 0.93], [0.09, 0.11, 0.5], [0.02, 0.11, 0.085]], [[0, -0.09, 0.93], [0.02, -0.1, 0.5], [0, -0.11, 0.085]]],
+  },
+  point: {
+    arms: [[[-0.056, 0.31, 1.196], [0.02, 0.21, 0.98], [0.074, 0.102, 0.908]], [[0.065, -0.379, 1.632], [0.13, -0.47, 1.855], [0.165, -0.547, 1.967]]],
+    legs: [[[0, 0.09, 0.93], [0.04, 0.17, 0.5], [0.05, 0.25, 0.085]], [[0, -0.09, 0.93], [0.02, -0.1, 0.5], [0, -0.11, 0.085]]],
+  },
+  swing: {
+    arms: [[[0.18, 0.244, 1.234], [0.42, 0.22, 1.3], [0.559, 0.22, 1.314]], [[-0.014, -0.245, 1.167], [-0.2, -0.24, 1], [-0.252, -0.24, 0.87]]],
+    legs: [[[0, 0.09, 0.93], [0.12, 0.1, 0.5], [0.16, 0.11, 0.085]], [[0, -0.09, 0.93], [-0.04, -0.1, 0.5], [-0.12, -0.11, 0.085]]],
+  },
+  closed_man: {
+    arms: [[[-0.034, 0.352, 1.218], [0.16, 0.42, 1.36], [0.174, 0.42, 1.499]], [[0.202, -0.24, 1.254], [0.4, -0.12, 1.16], [0.457, 0.008, 1.16]]],
+    legs: [[[0, 0.09, 0.93], [0.02, 0.1, 0.5], [0, 0.11, 0.085]], [[0, -0.09, 0.93], [0.02, -0.1, 0.5], [0, -0.11, 0.085]]],
+  },
+  closed_woman: {
+    arms: [[[0.212, 0.329, 1.328], [0.3, 0.17, 1.5], [0.408, 0.17, 1.59]], [[0.023, -0.384, 1.244], [0.2, -0.4, 1.42], [0.214, -0.4, 1.559]]],
+    legs: [[[0, 0.09, 0.93], [0.02, 0.1, 0.5], [0, 0.11, 0.085]], [[0, -0.09, 0.93], [0.02, -0.1, 0.5], [0, -0.11, 0.085]]],
+  },
+  slow_man: {
+    arms: [[[0.098, 0.249, 1.186], [0.24, 0.16, 1], [0.33, 0.052, 1]], [[0.098, -0.249, 1.186], [0.24, -0.16, 1], [0.33, -0.052, 1]]],
+    legs: [[[0, 0.09, 0.93], [0.02, 0.1, 0.5], [0, 0.11, 0.085]], [[0, -0.09, 0.93], [0.02, -0.1, 0.5], [0, -0.11, 0.085]]],
+  },
+  slow_woman: {
+    arms: [[[0.221, 0.327, 1.343], [0.22, 0.15, 1.52], [0.334, 0.093, 1.577]], [[0.221, -0.327, 1.343], [0.22, -0.15, 1.52], [0.334, -0.093, 1.577]]],
+    legs: [[[0, 0.09, 0.93], [0.02, 0.1, 0.5], [0, 0.11, 0.085]], [[0, -0.09, 0.93], [0.02, -0.1, 0.5], [0, -0.11, 0.085]]],
+  },
+};
+
+/** Postawa taneczna: tułów, szyja i głowa jak w postawie stojącej. */
+function dancePose(name: DancePose): Pose {
+  const d = DANCE_POSES[name];
+  const v = (p: Joint3): V3 => [p[0], p[1], p[2]];
+  const base = standing([
+    { elbow: v(d.arms[0][0]), wrist: v(d.arms[0][1]), tip: v(d.arms[0][2]) },
+    { elbow: v(d.arms[1][0]), wrist: v(d.arms[1][1]), tip: v(d.arms[1][2]) },
+  ]);
+  return { ...base, legs: [{ hip: v(d.legs[0][0]), knee: v(d.legs[0][1]), ankle: v(d.legs[0][2]) }, { hip: v(d.legs[1][0]), knee: v(d.legs[1][1]), ankle: v(d.legs[1][2]) }] };
+}
+
+/** Bryła postaci tańczącej (u559) w skali 178 cm: postawa, mężczyzna albo kobieta, sukienka; ubranie w kolorze `DANCER_OUTFIT`. */
+export function dancerMeshes(name: DancePose, body: PersonBody, dress: boolean): MeyerMesh[] {
+  const id = `dancer:${name}:${body}:${dress && body === 'female' ? 1 : 0}`;
+  return cached(id, () => {
+    const parts = new Pieces(`prop:${id}`);
+    figure(parts, { role: 'dj', body, height: PEOPLE.base, color: DANCER_OUTFIT, accent: DANCER_OUTFIT }, dancePose(name), dress && body === 'female');
+    return parts.done();
   });
 }
 

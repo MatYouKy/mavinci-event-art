@@ -21,6 +21,7 @@ import {
   FURNITURE, FURNITURE_PRESETS, FURNITURE_TYPES, SCREEN_STYLES, furnitureCardType, furnitureFootprint, furnitureOf, screenCardStyle,
 } from './visualizationFurniture';
 import { PEOPLE, PERSON_ROLES, personBounds, personOf, personRoleLabel } from './visualizationPeople';
+import { DANCERS, dancersCad, dancersFootprint, dancersOf, dancersTop } from './visualizationDancers';
 import { ROLL_CASINGS, ROLL_FORMATS, ROLL_SCREEN, rollScreenFootprint, rollScreenOf } from './visualizationRollScreen';
 import {
   ATTRACTION, ATTRACTION_TYPES, LAMP_SIDES, attractionCardType, attractionCards, attractionFootprint, attractionLabel, attractionOf, attractionTop,
@@ -58,7 +59,7 @@ export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
   | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'composition' | 'prop' | 'column' | 'window' | 'door'
   | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture' | 'person' | 'projection_screen' | 'attraction' | 'scenery'
-  | 'banner';
+  | 'banner' | 'dancers';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -298,6 +299,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   { kind: 'dance_floor', label: 'Parkiet', equipmentKind: null, layer: 'Parkiet', color: '#bde0fe', group: 'scena' },
   // Postacie na scenie (u472): DJ, wokalista, gitarzysta, basista, perkusista, klawiszowiec — z instrumentem.
   { kind: 'person', label: 'Postać', equipmentKind: null, layer: 'Scena', color: '#b08a6e', group: 'scena' },
+  // Bawiący się goście (u559): symulacja parkietu dla zadeklarowanej liczby osób — solo, w parach i w grupach.
+  { kind: 'dancers', label: 'Bawiący się goście', equipmentKind: null, layer: 'Parkiet', color: '#e64980', group: 'scena' },
   { kind: 'led_wall', label: 'Ekran LED', equipmentKind: 'led_wall', layer: 'Ekran LED', color: '#1d3557', group: 'multimedia' },
   // Telewizor (u460): karta z magazynu z wyszukiwania („Telewizor …”) albo spoza magazynu z dowolną przekątną (panel).
   { kind: 'tv', label: 'Telewizor', equipmentKind: null, layer: 'Ekran LED', color: '#343a40', group: 'multimedia' },
@@ -352,7 +355,7 @@ export const LOCKED_HEIGHT_KINDS: SceneKind[] = [
   'stage', 'table_round', 'table_rect', 'buffet', 'seating', 'dance_floor', 'lift', 'column', 'window', 'door', 'audience', 'speaker_line',
 ];
 /** Rodzaje, które stawia się na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem). */
-export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop', 'tv', 'furniture', 'person', 'attraction', 'scenery'];
+export const STACKABLE_KINDS: SceneKind[] = ['decor', 'composition', 'prop', 'tv', 'furniture', 'person', 'attraction', 'scenery', 'dancers'];
 /** Rodzaje przyciągane do ścian sali. */
 export const WALL_KINDS: SceneKind[] = ['window', 'door'];
 /** Elementy sali (grupa „Sala”: słup, okno, drzwi) — edytowane w trybie „Sala”, w aranżacji zablokowane. */
@@ -921,6 +924,12 @@ export const SCENE_NUMBER_PARAMS: Partial<Record<SceneKind, SceneNumberParam[]>>
   stanchion: [
     { key: 'count', label: 'Słupki', min: STANCHION.count.min, max: STANCHION.count.max, step: 1 },
     { key: 'spacing', label: 'Rozstaw słupków', min: STANCHION.spacing.min, max: STANCHION.spacing.max, step: 0.05, unit: 'm' },
+  ],
+  // Bawiący się goście (u559): liczba osób i parkiet (udziały par, grup i kobiet oraz ziarno układu — w panelu).
+  dancers: [
+    { key: 'count', label: 'Osoby na parkiecie', min: DANCERS.count.min, max: DANCERS.count.max, step: 1 },
+    { key: 'length', label: 'Długość parkietu', min: DANCERS.size.min, max: DANCERS.size.max, step: 0.5, unit: 'm' },
+    { key: 'width', label: 'Szerokość parkietu', min: DANCERS.size.min, max: DANCERS.size.max, step: 0.5, unit: 'm' },
   ],
   // Plakat (u557): format wydruku (domyślnie 2 × 3 m).
   banner: [
@@ -2005,6 +2014,12 @@ export function newSceneItem(
       Object.assign(params, { count: STANCHION.count.default, spacing: STANCHION.spacing.default, rope: 'red', post: 'gold' });
       if (!entry) name = 'Słupki z kordonem';
       break;
+    case 'dancers':
+      // Bawiący się goście (u559): parkiet 6 × 6 m, 40 osób (udziały par, grup i kobiet — domyślne).
+      Object.assign(params, { count: DANCERS.count.default, length: DANCERS.size.default, width: DANCERS.size.default });
+      z = 0;
+      name = 'Bawiący się goście';
+      break;
     case 'person': {
       // Postać (u472): rola z wpisu palety (`rola` albo `rola:female` — kobieta, u476); wzrost i kolory — domyślne (w ustawieniach).
       const [key, body] = (preset ?? '').split(':');
@@ -2731,6 +2746,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       // Postać (u472): obrys postaci z instrumentem (z brył).
       ({ x0, x1, y0, y1 } = personBounds(personOf(item)));
       break;
+    case 'dancers':
+      // Bawiący się goście (u559): parkiet.
+      ({ x0, x1, y0, y1 } = dancersFootprint(dancersOf(item)));
+      break;
     case 'table_rect': {
       const chairs = num(p.sides, 2) > 0 && num(p.seats_per_side, 0) > 0 ? CHAIR_ZONE_M : 0;
       const half = num(p.length, 1.8) / 2;
@@ -3105,6 +3124,7 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     // Plakat (u557): wysokość elementu to górna krawędź (obejma na statywie wystaje 5 mm).
     case 'banner': return item.z + bannerTopExtra(bannerOf(item));
     case 'person': return item.z + personBounds(personOf(item)).top;
+    case 'dancers': return item.z + dancersTop(dancersOf(item));
     default: return item.z + size.h;
   }
 }
@@ -3394,6 +3414,27 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         if (typeof v !== 'string' || !HEX_COLOR.test(v)) return { scene: null, error: `${info.label}: kolor w zapisie #rrggbb.` };
         params[key] = v.toLowerCase();
       }
+    }
+    if (kind === 'dancers') {
+      // Bawiący się goście (u559): udziały kobiet, par i grup (pary i grupy razem najwyżej wszyscy), ziarno układu.
+      const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
+      for (const key of ['women', 'pairs', 'groups']) {
+        if (!given(key)) continue;
+        const n = typeof source[key] === 'number' ? (source[key] as number) : NaN;
+        if (!Number.isFinite(n) || n < 0 || n > 1) return { scene: null, error: `${info.label}: udział od 0 do 1.` };
+        params[key] = round(n, 3);
+      }
+      if (typeof params.pairs === 'number' && typeof params.groups === 'number' && params.pairs + params.groups > 1 + 1e-9) {
+        return { scene: null, error: `${info.label}: pary i grupy razem najwyżej wszyscy.` };
+      }
+      if (given('seed')) {
+        const n = typeof source.seed === 'number' ? source.seed : NaN;
+        if (!Number.isInteger(n) || n < DANCERS.seed.min || n > DANCERS.seed.max) {
+          return { scene: null, error: `${info.label}: układ od ${DANCERS.seed.min} do ${DANCERS.seed.max}.` };
+        }
+        params.seed = n;
+      }
+      if (typeof params.count === 'number' && !Number.isInteger(params.count)) return { scene: null, error: `${info.label}: liczba osób — całkowita.` };
     }
     if (kind === 'furniture') {
       // Meble i parawany (u471): rodzaj, miejsca sofy, kolor, wygląd parawanu, panele, odchylenie paneli, szerokość i wysokość.
@@ -4258,6 +4299,12 @@ export function cadScene(
         Object.assign(params, {
           role: person.role, ...(person.body === 'female' ? { body: 'female' } : {}), height: round(person.height, 3), color: person.color, accent: person.accent,
         });
+        break;
+      }
+      case 'dancers': {
+        // Bawiący się goście (u559, `dancers.dancers_parts`): parkiet i gotowa lista osób z układu CRM (ten sam co na Macu).
+        const spec = dancersOf(item);
+        Object.assign(params, { length: round(spec.length, 3), width: round(spec.width, 3), count: spec.count, people: dancersCad(spec) });
         break;
       }
       case 'furniture': {

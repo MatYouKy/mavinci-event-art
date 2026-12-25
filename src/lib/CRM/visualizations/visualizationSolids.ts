@@ -32,8 +32,9 @@ import { fixtureAim } from './visualizationLights';
 import { furnitureMeshes, furnitureOf } from './visualizationFurniture';
 import { attractionMeshes, attractionOf } from './visualizationAttractions';
 import { sceneryMeshes, sceneryOf } from './visualizationScenery';
+import { DANCERS, dancerPartColor, dancersLayout, dancersOf } from './visualizationDancers';
 import { BANNER, BANNER_POLE_X, bannerMeshes, bannerOf, bannerPoleTop, bannerStands } from './visualizationBanner';
-import { personMeshes, personOf } from './visualizationPeople';
+import { PEOPLE, dancerMeshes, personMeshes, personOf } from './visualizationPeople';
 import { rollScreenImage, rollScreenMeshes, rollScreenOf } from './visualizationRollScreen';
 import {
   TABLE_WARE, buffetLayout, buffetWareMeshes, chairMeshes, drapeMeshes, placeMeshes, tableDressing, tableRole, tablewareLook, wreathMeshes,
@@ -63,9 +64,10 @@ export interface SceneSolid {
   /**
    * Siatka kompozycji dekoracji (`visualizationDecor.ts`) albo bryły Meyer Sound (`visualizationMeyer.ts`): trójkąty w układzie
    * stojącym w `origin`, obróconym o `yaw` i pochylonym o `pitch`; `center` i `size` to wtedy prostopadłościan obejmujący siatkę
-   * (zaznaczanie, wysokość). `key` — ta sama siatka w wielu elementach (rysowana raz, jako instancje).
+   * (zaznaczanie, wysokość). `key` — ta sama siatka w wielu elementach (rysowana raz, jako instancje); `scale` (u559, bawiący się
+   * goście) — skala siatki we wszystkich osiach (wzrost osoby), domyślnie 1.
    */
-  mesh?: { key: string; part: SolidMesh; origin: [number, number, number] };
+  mesh?: { key: string; part: SolidMesh; origin: [number, number, number]; scale?: number };
   /** Część bryły bez znaczenia dla pokrycia (dalsze części skrzyni Meyer Sound, rama, łączniki) — nie jest osobną skrzynią. */
   detail?: boolean;
 }
@@ -478,6 +480,34 @@ export function sceneItemSolids(
       // Postać (u472): postać z instrumentem; stopy na wysokości elementu.
       parts(personMeshes(personOf(item)), 0, 0, item.z);
       break;
+    case 'dancers': {
+      // Bawiący się goście (u559): obrys parkietu na podłodze, osoby z układu — siatka postawy w skali wzrostu, obrócona o kierunek
+      // osoby, ubranie w kolorze osoby (wspólne siatki rysowane jako instancje).
+      const spec = dancersOf(item);
+      const B = DANCERS.border;
+      const z = item.z + B.height / 2;
+      add('box', 0, (spec.width - B.width) / 2, z, spec.length, B.width, B.height, B.color);
+      add('box', 0, -(spec.width - B.width) / 2, z, spec.length, B.width, B.height, B.color);
+      add('box', (spec.length - B.width) / 2, 0, z, B.width, spec.width - 2 * B.width, B.height, B.color);
+      add('box', -(spec.length - B.width) / 2, 0, z, B.width, spec.width - 2 * B.width, B.height, B.color);
+      for (const dancer of dancersLayout(spec).people) {
+        const k = dancer.height / PEOPLE.base;
+        const origin: [number, number, number] = [item.x + dancer.x * c - dancer.y * s, item.y + dancer.x * s + dancer.y * c, item.z];
+        const yaw = item.rotation + dancer.yaw;
+        const cy = Math.cos((yaw * Math.PI) / 180);
+        const sy = Math.sin((yaw * Math.PI) / 180);
+        for (const mesh of dancerMeshes(dancer.pose, dancer.body, dancer.dress)) {
+          const mx = ((mesh.min[0] + mesh.max[0]) / 2) * k;
+          const my = ((mesh.min[1] + mesh.max[1]) / 2) * k;
+          out.push({
+            shape: 'box', center: [origin[0] + mx * cy - my * sy, origin[1] + mx * sy + my * cy, item.z + ((mesh.min[2] + mesh.max[2]) / 2) * k],
+            size: [(mesh.max[0] - mesh.min[0]) * k, (mesh.max[1] - mesh.min[1]) * k, (mesh.max[2] - mesh.min[2]) * k], yaw, pitch: 0,
+            color: dancerPartColor(mesh.color, dancer), opacity: 1, mesh: { key: mesh.key, part: mesh, origin, scale: k }, detail: true,
+          });
+        }
+      }
+      break;
+    }
     case 'projection_screen':
       // Ekran zwijany z sufitu (u475): kaseta (maskownica) na suficie na wysokości elementu, płótno w dół.
       parts(rollScreenMeshes(rollScreenOf(item), item.z), 0, 0, item.z);

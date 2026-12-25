@@ -18,7 +18,7 @@ from typing import Callable
 import numpy as np
 import trimesh
 
-from . import attractions, banner, falling_star, furniture, meyer, people, rollscreen, scenery, structures, tableware
+from . import attractions, banner, dancers, falling_star, furniture, meyer, people, rollscreen, scenery, structures, tableware
 from .arrays import box_matrices, speaker_array
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
 from .scene import Item, Scene, item_matrix, speaker_cabinets
@@ -45,6 +45,7 @@ COLORS: dict[str, RGBA] = {
     "attraction": (0.56, 0.23, 0.27, 1.0),
     "scenery": (0.79, 0.7, 0.46, 1.0),
     "banner": (0.91, 0.9, 0.87, 1.0),
+    "dancers": (0.9, 0.29, 0.5, 1.0),
     "person": (0.69, 0.54, 0.43, 1.0),
     "projection_screen": (0.72, 0.74, 0.76, 1.0),
     "tv": (0.09, 0.09, 0.1, 1.0),
@@ -1270,6 +1271,17 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         key = geo.register(_key("roll_screen", spec["width"], spec["format"], spec["casing"], spec["rolled"], round(bottom, 4)),
                            lambda: rollscreen.roll_screen_mesh(spec, item.z))
         part(item.name, np.eye(4), key, color=COLORS["projection_screen"])
+        return out
+    if item.kind == "dancers":
+        # Bawiący się goście (u559, dancers.py): obrys parkietu i osoby z gotowej listy CRM — postać w skali wzrostu w miejscu osoby,
+        # obrócona o jej kierunek; spód na ``z``.
+        spec = dancers.check_spec(p, item.name)
+        key = geo.register(_key("dancers_border", spec["length"], spec["width"]), lambda: dancers.border_mesh(spec["length"], spec["width"]))
+        part(f"Parkiet — {item.name}"[:120], np.eye(4), key, color=COLORS["dancers"], catalog=None)
+        for i, d in enumerate(spec["people"]):
+            key = geo.register(_key("dancer", d["pose"], d["body"], int(d["dress"]), d["color"], d["height"]), lambda d=d: dancers.person_mesh(d))
+            label = f"{'Kobieta' if d['body'] == 'female' else 'Mężczyzna'} {i + 1} — {item.name}"
+            part(label[:120], item_matrix(d["x"], d["y"], 0.0, d["yaw"]), key, color=COLORS["dancers"], catalog=None)
         return out
     if item.kind == "person":
         # Postać na scenie (u472, people.py): rola z instrumentem, wzrost i kolory z CRM; stopy na ``z``.

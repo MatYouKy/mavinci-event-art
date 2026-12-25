@@ -97,6 +97,7 @@ import {
 import {
   PEOPLE, PERSON_BODIES, PERSON_ROLES, personHasAccent, personOf, personRoleLabel, type PersonBody, type PersonRole,
 } from '@/lib/CRM/visualizations/visualizationPeople';
+import { DANCERS, danceFloorFit, dancersLayout, dancersOf } from '@/lib/CRM/visualizations/visualizationDancers';
 import {
   ATTRACTION, ATTRACTION_TYPES, LAMP_SIDES, attractionCardType, attractionColor, attractionLabel, attractionOf, attractionQuery,
   isAttractionDishCard, isAttractionLampCard, isGameTable, type AttractionType, type LampSide,
@@ -1386,6 +1387,14 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     showSnackbar(`Kompozycja na ${created.length} ${created.length === 1 ? 'stole' : 'stołach'}`, 'success');
   };
 
+  /** Bawiący się goście (u559): „Na cały parkiet” — środek, kierunek i wymiary parkietu pod środkiem elementu (już tak — `null`). */
+  const fitDancers = (item: SceneItem) => {
+    const fit = danceFloorFit(items, item.x, item.y);
+    const spec = dancersOf(item);
+    if (!fit || (fit.x === item.x && fit.y === item.y && fit.z === item.z && fit.rotation === item.rotation && fit.length === spec.length && fit.width === spec.width)) return null;
+    return () => update(item.id, { x: fit.x, y: fit.y, z: fit.z, rotation: fit.rotation, params: { ...item.params, length: fit.length, width: fit.width } });
+  };
+
   /** Nakrycie stołu (u402) na wszystkich stołach w scenie: obrus, krzesła, zastawa i kieliszki jak na `source`. */
   const dressAllTables = (source: SceneItem) => {
     const tables = latest.current.filter((i) => (i.kind === 'table_round' || i.kind === 'table_rect') && i.id !== source.id);
@@ -1739,6 +1748,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const point = at ?? viewRef.current?.center() ?? { x: 0, y: 0 };
     const rotation = kind === 'stage' ? 0 : kind === 'seating' ? normalizeDegrees((stage?.rotation ?? 0) + 180) : stage?.rotation ?? 0;
     const item = newSceneItem(kind, { ...point, rotation }, picked, newId(), stageHeight, preset);
+    // Bawiący się goście (u559): na parkiecie pod punktem — cały parkiet, stopy na wierzchu płyty.
+    const floorFit = kind === 'dancers' ? danceFloorFit(latest.current, item.x, item.y) : null;
+    if (floorFit) Object.assign(item, { x: floorFit.x, y: floorFit.y, rotation: floorFit.rotation, params: { ...item.params, length: floorFit.length, width: floorFit.width } });
     // Scena przy ścianie (u465): tyłem do niej, przodem do sali.
     if (kind === 'stage') Object.assign(item, stagePlacement(item.x, item.y, Number(item.params.depth) || 4, walls));
     if (kind === 'table_round' || kind === 'table_rect') {
@@ -1746,6 +1758,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
     if (kind === 'buffet') item.name = `Bufet ${latest.current.filter((i) => i.kind === 'buffet').length + 1}`;
     if (STACKABLE_KINDS.includes(kind)) item.z = surfaceTop(item.x, item.y, latest.current);
+    if (floorFit) item.z = Math.max(item.z, floorFit.z);
     // Scenografia (u523): góra nad ekranem — na wysokości boków nad podłogą albo sceną.
     if (kind === 'scenery' && sceneryOf(item).top) item.z = Math.round((item.z + SCENERY.set.topZ) * 1000) / 1000;
     // Wieża (u430): na podłodze albo na scenie pod punktem; podstawa aluminiowa z magazynu.
@@ -2188,6 +2201,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         standCards={standCards} stand={standFor(item)} starCards={starCards} onStarCards={loadStarCards}
         onWare={(entry) => setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }))}
         onDressTables={table ? () => dressAllTables(item) : null}
+        onFitFloor={item.kind === 'dancers' ? fitDancers(item) : null}
         onDuplicate={inGroup ? () => applyCopies(duplicateNearby(latest.current, ids, namesRef.current, newId)) : duplicate}
         onEquipment={() => setPicker({
           kind: item.kind, replace: item.id,
@@ -3101,7 +3115,7 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
-  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
+  owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, onFitFloor, surface, dmx,
   lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, attractionCards, onLock, onLive, standCards, stand, starCards, onStarCards,
 }: {
   /** Karty spadającej gwiazdy z magazynu (u558); `null` — jeszcze nie wczytane (`onStarCards` — wczytaj). */
@@ -3143,6 +3157,8 @@ function ItemPanel({
   /** Nakrycie stołu (u402): sprzęt z magazynu do wyboru, nazwy sprzętu, wybrany sprzęt do katalogu, „Na wszystkie stoły”. */
   tableWare: TableWare | null; nameOf: (equipmentId: string) => string | null; onWare: (entry: SceneCatalogItem) => void;
   onDressTables: (() => void) | null;
+  /** Bawiący się goście (u559): „Na cały parkiet” — parkiet pod środkiem elementu; `null` — brak parkietu pod nim. */
+  onFitFloor: (() => void) | null;
   /** Linia odniesienia (u398) i przesunięcie elementu na odległość od niej (najbliższa krawędź). */
   reference: SceneReference | null; onReferenceDistance: (value: number) => void;
   /**
@@ -3293,6 +3309,7 @@ function ItemPanel({
       {item.kind === 'scenery' && <SceneryPanel item={item} canEdit={canEdit} onChange={onChange} cards={starCards} onCards={onStarCards} nameOf={nameOf} />}
       {item.kind === 'banner' && <BannerPanel item={item} cards={standCards} support={support} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'person' && <PersonPanel item={item} canEdit={canEdit} onChange={onChange} />}
+      {item.kind === 'dancers' && <DancersPanel item={item} canEdit={canEdit} onChange={onChange} onFitFloor={onFitFloor} />}
       {item.kind === 'projection_screen' && <RollScreenPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {(item.kind === 'table_round' || item.kind === 'table_rect' || item.kind === 'seating') && (
         <TableDressingPanel item={item} canEdit={canEdit} onChange={onChange} ware={tableWare} owned={owned} nameOf={nameOf} onWare={onWare}
@@ -5331,6 +5348,62 @@ function RollScreenPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit
 }
 
 /** Postać (u472): rola (z instrumentem), wzrost, kolor ubrania i instrumentu (gitara, bas, kotły perkusji). */
+/**
+ * Bawiący się goście (u559): udziały kobiet, osób w parach i w grupach (reszta solo), „Ułóż inaczej” (inne losowanie), „Na cały
+ * parkiet”; pod spodem — gęstość, skład, wzrost i osoby, dla których zabrakło miejsca. Liczba osób i wymiary parkietu — pola wyżej.
+ */
+function DancersPanel({ item, canEdit, onChange, onFitFloor }: {
+  item: SceneItem; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void; onFitFloor: (() => void) | null;
+}) {
+  const spec = dancersOf(item);
+  const layout = dancersLayout(spec);
+  const D = DANCERS;
+  const set = (key: string, value: number | null) => {
+    const params = { ...item.params };
+    if (value === null) delete params[key];
+    else params[key] = value;
+    onChange({ params });
+  };
+  const pct = (v: number) => Math.round(v * 100);
+  const share = (key: 'women' | 'pairs' | 'groups', text: string, max: number) => (
+    <RoomDimension text={text} unit="%" value={pct(spec[key])} min={0} max={pct(max)} disabled={!canEdit}
+      onCommit={(v) => set(key, Math.abs(v / 100 - D.share[key]) < 1e-9 ? null : Math.round(v * 10) / 1000)} />
+  );
+  const heights = (body: 'female' | 'male') => {
+    const list = layout.people.filter((p) => p.body === body).map((p) => p.height);
+    if (!list.length) return null;
+    const avg = list.reduce((a, b) => a + b, 0) / list.length;
+    return `${body === 'female' ? 'kobiety' : 'mężczyźni'} ${plNumber(Math.min(...list), 2)}–${plNumber(Math.max(...list), 2)} m (śr. ${plNumber(avg, 2)})`;
+  };
+  const area = spec.length * spec.width;
+  const placed = layout.people.length;
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <div className="grid grid-cols-3 gap-2">
+        {share('women', 'Kobiety', 1)}
+        {share('pairs', 'W parach', 1)}
+        {share('groups', 'W grupach', 1 - spec.pairs)}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={secondaryButton} disabled={!canEdit} onClick={() => set('seed', spec.seed >= D.seed.max ? D.seed.min : spec.seed + 1)}>
+          Ułóż inaczej
+        </button>
+        {onFitFloor && <button type="button" className={secondaryButton} disabled={!canEdit} onClick={onFitFloor}>Na cały parkiet</button>}
+      </div>
+      <p className="text-xs text-[#e5e4e2]/60">
+        Parkiet {plNumber(area, 1)} m² · {plNumber(area / spec.count, 2)} m² na osobę · {layout.pairs} par, {layout.groups} grup ({layout.groupPeople} os.),
+        {' '}{layout.solo} solo · {layout.women} kobiet, {layout.men} mężczyzn
+      </p>
+      {placed > 0 && <p className="text-xs text-[#e5e4e2]/60">Wzrost: {[heights('female'), heights('male')].filter(Boolean).join(', ')}</p>}
+      {layout.overflow > 0 ? (
+        <p className="text-xs text-amber-300">Nie mieści się {layout.overflow} z {spec.count} osób — parkiet za mały.</p>
+      ) : layout.comfort === 0 && (
+        <p className="text-xs text-amber-300">Bardzo ciasno — bez przestrzeni osobistej.</p>
+      )}
+    </div>
+  );
+}
+
 function PersonPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void }) {
   const spec = personOf(item);
   const H = PEOPLE.height;

@@ -3,6 +3,8 @@ i ``VisualizationPeople.swift`` na Macu: DJ (słuchawki przy uchu), wokalista (m
 perkusista (na stołku za zestawem perkusyjnym) i klawiszowiec (klawiatura 88 klawiszy na statywie X). Postać przodem w +x,
 stopy na z = 0, środek w (0, 0); budowana dla wzrostu 178 cm i skalowana do wzrostu z CRM razem z instrumentem.
 Od u476 postać kobiety (``body: "female"``): węższe ramiona, talia i szersze biodra, długie włosy; wokalistka w sukience do kolan.
+Od u559 postacie tańczące (``dancer_parts``, bawiący się goście): postawy taneczne ``DANCE_POSES`` (solo i w parze), kobieta w sukience
+albo w spodniach; siatka w skali 178 cm, ubranie w kolorze z listy osób (w CRM — ``DANCER_OUTFIT`` podmieniany na kolor osoby).
 """
 
 from __future__ import annotations
@@ -160,9 +162,10 @@ def _limb(piece, pts, radii) -> None:
         piece.frustum(pts[k], pts[k + 1], radii[k], radii[k + 1], 12, False)
 
 
-def _figure(parts: _Pieces, spec: dict, p: dict) -> None:
+def _figure(parts: _Pieces, spec: dict, p: dict, dressed: bool | None = None) -> None:
     female = spec.get("body") == "female"
-    dress = female and spec["role"] == "vocalist"
+    # Wokalistka (u476) w sukience; tańcząca kobieta (u559) — z ``dressed``.
+    dress = (female and spec["role"] == "vocalist") if dressed is None else dressed
     skin = parts.of(P["skin"])
     hair = parts.of(P["hair_female"] if female else P["hair"])
     shirt = parts.of(spec["color"])
@@ -390,4 +393,72 @@ def person_mesh(spec: dict) -> trimesh.Trimesh:
     return to_mesh(person_parts(spec))
 
 
-__all__ = ["ROLES", "BODIES", "HEIGHT", "check_spec", "person_parts", "person_mesh"]
+# --- postacie tańczące (u559) ------------------------------------------------------------------
+
+# Kolor ubrania w siatce CRM (podmieniany na kolor osoby).
+DANCER_OUTFIT = "#808081"
+SOLO_POSES = ("up", "pump", "clap", "sway", "point", "swing")
+# Postawy taneczne w skali 178 cm (lewa strona — +y): ręce — łokieć, nadgarstek, czubek dłoni; nogi — biodro, kolano, kostka
+# (jak ``DANCE_POSES`` w CRM). Pary: partner przodem do partnerki — trzymanie taneczne 38 cm, wolny taniec 32 cm.
+DANCE_POSES = {
+    "up": {
+        "arms": (((0.016, 0.353, 1.663), (0.07, 0.349, 1.907), (0.09, 0.394, 2.038)), ((0.016, -0.353, 1.663), (0.07, -0.349, 1.907), (0.09, -0.394, 2.038))),
+        "legs": (((0, 0.09, 0.93), (0.05, 0.1, 0.5), (0, 0.12, 0.085)), ((0, -0.09, 0.93), (0.05, -0.1, 0.5), (0, -0.12, 0.085))),
+    },
+    "pump": {
+        "arms": (((0.022, 0.266, 1.173), (0.25, 0.22, 1.08), (0.387, 0.206, 1.053)), ((0.021, -0.341, 1.672), (0.094, -0.326, 1.91), (0.12, -0.366, 2.042))),
+        "legs": (((0, 0.09, 0.93), (0.02, 0.1, 0.5), (0, 0.11, 0.085)), ((0, -0.09, 0.93), (0.02, -0.1, 0.5), (0, -0.11, 0.085))),
+    },
+    "clap": {
+        "arms": (((0.22, 0.237, 1.275), (0.3, 0.05, 1.42), (0.338, 0.006, 1.547)), ((0.22, -0.237, 1.275), (0.3, -0.05, 1.42), (0.338, -0.006, 1.547))),
+        "legs": (((0, 0.09, 0.93), (0.02, 0.1, 0.5), (0, 0.11, 0.085)), ((0, -0.09, 0.93), (0.02, -0.1, 0.5), (0, -0.11, 0.085))),
+    },
+    "sway": {
+        "arms": (((0.061, 0.28, 1.184), (0.28, 0.16, 1.18), (0.417, 0.16, 1.207)), ((0.062, -0.281, 1.184), (0.28, -0.16, 1.2), (0.416, -0.16, 1.234))),
+        "legs": (((0, 0.09, 0.93), (0.09, 0.11, 0.5), (0.02, 0.11, 0.085)), ((0, -0.09, 0.93), (0.02, -0.1, 0.5), (0, -0.11, 0.085))),
+    },
+    "point": {
+        "arms": (((-0.056, 0.31, 1.196), (0.02, 0.21, 0.98), (0.074, 0.102, 0.908)), ((0.065, -0.379, 1.632), (0.13, -0.47, 1.855), (0.165, -0.547, 1.967))),
+        "legs": (((0, 0.09, 0.93), (0.04, 0.17, 0.5), (0.05, 0.25, 0.085)), ((0, -0.09, 0.93), (0.02, -0.1, 0.5), (0, -0.11, 0.085))),
+    },
+    "swing": {
+        "arms": (((0.18, 0.244, 1.234), (0.42, 0.22, 1.3), (0.559, 0.22, 1.314)), ((-0.014, -0.245, 1.167), (-0.2, -0.24, 1), (-0.252, -0.24, 0.87))),
+        "legs": (((0, 0.09, 0.93), (0.12, 0.1, 0.5), (0.16, 0.11, 0.085)), ((0, -0.09, 0.93), (-0.04, -0.1, 0.5), (-0.12, -0.11, 0.085))),
+    },
+    "closed_man": {
+        "arms": (((-0.034, 0.352, 1.218), (0.16, 0.42, 1.36), (0.174, 0.42, 1.499)), ((0.202, -0.24, 1.254), (0.4, -0.12, 1.16), (0.457, 0.008, 1.16))),
+        "legs": (((0, 0.09, 0.93), (0.02, 0.1, 0.5), (0, 0.11, 0.085)), ((0, -0.09, 0.93), (0.02, -0.1, 0.5), (0, -0.11, 0.085))),
+    },
+    "closed_woman": {
+        "arms": (((0.212, 0.329, 1.328), (0.3, 0.17, 1.5), (0.408, 0.17, 1.59)), ((0.023, -0.384, 1.244), (0.2, -0.4, 1.42), (0.214, -0.4, 1.559))),
+        "legs": (((0, 0.09, 0.93), (0.02, 0.1, 0.5), (0, 0.11, 0.085)), ((0, -0.09, 0.93), (0.02, -0.1, 0.5), (0, -0.11, 0.085))),
+    },
+    "slow_man": {
+        "arms": (((0.098, 0.249, 1.186), (0.24, 0.16, 1), (0.33, 0.052, 1)), ((0.098, -0.249, 1.186), (0.24, -0.16, 1), (0.33, -0.052, 1))),
+        "legs": (((0, 0.09, 0.93), (0.02, 0.1, 0.5), (0, 0.11, 0.085)), ((0, -0.09, 0.93), (0.02, -0.1, 0.5), (0, -0.11, 0.085))),
+    },
+    "slow_woman": {
+        "arms": (((0.221, 0.327, 1.343), (0.22, 0.15, 1.52), (0.334, 0.093, 1.577)), ((0.221, -0.327, 1.343), (0.22, -0.15, 1.52), (0.334, -0.093, 1.577))),
+        "legs": (((0, 0.09, 0.93), (0.02, 0.1, 0.5), (0, 0.11, 0.085)), ((0, -0.09, 0.93), (0.02, -0.1, 0.5), (0, -0.11, 0.085))),
+    },
+}
+
+
+def _dance_pose(name: str):
+    d = DANCE_POSES[name]
+    pose = _standing(dict(elbow=d["arms"][0][0], wrist=d["arms"][0][1], tip=d["arms"][0][2]),
+                     dict(elbow=d["arms"][1][0], wrist=d["arms"][1][1], tip=d["arms"][1][2]))
+    pose["legs"] = tuple(dict(hip=leg[0], knee=leg[1], ankle=leg[2]) for leg in d["legs"])
+    return pose
+
+
+def dancer_parts(pose: str, body: str, dress: bool, color: str = DANCER_OUTFIT):
+    """Części postaci tańczącej (u559) w skali 178 cm — jak ``dancerMeshes`` w CRM (ubranie w kolorze ``color``)."""
+    parts = _Pieces()
+    female = body == "female"
+    _figure(parts, {"role": "dj", "body": body, "color": color}, _dance_pose(pose), bool(dress) and female)
+    return parts.done()
+
+
+__all__ = ["ROLES", "BODIES", "HEIGHT", "BASE", "DANCER_OUTFIT", "SOLO_POSES", "DANCE_POSES", "check_spec", "person_parts", "person_mesh",
+           "dancer_parts"]

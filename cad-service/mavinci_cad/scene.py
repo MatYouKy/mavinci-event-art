@@ -54,6 +54,7 @@ KINDS = {
     "attraction",  # atrakcje: stoły do kasyna, koło ruletki, fotolustro, ścianka dmuchana (u477)
     "scenery",     # scenografia z projektu 2D: boki i góra nad ekranem z nadrukiem (u523)
     "banner",      # plakat 2 × 3 m z tunelami na rurki 35 mm, na statywach Gravity albo podwieszony (u557)
+    "dancers",     # bawiący się goście na parkiecie: lista osób z układu CRM (u559)
 }
 
 LAYERS = {
@@ -78,6 +79,7 @@ LAYERS = {
     "attraction": "Efekty i dodatki",
     "scenery": "Efekty i dodatki",
     "banner": "Efekty i dodatki",
+    "dancers": "Parkiet",
 }
 
 

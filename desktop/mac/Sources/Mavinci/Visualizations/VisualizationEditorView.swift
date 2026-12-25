@@ -1235,6 +1235,9 @@ struct VisualizationItemPanel: View {
                 if item.kind == .person {
                     personTools
                 }
+                if item.kind == .dancers {
+                    dancersTools
+                }
                 if item.kind == .projection_screen {
                     rollScreenTools
                 }
@@ -2050,6 +2053,69 @@ struct VisualizationItemPanel: View {
                 dressingColor(spec.role == .drummer ? "Kotły" : "Korpus", spec.accent, "accent")
             }
         }
+    }
+
+    /// Bawiący się goście (u559, jak `DancersPanel` w CRM): udziały kobiet, osób w parach i w grupach (reszta solo), „Ułóż inaczej”,
+    /// „Na cały parkiet”; pod spodem — gęstość, skład, wzrost i osoby, dla których zabrakło miejsca. Liczba osób i wymiary — pola wyżej.
+    @ViewBuilder private var dancersTools: some View {
+        let D = SceneDancers.self
+        let spec = D.of(item)
+        let layout = D.layout(spec)
+        let area = spec.length * spec.width
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                dancersShare("Kobiety [%]", spec.women, "women", D.shareWomen, max: 1)
+                dancersShare("W parach [%]", spec.pairs, "pairs", D.sharePairs, max: 1)
+                dancersShare("W grupach [%]", spec.groups, "groups", D.shareGroups, max: 1 - spec.pairs)
+            }
+            HStack(spacing: 8) {
+                Button("Ułóż inaczej") {
+                    store.update(item.id) { $0.params["seed"] = .number(Double(spec.seed >= D.seedRange.upperBound ? D.seedRange.lowerBound : spec.seed + 1)) }
+                }
+                .disabled(!store.canEdit)
+                if store.canFitDancers(item) {
+                    Button("Na cały parkiet") { _ = store.fitDancers(item.id) }
+                        .disabled(!store.canEdit)
+                }
+            }
+            Text("Parkiet \(dancersNumber(area, 1)) m² · \(dancersNumber(area / Double(spec.count), 2)) m² na osobę · \(layout.pairs) par, "
+                 + "\(layout.groups) grup (\(layout.groupPeople) os.), \(layout.solo) solo · \(layout.women) kobiet, \(layout.men) mężczyzn")
+                .font(.caption).foregroundStyle(.secondary)
+            if !layout.people.isEmpty {
+                Text("Wzrost: " + [dancersHeights(layout, .female), dancersHeights(layout, .male)].compactMap { $0 }.joined(separator: ", "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if layout.overflow > 0 {
+                Text("Nie mieści się \(layout.overflow) z \(spec.count) osób — parkiet za mały.")
+                    .font(.caption).foregroundStyle(.orange)
+            } else if layout.comfort == 0 {
+                Text("Bardzo ciasno — bez przestrzeni osobistej.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        }
+    }
+
+    /// Udział w procentach (u559): wartość domyślna — bez parametru.
+    private func dancersShare(_ title: String, _ value: Double, _ key: String, _ fallback: Double, max: Double) -> some View {
+        field(title, Binding(get: { (value * 100).rounded() }, set: { v in
+            guard v.isFinite else { return }
+            let share = Swift.min(max, Swift.max(0, (v * 10).rounded() / 1000))
+            store.update(item.id) { $0.params[key] = abs(share - fallback) < 1e-9 ? nil : .number(share) }
+        }), step: 1)
+    }
+
+    /// Liczba z przecinkiem do opisów bawiących się gości (u559).
+    private func dancersNumber(_ value: Double, _ digits: Int) -> String {
+        let k = pow(10.0, Double(digits))
+        return String(format: "%g", (value * k).rounded() / k).replacingOccurrences(of: ".", with: ",")
+    }
+
+    /// Zakres i średnia wzrostu kobiet albo mężczyzn na parkiecie (u559); `nil` — brak takich osób.
+    private func dancersHeights(_ layout: SceneDancers.Layout, _ body: ScenePeople.Body) -> String? {
+        let list = layout.people.filter { $0.body == body }.map(\.height)
+        guard let lo = list.min(), let hi = list.max() else { return nil }
+        let avg = list.reduce(0, +) / Double(list.count)
+        return "\(body == .female ? "kobiety" : "mężczyźni") \(dancersNumber(lo, 2))–\(dancersNumber(hi, 2)) m (śr. \(dancersNumber(avg, 2)))"
     }
 
     /// Plakat (u557, jak `BannerPanel` w CRM): mocowanie (na statywach Gravity albo podwieszony), statyw z lewej i z prawej (patrząc

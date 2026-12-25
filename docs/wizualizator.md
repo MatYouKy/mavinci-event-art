@@ -1299,3 +1299,32 @@ Układ wzdłuż blatu (`buffetLayout`): ekspres, szklanki, bemary, patery — w 
 - **Do potwierdzenia**: na karcie gwiazdy 125 × 125 cm, a na zdjęciach jest szersza niż wyższa (ok. 125 × 119 cm); ogon na zdjęciu karty
   po wypoziomowaniu dołu ma proporcje ok. 1 : 1, a karta mówi 121 × 139 cm — w wizualizacji wymiary z kart. Miejsce przykręcenia gwiazdy
   (12 cm pod ściętym końcem ogona) — ze zdjęcia dekoru na sali.
+
+## Bawiący się goście: symulacja parkietu dla zadeklarowanej liczby osób (u559)
+
+- **Paleta** „Scena i parkiet” → „Bawiący się goście”. Upuszczone na parkiet (rodzaj „Parkiet”) zajmuje cały parkiet i staje na jego
+  płycie (2 cm); poza parkietem — prostokąt 6 × 6 m. Element: prostokąt parkietu (`length` × `width`, środek w x, y elementu) i `count`
+  osób (1–600). Pola: „Osoby na parkiecie”, „Długość parkietu”, „Szerokość parkietu”; w panelu „Kobiety”, „W parach”, „W grupach” [%]
+  (domyślnie 50 %, 40 %, 35 %; reszta solo), „Ułóż inaczej” (inne losowanie, `seed`), „Na cały parkiet” (parkiet pod środkiem elementu).
+- **Kto i jak się bawi**: pary kobieta + mężczyzna przodem do siebie — trzymanie taneczne (38 cm: jego lewa dłoń trzyma jej prawą w górze,
+  prawa na jej plecach, jej lewa na jego ramieniu) albo wolny taniec (32 cm: on z dłońmi na jej talii, ona z dłońmi na jego ramionach);
+  rozproszone grupy po 3–6 osób w kole przodem do środka; reszta solo w miejscu. Postawy solo: ręce w górze, pięść w górze, klaskanie,
+  kołysanie, „disco point”, krok z wymachem rąk. Kobiety w sukienkach do kolan (70 %) albo w spodniach; kolory ubrań z palety.
+- **Wzrost**: kobiety średnio 168 cm, mężczyźni 182 cm, odchylenie 4 cm (suma 12 losowań), najwyżej ±10 cm, do centymetra — pojedynczy
+  mężczyźni ok. 190 cm (ok. 5 % mężczyzn ma 189–192 cm: przy 20 mężczyznach na parkiecie zwykle jeden). Postać ze sceny (178 cm) w skali wzrostu.
+- **Rozstawienie**: każda osoba, para i grupa to koło — ciało 22 cm od osi osoby i przestrzeń osobista do 25 cm więcej (grupa w ścisku
+  zacieśnia koło); przestrzeń dobrana z gęstości (koła do połowy parkietu), losowe miejsca bez nachodzenia, po 60 próbach bez miejsca —
+  przestrzeń mniejsza o 2,5 cm; bez miejsca przy samych ciałach (180 prób) — osoby poza parkietem. Losowanie deterministyczne
+  (mulberry32 z ziarna) — w CRM i na Macu ten sam układ. Przykład 6 × 6 m: 40 osób — swobodnie (przestrzeń 60 %), 80 — bez przestrzeni
+  osobistej, ok. 100–105 to granica, przy 120 nie mieści się kilkanaście osób.
+- **Pod panelem**: „Parkiet 36 m² · 0,9 m² na osobę · 8 par, 3 grup (14 os.), 10 solo · 20 kobiet, 20 mężczyzn”, wzrost (zakres i średnia
+  kobiet i mężczyzn), „Nie mieści się N z M osób — parkiet za mały” albo „Bardzo ciasno — bez przestrzeni osobistej”.
+- **Bryły**: obrys parkietu na podłodze (pasy 3 cm, 6 mm, złoty) i postacie — wspólna siatka postawy (178 cm) w skali wzrostu (instancje
+  z `mesh.scale` w CRM, `meshScale` na Macu), ubranie w kolorze osoby. Pliki wizualizatora: CRM przysyła gotową listę osób (`people`),
+  każda osoba osobną częścią (siatka w skali wzrostu), warstwa „Parkiet”.
+- **Kod**: `visualizationDancers.ts` (`DANCERS`, `dancersOf`, `dancersLayout`, `dancersTop`, `danceFloorFit`, `dancersCad`),
+  `visualizationPeople.ts` (`DANCE_POSES`, `dancerMeshes`, `figure(…, dressed)`), rodzaj `dancers` w `visualizationScene.ts` (paleta,
+  pola, sprawdzenie sceny, `cadScene`), `sceneItemSolids`, `sceneGl.ts` (skala siatki), `DancersPanel` w `VisualizationEditor.tsx`;
+  Mac: `VisualizationDancers.swift` (`SceneDancers`), `ScenePeople.dancerMeshes`, `dancersTools`, `fitDancers`; cad-service:
+  `dancers.py`, `people.dancer_parts`, test `test_dancers`. Siatki postaci CRM ↔ wizualizator zgodne (30 wariantów); układ Maca
+  sprawdzony przepisaniem 1:1 na Pythona — 36 układów zgodnych z CRM.

@@ -4295,3 +4295,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - CRM (`visualizationFallingStar.ts`, `SceneryPanel`) i Mac (`VisualizationFallingStar.swift`, `sceneryTools`): element scenografii
   `falling-star` — ogon w lewo / w prawo, rowki na gwieździe, podstawy prostopadle do ogona, karty gwiazdy, ogona i dwóch podstaw (albo
   jednej pozycji na cały dekor) na liście sprzętu. cad-service: `falling_star.py`. Mobile: brak edytora wizualizacji — bez zmian.
+
+## u559 — wizualizator: bawiący się goście (symulacja parkietu)
+
+- CRM (`visualizationDancers.ts`, `DancersPanel`) i Mac (`VisualizationDancers.swift`, `dancersTools`): rodzaj `dancers` — liczba osób na
+  parkiecie, pary, grupy i solo, wzrost kobiet 168 cm i mężczyzn 182 cm (±10 cm), ten sam układ (losowanie z ziarna), „Na cały parkiet”.
+  cad-service: `dancers.py`. Mobile: brak edytora wizualizacji — bez zmian.

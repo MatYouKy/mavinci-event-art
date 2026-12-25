@@ -28,7 +28,7 @@ enum SceneParam: Codable, Equatable, Hashable {
 
 enum SceneKind: String, Codable, CaseIterable, Identifiable {
     case stage, stairs, led_wall, tv, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, furniture, dance_floor,
-         person, decor, composition, stanchion, prop, attraction, scenery, banner, column, window, door, speaker_line, audience, mirror_ball,
+         person, dancers, decor, composition, stanchion, prop, attraction, scenery, banner, column, window, door, speaker_line, audience, mirror_ball,
          projection_screen
     var id: String { rawValue }
     var label: String {
@@ -64,6 +64,8 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .furniture: return "Meble i parawany"
         // Postać na scenie z instrumentem (u472, `VisualizationPeople.swift`).
         case .person: return "Postać"
+        // Bawiący się goście (u559, `VisualizationDancers.swift`): symulacja parkietu — solo, w parach i w grupach.
+        case .dancers: return "Bawiący się goście"
         // Atrakcje (u477, `VisualizationAttractions.swift`): stoły do kasyna, koło ruletki, fotolustro, ścianka dmuchana.
         case .attraction: return "Atrakcja"
         // Scenografia (u523, `VisualizationScenery.swift`): płyty z projektu 2D — Gatsby: boki B1, B2, B3 i góra nad ekranem.
@@ -78,14 +80,14 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         // Kula lustrzana (u452), słupki z kordonem (u454), telewizor (u460): karta z wyszukiwania w magazynie albo bez karty — jak
         // elementy bez sprzętu.
         case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .composition, .column, .window, .door, .speaker_line, .audience,
-             .mirror_ball, .stanchion, .tv, .furniture, .person, .projection_screen, .attraction, .scenery, .banner: return nil
+             .mirror_ball, .stanchion, .tv, .furniture, .person, .dancers, .projection_screen, .attraction, .scenery, .banner: return nil
         default: return self
         }
     }
     /// Grupa palety (drzewo „Dodaj”, jak `SCENE_KINDS[].group` w CRM).
     var group: SceneGroup {
         switch self {
-        case .stage, .stairs, .dj_booth, .dance_floor, .person: return .scena
+        case .stage, .stairs, .dj_booth, .dance_floor, .person, .dancers: return .scena
         case .led_wall, .tv, .projection_screen: return .multimedia
         case .truss, .lift: return .konstrukcje
         case .fixture, .mirror_ball: return .oswietlenie
@@ -100,7 +102,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
     /// Stawiane na stołach, bufetach i scenie (wysokość podstawy z powierzchni pod spodem).
     var stackable: Bool {
         self == .decor || self == .composition || self == .prop || self == .tv || self == .furniture || self == .person || self == .attraction
-            || self == .scenery
+            || self == .scenery || self == .dancers
     }
     /// Przyciągane do ścian sali.
     var onWall: Bool { self == .window || self == .door }
@@ -150,6 +152,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stanchion: return Color(red: 0.72, green: 0.57, blue: 0.23)
         case .furniture: return Color(red: 0.44, green: 0.42, blue: 0.39)
         case .person: return Color(red: 0.69, green: 0.54, blue: 0.43)
+        case .dancers: return Color(red: 0.9, green: 0.29, blue: 0.5)
         case .attraction: return Color(red: 0.56, green: 0.23, blue: 0.27)
         case .scenery: return Color(red: 0.79, green: 0.7, blue: 0.46)
         case .banner: return Color(red: 0.69, green: 0.34, blue: 0.61)
@@ -184,6 +187,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .stanchion: return "circle.and.line.horizontal"
         case .furniture: return "sofa"
         case .person: return "figure.stand"
+        case .dancers: return "figure.socialdance"
         case .attraction: return "die.face.5"
         case .scenery: return "theatermasks"
         case .banner: return "photo.artframe"
@@ -332,6 +336,13 @@ extension SceneKind {
                   max: Double(SceneStructures.Stanchion.countRange.upperBound), step: 1, unit: nil),
             .init(key: "spacing", label: "Rozstaw słupków", min: SceneStructures.Stanchion.spacingRange.lowerBound,
                   max: SceneStructures.Stanchion.spacingRange.upperBound, step: 0.05, unit: "m"),
+        ]
+        // Bawiący się goście (u559): liczba osób i parkiet (udziały par, grup i kobiet oraz ziarno układu — w panelu).
+        case .dancers: return [
+            .init(key: "count", label: "Osoby na parkiecie", min: Double(SceneDancers.countRange.lowerBound), max: Double(SceneDancers.countRange.upperBound),
+                  step: 1, unit: nil),
+            .init(key: "length", label: "Długość parkietu", min: SceneDancers.sizeRange.lowerBound, max: SceneDancers.sizeRange.upperBound, step: 0.5, unit: "m"),
+            .init(key: "width", label: "Szerokość parkietu", min: SceneDancers.sizeRange.lowerBound, max: SceneDancers.sizeRange.upperBound, step: 0.5, unit: "m"),
         ]
         // Plakat (u557): format wydruku (domyślnie 2 × 3 m).
         case .banner: return [
@@ -2754,6 +2765,10 @@ enum SceneGeometry {
             // Postać (u472): obrys postaci z instrumentem (z brył).
             let b = ScenePeople.bounds(ScenePeople.of(item))
             x0 = b.x0; x1 = b.x1; y0 = b.y0; y1 = b.y1
+        case .dancers:
+            // Bawiący się goście (u559): parkiet.
+            let f = SceneDancers.footprint(SceneDancers.of(item))
+            x0 = f.x0; x1 = f.x1; y0 = f.y0; y1 = f.y1
         case .table_rect:
             let chairs = item.number("sides", 2) > 0 && item.number("seats_per_side", 0) > 0 ? chairZone : 0
             let half = item.number("length", 1.8) / 2
@@ -2889,6 +2904,7 @@ enum SceneGeometry {
         // Plakat (u557): wysokość elementu to górna krawędź (obejma na statywie wystaje 5 mm).
         case .banner: return item.z + SceneBanner.topExtra(SceneBanner.of(item))
         case .person: return item.z + ScenePeople.bounds(ScenePeople.of(item)).top
+        case .dancers: return item.z + SceneDancers.top(SceneDancers.of(item))
         case .tv: return item.z + SceneStructures.Tv.top(SceneStructures.Tv.of(item, entry))
         case .projection_screen: return item.z
         default: return item.z + size.h
@@ -3139,6 +3155,12 @@ enum SceneGeometry {
             if body == .female { params["body"] = .text(body.rawValue) }
             z = stageHeight
             name = role.title(body)
+        case .dancers:
+            // Bawiący się goście (u559): parkiet 6 × 6 m, 40 osób (udziały par, grup i kobiet — domyślne).
+            params = ["count": .number(Double(SceneDancers.countDefault)), "length": .number(SceneDancers.sizeDefault),
+                      "width": .number(SceneDancers.sizeDefault)]
+            z = 0
+            name = "Bawiący się goście"
         case .stanchion:
             // Słupki z kordonem (u454): cztery słupki co 1,4 m, kordon czerwony, słupki złote.
             params = ["count": .number(Double(SceneStructures.Stanchion.countDefault)), "spacing": .number(SceneStructures.Stanchion.spacingDefault),
@@ -3294,6 +3316,8 @@ struct SceneSolid: Equatable {
     var meshKey: String? = nil
     var meshPart = 0
     var origin: SIMD3<Double>? = nil
+    /// Skala siatki we wszystkich osiach (u559: wzrost bawiącego się gościa), domyślnie 1.
+    var meshScale = 1.0
     /// Część bryły bez znaczenia dla pokrycia (dalsze części skrzyni Meyer Sound, rama, łączniki) — nie jest osobną skrzynią.
     var detail = false
 }
@@ -3647,6 +3671,31 @@ extension SceneGeometry {
         case .person:
             // Postać (u472): postać z instrumentem; stopy na wysokości elementu.
             parts(ScenePeople.meshes(ScenePeople.of(item)), 0, 0, item.z)
+        case .dancers:
+            // Bawiący się goście (u559, jak w CRM): obrys parkietu na podłodze, osoby z układu — siatka postawy w skali wzrostu, obrócona
+            // o kierunek osoby, ubranie w kolorze osoby (wspólne siatki).
+            let spec = SceneDancers.of(item)
+            let w = SceneDancers.borderWidth, h = SceneDancers.borderHeight
+            let border = NSColor(hex: SceneDancers.borderColor)
+            let bz = item.z + h / 2
+            add(.box, 0, (spec.width - w) / 2, bz, spec.length, w, h, border)
+            add(.box, 0, -(spec.width - w) / 2, bz, spec.length, w, h, border)
+            add(.box, (spec.length - w) / 2, 0, bz, w, spec.width - 2 * w, h, border)
+            add(.box, -(spec.length - w) / 2, 0, bz, w, spec.width - 2 * w, h, border)
+            for dancer in SceneDancers.layout(spec).people {
+                let k = dancer.height / ScenePeople.base
+                let origin = SIMD3(item.x + dancer.x * c - dancer.y * s, item.y + dancer.x * s + dancer.y * c, item.z)
+                let yaw = item.rotation + dancer.yaw
+                let cy = cos(yaw * .pi / 180), sy = sin(yaw * .pi / 180)
+                for part in ScenePeople.dancerMeshes(dancer.pose, dancer.body, dancer.dress) {
+                    let mx = (part.min.x + part.max.x) / 2 * k, my = (part.min.y + part.max.y) / 2 * k
+                    out.append(SceneSolid(shape: .box, x: origin.x + mx * cy - my * sy, y: origin.y + mx * sy + my * cy,
+                                          z: item.z + (part.min.z + part.max.z) / 2 * k, forward: (part.max.x - part.min.x) * k,
+                                          lateral: (part.max.y - part.min.y) * k, height: (part.max.z - part.min.z) * k, yaw: yaw, pitch: 0,
+                                          color: SceneDancers.partColor(part.mesh.color, dancer), opacity: 1, meshKey: part.mesh.key, origin: origin,
+                                          meshScale: k, detail: true))
+                }
+            }
         case .projection_screen:
             // Ekran zwijany z sufitu (u475): kaseta (maskownica) na suficie na wysokości elementu, płótno w dół.
             parts(SceneRollScreen.meshes(SceneRollScreen.of(item), mount: item.z), 0, 0, item.z)
