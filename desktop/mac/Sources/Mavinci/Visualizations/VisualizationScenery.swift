@@ -10,10 +10,14 @@ import Foundation
 // (`VisualizationSceneryPrints.swift`, generowany z JSON w CRM). Bryła przodem w +x, środek obrysu w (0, 0), spód w z = 0;
 // płyta grubości `thickness` (domyślnie 2 cm), nadruk 2 mm przed frontem. Komplet „Backdrop Gatsby” — 8 elementów w grupach wokół
 // miejsca na ekran 3,40 m, góra na wierzchu boków B1 (3 m). Łączenie: bok do boku, góra na wierzchu boku; rozłączenie — „Rozgrupuj”.
+// Spadająca gwiazda (u558, `falling-star`): gwiazda na ogonie z dwiema podstawami — kształty i liczby w `VisualizationFallingStar.swift`;
+// dwie warstwy płyt (ogon z tyłu, gwiazda przed nim), rowki na froncie gwiazdy, podstawy prostopadle do ogona; strona — ogon w lewo
+// albo w prawo.
 
 enum SceneScenery {
     enum Piece: String, CaseIterable, Identifiable {
         case b1 = "gatsby-b1", b2 = "gatsby-b2", b3 = "gatsby-b3", top = "gatsby-top", stand = "gatsby-stand"
+        case fallingStar = "falling-star"
         var id: String { rawValue }
         var label: String {
             switch self {
@@ -22,6 +26,7 @@ enum SceneScenery {
             case .b3: return "Bok B3 z łukiem (110 × 215 cm)"
             case .top: return "Góra nad ekranem (280 × 70 cm)"
             case .stand: return "Dekor stojący — wnęka (211 × 220 cm)"
+            case .fallingStar: return "Spadająca gwiazda (gwiazda, ogon, 2 podstawy)"
             }
         }
         /// Szerokość × wysokość [m] (góra — długość × wysokość wyższej części).
@@ -29,6 +34,7 @@ enum SceneScenery {
             switch self {
             case .top: return 2.8
             case .stand: return 2.1124
+            case .fallingStar: return SceneFallingStar.w
             default: return 1.1
             }
         }
@@ -38,6 +44,7 @@ enum SceneScenery {
             case .b3: return 2.1518
             case .top: return 0.7
             case .stand: return 2.2
+            case .fallingStar: return SceneFallingStar.h
             }
         }
         /// Kolor płyty w projekcie.
@@ -47,12 +54,20 @@ enum SceneScenery {
             case .b3: return "#404041"
             case .top: return "#58595b"
             case .stand: return "#1d1d1b"
+            case .fallingStar: return SceneFallingStar.color
             }
         }
-        /// Element lewy i prawy (łuk, nadruk); `false` — jeden element.
+        /// Element lewy i prawy (łuk, nadruk; spadająca gwiazda — ogon w lewo albo w prawo); `false` — jeden element.
         var sided: Bool { self != .stand }
         /// Nadruk z projektu.
-        var printed: Bool { self != .stand }
+        var printed: Bool { self != .stand && self != .fallingStar }
+        /// Grubość płyty nowego elementu: 2 cm, spadająca gwiazda (u558) — 1 cm z kart.
+        var thickness: Double { self == .fallingStar ? SceneFallingStar.thickness : SceneScenery.thicknessDefault }
+    }
+
+    /// Strona w panelu elementu (jak `scenerySideLabel` w CRM): lewy / prawy, spadająca gwiazda — ogon w lewo / w prawo.
+    static func sideLabel(_ piece: Piece, _ side: Side) -> String {
+        piece == .fallingStar ? "Ogon w \(side == .left ? "lewo" : "prawo")" : side.label
     }
 
     enum Side: String, CaseIterable, Identifiable {
@@ -95,6 +110,7 @@ enum SceneScenery {
 
     /// Nazwa elementu: „Gatsby — bok B1 lewy”, „Gatsby — góra nad ekranem prawa” (jak `sceneryLabel` w CRM).
     static func label(_ piece: Piece, _ side: Side) -> String {
+        if piece == .fallingStar { return "Spadająca gwiazda — ogon w \(side == .left ? "lewo" : "prawo")" }
         if piece == .stand { return "Gatsby — dekor stojący (wnęka)" }
         if piece == .top { return "Gatsby — góra nad ekranem \(side == .left ? "lewa" : "prawa")" }
         return "Gatsby — bok \(String(piece.rawValue.suffix(2)).uppercased()) \(side == .left ? "lewy" : "prawy")"
@@ -111,7 +127,7 @@ enum SceneScenery {
     static func of(_ item: SceneItem) -> Spec {
         let p = item.params
         let piece = p["piece"]?.string.flatMap(Piece.init(rawValue:)) ?? .b1
-        let thickness = p["thickness"]?.number.map { Swift.min(thicknessRange.upperBound, Swift.max(thicknessRange.lowerBound, $0)) } ?? thicknessDefault
+        let thickness = p["thickness"]?.number.map { Swift.min(thicknessRange.upperBound, Swift.max(thicknessRange.lowerBound, $0)) } ?? piece.thickness
         func hex(_ key: String) -> String? {
             p[key]?.string.flatMap { $0.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil ? $0.lowercased() : nil }
         }
@@ -119,8 +135,8 @@ enum SceneScenery {
                     accent: piece == .stand ? hex("accent") ?? standAccent : standAccent, print: piece.printed && p["print"]?.bool != false)
     }
 
-    /// Liczba warstw płyt (dekor stojący — trzy, jedna za drugą).
-    static func layers(_ piece: Piece) -> Int { piece == .stand ? standLayers : 1 }
+    /// Liczba warstw płyt (dekor stojący — trzy, jedna za drugą; spadająca gwiazda — ogon i gwiazda przed nim).
+    static func layers(_ piece: Piece) -> Int { piece == .stand ? standLayers : piece == .fallingStar ? 2 : 1 }
 
     private typealias V3 = SIMD3<Double>
     private typealias P2 = SIMD2<Double>
@@ -148,7 +164,7 @@ enum SceneScenery {
         case .top:
             let T = topPart
             ring = [P2(0, 0), P2(W, 0), P2(W, H), P2(W - T.full, H), P2(W - T.full, T.low), P2(0, T.low)]
-        case .b1, .stand:
+        case .b1, .stand, .fallingStar:
             ring = [P2(0, 0), P2(W, 0), P2(W, H), P2(0, H)]
         }
         let mirrored = (piece == .b2 && side == .left) || ((piece == .b3 || piece == .top) && side == .right)
@@ -179,6 +195,15 @@ enum SceneScenery {
     /// Płyty elementu (boki i góra — jedna płyta z obrysu, dekor stojący — płyty warstw; jak `sceneryPanels` w CRM).
     static func panels(_ piece: Piece, _ side: Side) -> [Panel] {
         if piece == .stand { return standPanels.map { Panel(accent: $0.accent, layer: $0.layer, parts: [$0.points], ring: $0.points) } }
+        if piece == .fallingStar {
+            let F = SceneFallingStar.self
+            let tail = F.tail(side), star = F.starRing(side)
+            let centre = P2(F.y(side, F.star.center.x), F.star.center.y)
+            return [
+                Panel(accent: false, layer: 0, parts: tail.tris, ring: tail.ring),
+                Panel(accent: false, layer: 1, parts: star.indices.map { [centre, star[$0], star[($0 + 1) % star.count]] }, ring: star),
+            ]
+        }
         let hw = piece.w / 2
         func shift(_ poly: [P2]) -> [P2] { poly.map { P2($0.x - hw, $0.y) } }
         return [Panel(accent: false, layer: 0, parts: convexParts(piece, side).map(shift), ring: shift(outline(piece, side)))]
@@ -191,7 +216,10 @@ enum SceneScenery {
     static func footprint(_ spec: Spec) -> (x0: Double, x1: Double, y0: Double, y1: Double) {
         let ys = panels(spec.piece, spec.side).flatMap { $0.ring.map(\.x) }
         let f = front(spec)
-        return (-f, f + (spec.print ? printGap : 0), ys.min() ?? -spec.w / 2, ys.max() ?? spec.w / 2)
+        // Spadająca gwiazda (u558): podstawy po 30 cm przed i za osią ogona.
+        let reach = spec.piece == .fallingStar ? SceneFallingStar.base.length / 2 : 0
+        let axis = -spec.thickness / 2
+        return (Swift.min(-f, axis - reach), Swift.max(f + (spec.print ? printGap : 0), axis + reach), ys.min() ?? -spec.w / 2, ys.max() ?? spec.w / 2)
     }
 
     /// Wierzch elementu nad spodem [m].
@@ -255,6 +283,7 @@ enum SceneScenery {
                     body.flat([at(a.x, a.y, x0), at(b.x, b.y, x0), at(b.x, b.y, x1), at(a.x, a.y, x1)], V3(0, dz / l, -dy / l))
                 }
             }
+            if spec.piece == .fallingStar { fallingStarExtras(parts, spec, front) }
             if spec.print {
                 let x = front + printGap
                 let hw = spec.w / 2
@@ -270,6 +299,32 @@ enum SceneScenery {
                 }
             }
             return parts.done("prop:\(id)")
+        }
+    }
+
+    /// Spadająca gwiazda (u558, jak `fallingStarExtras` w CRM): rowki przed frontem gwiazdy (kolor płyty przyciemniony) i podstawy
+    /// prostopadle do ogona — płyty w płaszczyźnie (x, z) w osi ogona, grubości płyty, w osiach nacięć.
+    private static func fallingStarExtras(_ parts: Parts, _ spec: Spec, _ front: Double) {
+        let F = SceneFallingStar.self
+        let grooves = parts.of(F.grooveColor(spec.color))
+        let gx = front + F.star.gap
+        for quad in F.grooves(spec.side) { grooves.flat(quad.map { V3(gx, $0.x, $0.y) }, V3(1, 0, 0)) }
+        let body = parts.of(spec.color)
+        let t = spec.thickness
+        let axis = -t / 2
+        let ring = F.baseRing()
+        for u in F.base.at {
+            let y = F.y(spec.side, u)
+            let y0 = y - t / 2, y1 = y + t / 2
+            body.flat(ring.map { V3(axis + $0.x, y1, $0.y) }, V3(0, 1, 0))
+            body.flat(ring.map { V3(axis + $0.x, y0, $0.y) }, V3(0, -1, 0))
+            for i in ring.indices {
+                let a = ring[i], b = ring[(i + 1) % ring.count]
+                let dx = b.x - a.x, dz = b.y - a.y
+                let l = (dx * dx + dz * dz).squareRoot()
+                guard l >= 1e-9 else { continue }
+                body.flat([V3(axis + a.x, y0, a.y), V3(axis + b.x, y0, b.y), V3(axis + b.x, y1, b.y), V3(axis + a.x, y1, a.y)], V3(dz / l, 0, -dx / l))
+            }
         }
     }
 

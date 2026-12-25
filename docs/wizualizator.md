@@ -1267,3 +1267,35 @@ Układ wzdłuż blatu (`buffetLayout`): ekspres, szklanki, bemary, patery — w 
   `insertBannerRow`, `bannerCardPatch`; cad-service: `banner.py`, rodzaj `banner` (warstwa „Efekty i dodatki”), test `test_banner`.
   Siatki CRM ↔ wizualizator zgodne co do wierzchołka (5 wariantów).
 
+
+## Spadająca gwiazda: gwiazda, ogon i dwie podstawy jako jeden dekor (u558)
+
+- **Paleta** „Scenografia” → „Spadająca gwiazda”: „Spadająca gwiazda — ogon w lewo” (jak na zdjęciu karty ogona) i „— ogon w prawo”
+  (odbita). Jeden element sceny (`scenery`, `piece: falling-star`) z trzech kart magazynu: „Gwiazda złota – pięcioramienna”, „Ogoń
+  spadającej gwiazdy” i „Podstawa stabilizująca do gwiazdy- złota” (dwie sztuki).
+- **Bryła** (te same liczby w CRM, na Macu i w plikach wizualizatora), płyty 1 cm jak na kartach, kolor #ba9036 (ze zdjęć kart):
+  - ogon 121 × 139 cm z karty — obrys ze zdjęcia karty wypoziomowany po dolnej krawędzi (47 punktów, trójkąty przodu i tyłu zapisane
+    obok obrysu), stoi na podłodze, warstwa z tyłu;
+  - gwiazda 125 × 125 cm z karty — pięć ramion, wierzchołki wewnętrzne na 0,425 promienia (jak na zdjęciu; gwiazda foremna ma 0,382),
+    przed ogonem, przykręcona środkiem 12 cm pod środkiem ściętego końca ogona, na jego osi (ścięty koniec chowa się za gwiazdą);
+    na froncie trzy rowki 6 mm równoległe do krawędzi, osie 4,2, 7,2 i 10,2 cm od krawędzi, w kolorze płyty przyciemnionym do 55 %;
+  - dwie podstawy 60 × 11 cm (narożniki r 2 cm) w nacięciach u dołu ogona, 14 i 61,6 cm od jego lewego końca — prostopadle do ogona,
+    po 30 cm z przodu i z tyłu.
+  Całość 166,54 × 190,7 cm, na rzucie 60 cm w głąb (podstawy).
+- **Panel**: element, „Ogon w lewo / w prawo”, kolor płyt, grubość płyt (domyślnie 1 cm), wymiary; „Na liście sprzętu: gwiazda, ogon,
+  podstawa × 2”, brakujące karty — „Policz z magazynu”.
+- **Lista sprzętu**: gwiazda × 1, ogon × 1, podstawa × 2 na każdy dekor (karty z magazynu przy dodaniu, szukanie „gwiazd”, w parametrach
+  `star_id`, `tail_id`, `base_id`). Gdy w magazynie powstanie jedna pozycja na cały dekor (karta „Spadająca gwiazda…” z tymi elementami
+  w składzie), nowy dekor dostaje ją w `set_id` i liczy się tylko ona (elementy składu liczy okno komponentów eventu). W plikach
+  wizualizatora ogon, gwiazda z rowkami i każda podstawa to osobne części z kartą (`tail_catalog`, `star_catalog`, `base_catalog`;
+  cały dekor — `set_catalog` na ogonie).
+- **Kod**: `visualizationFallingStar.ts` (`FALLING_STAR`, `fallingStarStar`, `fallingStarTail`, `fallingStarInset`, `fallingStarGrooves`,
+  `fallingStarBase`, karty: `fallingStarCardKind`, `fallingStarCardsOf`, `fallingStarWarehouse`, `fallingStarCardPatch`), element
+  `falling-star` w `visualizationScenery.ts` (`sceneryPanels`, `sceneryFootprint`, `fallingStarExtras`), sprawdzenie sceny, lista sprzętu
+  i `cadScene` w `visualizationScene.ts`, `SceneryPanel` i `loadStarCards` w `VisualizationEditor.tsx`; Mac: `VisualizationFallingStar.swift`
+  (`SceneFallingStar`), `VisualizationScenery.swift`, `sceneryTools`, `loadStarCards`; cad-service: `falling_star.py`, `scenery.py`
+  (`FALLING_STAR_PARTS`, `scenery_parts(spec, only)`), test `test_falling_star`. Siatki CRM ↔ wizualizator zgodne co do wierzchołka
+  (4 warianty).
+- **Do potwierdzenia**: na karcie gwiazdy 125 × 125 cm, a na zdjęciach jest szersza niż wyższa (ok. 125 × 119 cm); ogon na zdjęciu karty
+  po wypoziomowaniu dołu ma proporcje ok. 1 : 1, a karta mówi 121 × 139 cm — w wizualizacji wymiary z kart. Miejsce przykręcenia gwiazdy
+  (12 cm pod ściętym końcem ogona) — ze zdjęcia dekoru na sali.

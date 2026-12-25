@@ -7,6 +7,10 @@ skrzydła z tyłu, złote pasy, czarny środek z przodu — trzy warstwy płyt).
 pasy, na B3 też złote) z projektu SCENA-BACKDROP-1.ai — trójkąty w ``data/scenery_prints.json`` (kopia ``sceneryPrints.json``
 z CRM) [mm], u od lewej krawędzi patrząc na front, v od dołu.
 
+Spadająca gwiazda (u558, ``falling-star``): gwiazda na ogonie z dwiema podstawami — kształty i liczby w ``falling_star.py``; dwie
+warstwy płyt (ogon z tyłu, gwiazda przed nim), rowki na froncie gwiazdy, podstawy prostopadle do ogona; strona — ogon w lewo albo
+w prawo. ``scenery_parts(spec, only)`` — też osobno ogon, gwiazda z rowkami i każda podstawa (części z kartą magazynu).
+
 Bryła przodem w +x, środek obrysu w (0, 0), spód w z = 0: płyta grubości ``thickness`` (przód, tył, boki; dekor stojący — płyty
 warstw jedna przed drugą), nadruk 2 mm przed frontem. Kształt, strona, grubość, kolory i nadruk przychodzą z CRM już
 rozstrzygnięte; tu tylko sprawdzenie i siatka.
@@ -22,6 +26,7 @@ from pathlib import Path
 
 import trimesh
 
+from . import falling_star
 from .structures import _Pieces, to_mesh
 
 # Kształt → (szerokość, wysokość, kolor płyty w projekcie, góra nad ekranem).
@@ -31,6 +36,8 @@ PIECES = {
     "gatsby-b3": (1.1, 2.1518, "#404041", False),
     "gatsby-top": (2.8, 0.7, "#58595b", True),
     "gatsby-stand": (2.1124, 2.2, "#1d1d1b", False),
+    # Spadająca gwiazda (u558): strona — ogon w lewo albo w prawo.
+    falling_star.PIECE: (falling_star.FALLING_STAR["w"], falling_star.FALLING_STAR["h"], falling_star.FALLING_STAR["color"], False),
 }
 SIDES = ("left", "right")
 
@@ -83,7 +90,7 @@ def check_spec(p: dict, name: str = "Scenografia") -> dict:
         raise ValueError(f"{name}: print musi być true albo false.")
     w, h, _, top = PIECES[piece]
     return {"piece": piece, "side": side, "thickness": thickness, "color": color.lower(), "accent": accent.lower(),
-            "print": printed and piece != "gatsby-stand", "w": w, "h": h, "top": top}
+            "print": printed and piece not in ("gatsby-stand", falling_star.PIECE), "w": w, "h": h, "top": top}
 
 
 def _bezier(p0, p1, p2, p3, n: int):
@@ -135,14 +142,19 @@ def convex_parts(piece: str, side: str):
 
 
 def layers(piece: str) -> int:
-    """Liczba warstw płyt (dekor stojący — trzy, jedna za drugą)."""
-    return SCENERY["stand"]["layers"] if piece == "gatsby-stand" else 1
+    """Liczba warstw płyt (dekor stojący — trzy, jedna za drugą; spadająca gwiazda — ogon i gwiazda przed nim)."""
+    return SCENERY["stand"]["layers"] if piece == "gatsby-stand" else 2 if piece == falling_star.PIECE else 1
 
 
 def panels(piece: str, side: str):
     """Płyty w układzie elementu (y w poprzek, z od spodu): (złota, warstwa, wielokąty wypukłe, obrys) — jak ``sceneryPanels``."""
     if piece == "gatsby-stand":
         return [(accent, layer, [list(points)], list(points)) for layer, accent, points in SCENERY["stand"]["panels"]]
+    if piece == falling_star.PIECE:
+        ring, tris = falling_star.tail(side)
+        star = falling_star.star_ring(side)
+        centre = (falling_star.y_of(side, falling_star.FALLING_STAR["star"]["center"][0]), falling_star.FALLING_STAR["star"]["center"][1])
+        return [(False, 0, tris, ring), (False, 1, [[centre, p, star[(i + 1) % len(star)]] for i, p in enumerate(star)], star)]
     hw = PIECES[piece][0] / 2
 
     def shift(poly):
@@ -161,21 +173,62 @@ def print_layers(piece: str, side: str):
     return [(layer["color"], layer["tris"]) for layer in _prints().get(piece, {}).get(side, [])]
 
 
-def scenery_parts(spec: dict):
-    """Części elementu (kolor, wierzchołki trójkątów, normalne) — jak ``sceneryMeshes`` w CRM; ``spec`` z ``check_spec``."""
+def _falling_star_extras(parts, spec: dict, front: float, only: str | None) -> None:
+    """Spadająca gwiazda (u558, jak ``fallingStarExtras`` w CRM): rowki przed frontem gwiazdy (kolor płyty przyciemniony) i podstawy
+    prostopadle do ogona — płyty w płaszczyźnie (x, z) w osi ogona, grubości płyty, w osiach nacięć; ``only`` — ``star`` (same rowki)
+    albo ``base0`` / ``base1`` (jedna podstawa)."""
+    F = falling_star.FALLING_STAR
+    if only in (None, "star"):
+        groove = parts.of(falling_star.groove_color(spec["color"]))
+        x = front + F["star"]["gap"]
+        for quad in falling_star.grooves(spec["side"]):
+            groove.flat([(x, y, z) for y, z in quad], (1.0, 0.0, 0.0))
+    body = parts.of(spec["color"])
+    t = spec["thickness"]
+    axis = -t / 2
+    ring = falling_star.base_ring()
+    for index, u in enumerate(F["base"]["at"]):
+        if only not in (None, f"base{index}"):
+            continue
+        y = falling_star.y_of(spec["side"], u)
+        y0 = y - t / 2
+        y1 = y + t / 2
+        body.flat([(axis + bx, y1, z) for bx, z in ring], (0.0, 1.0, 0.0))
+        body.flat([(axis + bx, y0, z) for bx, z in ring], (0.0, -1.0, 0.0))
+        for i, a in enumerate(ring):
+            b = ring[(i + 1) % len(ring)]
+            dx = b[0] - a[0]
+            dz = b[1] - a[1]
+            length = math.hypot(dx, dz)
+            if length < 1e-9:
+                continue
+            body.flat([(axis + a[0], y0, a[1]), (axis + b[0], y0, b[1]), (axis + b[0], y1, b[1]), (axis + a[0], y1, a[1])],
+                      (dz / length, 0.0, -dx / length))
+
+
+# Części spadającej gwiazdy osobno (u558, ``only``): płyta ogona (warstwa 0), gwiazda z rowkami (warstwa 1), podstawy.
+FALLING_STAR_PARTS = ("tail", "star", "base0", "base1")
+
+
+def scenery_parts(spec: dict, only: str | None = None):
+    """Części elementu (kolor, wierzchołki trójkątów, normalne) — jak ``sceneryMeshes`` w CRM; ``spec`` z ``check_spec``; spadająca
+    gwiazda (u558) — ``only`` z ``FALLING_STAR_PARTS``: sama ta część (cała bryła — ``None``)."""
     parts = _Pieces()
     t = spec["thickness"]
     count = layers(spec["piece"])
+    star = spec["piece"] == falling_star.PIECE
 
     def at(y, z, x):
         return (x, y, z)
 
     front = 0.0
     for accent, layer, convex, ring in panels(spec["piece"], spec["side"]):
-        body = parts.of(spec["accent"] if accent else spec["color"])
         x0 = (-count * t) / 2 + layer * t
         x1 = x0 + t
         front = max(front, x1)
+        if star and only is not None and only != ("tail", "star")[layer]:
+            continue
+        body = parts.of(spec["accent"] if accent else spec["color"])
         for poly in convex:
             body.flat([at(y, z, x1) for y, z in poly], (1.0, 0.0, 0.0))
             body.flat([at(y, z, x0) for y, z in poly], (-1.0, 0.0, 0.0))
@@ -187,6 +240,8 @@ def scenery_parts(spec: dict):
             if length < 1e-9:
                 continue
             body.flat([at(a[0], a[1], x0), at(b[0], b[1], x0), at(b[0], b[1], x1), at(a[0], a[1], x1)], (0.0, dz / length, -dy / length))
+    if star and only != "tail":
+        _falling_star_extras(parts, spec, front, only)
     if spec["print"]:
         x = front + SCENERY["print_gap"]
         hw = spec["w"] / 2
@@ -199,9 +254,9 @@ def scenery_parts(spec: dict):
     return parts.done()
 
 
-def scenery_mesh(spec: dict) -> trimesh.Trimesh:
-    return to_mesh(scenery_parts(spec))
+def scenery_mesh(spec: dict, only: str | None = None) -> trimesh.Trimesh:
+    return to_mesh(scenery_parts(spec, only))
 
 
-__all__ = ["PIECES", "SIDES", "SCENERY", "check_spec", "outline", "convex_parts", "layers", "panels", "print_layers", "scenery_parts",
-           "scenery_mesh"]
+__all__ = ["PIECES", "SIDES", "SCENERY", "FALLING_STAR_PARTS", "check_spec", "outline", "convex_parts", "layers", "panels", "print_layers",
+           "scenery_parts", "scenery_mesh"]

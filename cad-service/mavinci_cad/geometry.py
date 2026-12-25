@@ -18,7 +18,7 @@ from typing import Callable
 import numpy as np
 import trimesh
 
-from . import attractions, banner, furniture, meyer, people, rollscreen, scenery, structures, tableware
+from . import attractions, banner, falling_star, furniture, meyer, people, rollscreen, scenery, structures, tableware
 from .arrays import box_matrices, speaker_array
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
 from .scene import Item, Scene, item_matrix, speaker_cabinets
@@ -1219,8 +1219,20 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         # Scenografia (u523, scenery.py): płyta z obrysu z nadrukiem Art Deco; kształt, strona, grubość, kolor i nadruk z CRM; spód
         # na ``z``.
         spec = scenery.check_spec(p, item.name)
-        key = geo.register(_key("scenery", *(spec[k] for k in ("piece", "side", "thickness", "color", "accent", "print"))),
-                           lambda: scenery.scenery_mesh(spec))
+        look = tuple(spec[k] for k in ("piece", "side", "thickness", "color", "accent", "print"))
+        if spec["piece"] == falling_star.PIECE:
+            # Spadająca gwiazda (u558): ogon, gwiazda z rowkami i dwie podstawy osobno — części z kartą magazynu (``tail_catalog``,
+            # ``star_catalog``, ``base_catalog``); jedna pozycja na cały dekor (``set_catalog``) — na ogonie, reszta bez karty.
+            cards = {k: p.get(k) if p.get(k) in scene.catalog else None for k in ("set_catalog", "star_catalog", "tail_catalog", "base_catalog")}
+            whole = cards["set_catalog"]
+            names = {"tail": "Ogon spadającej gwiazdy", "star": "Gwiazda złota", "base0": "Podstawa gwiazdy", "base1": "Podstawa gwiazdy"}
+            for which in scenery.FALLING_STAR_PARTS:
+                card = (whole if which == "tail" else None) if whole else cards[f"{which.rstrip('01')}_catalog"]
+                key = geo.register(_key("scenery", *look, which), lambda which=which: scenery.scenery_mesh(spec, which))
+                label = scene.catalog[card].label() if card else f"{names[which]} — {item.name}"
+                part(label[:120], np.eye(4), key, color=COLORS["scenery"], catalog=card)
+            return out
+        key = geo.register(_key("scenery", *look), lambda: scenery.scenery_mesh(spec))
         part(item.name, np.eye(4), key, color=COLORS["scenery"])
         return out
     if item.kind == "banner":

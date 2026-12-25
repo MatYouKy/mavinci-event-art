@@ -3241,6 +3241,8 @@ enum SceneGeometry {
             for card in SceneStand.warehouse(item, items) { counts[card, default: 0] += 1 }
             // Statywy plakatu (u557): płyta, sztyca i przedłużka na każdy statyw.
             for card in SceneBanner.warehouse(item) { counts[card, default: 0] += 1 }
+            // Spadająca gwiazda (u558): cały dekor albo gwiazda, ogon i dwie podstawy.
+            for card in SceneFallingStar.warehouse(item) { counts[card, default: 0] += 1 }
             guard let id = item.equipmentId else { continue }
             // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
             // Kratownica pozioma (u535): odcinki różnej długości (bez nich — `count` sztuk karty).

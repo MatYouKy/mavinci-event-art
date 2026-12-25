@@ -102,9 +102,12 @@ import {
   isAttractionDishCard, isAttractionLampCard, isGameTable, type AttractionType, type LampSide,
 } from '@/lib/CRM/visualizations/visualizationAttractions';
 import {
-  SCENERY, SCENERY_PIECES, SCENERY_SIDES, sceneryClosest, sceneryFootprint, sceneryInfo, sceneryLabel, sceneryOf, scenerySet, type SceneryPiece,
-  type ScenerySide,
+  SCENERY, SCENERY_PIECES, SCENERY_SIDES, sceneryClosest, sceneryFootprint, sceneryInfo, sceneryLabel, sceneryOf, sceneryPreset, scenerySet,
+  scenerySideLabel, sceneryThicknessDefault, type SceneryPiece, type ScenerySide,
 } from '@/lib/CRM/visualizations/visualizationScenery';
+import {
+  FALLING_STAR_CARD_KEYS, FALLING_STAR_PIECE, FALLING_STAR_SEARCH, fallingStarCardPatch, fallingStarCardsOf, type FallingStarCards,
+} from '@/lib/CRM/visualizations/visualizationFallingStar';
 import {
   BANNER_MOUNTS, bannerLink, bannerOf, bannerPoleLength, bannerRow, bannerRowPreset, bannerStandRange, bannerStands, type BannerMount,
 } from '@/lib/CRM/visualizations/visualizationBanner';
@@ -236,6 +239,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const [attractionCards, setAttractionCards] = useState<AttractionCards | null>(null);
   const attractionCardsRef = useRef<AttractionCards | null>(null);
   const attractionCardsLoad = useRef<Promise<AttractionCards> | null>(null);
+  /** Karty spadającej gwiazdy z magazynu (u558): gwiazda, ogon, podstawa albo cały dekor; `null` — jeszcze nie wczytane. */
+  const [starCards, setStarCards] = useState<FallingStarCards | null>(null);
+  const starCardsRef = useRef<FallingStarCards | null>(null);
+  const starCardsLoad = useRef<Promise<FallingStarCards> | null>(null);
   const [tablesOpen, setTablesOpen] = useState(false);
   const [venueOpen, setVenueOpen] = useState(false);
   /** Tryb edytora („Sala” / „Aranżacja”); pierwsze wczytanie: pusta scena — „Sala”. */
@@ -1235,6 +1242,27 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
     return standCardsLoad.current;
   }, []);
+  /** Karty spadającej gwiazdy (u558): gwiazda, ogon i podstawa — albo jedna pozycja na cały dekor (do listy sprzętu). */
+  const loadStarCards = useCallback((): Promise<FallingStarCards> => {
+    if (!starCardsLoad.current) {
+      starCardsLoad.current = visualizationGet('equipment', { q: FALLING_STAR_SEARCH, all: '1' }).then((data) => {
+        const found = fallingStarCardsOf((data.items || []) as SceneCatalogItem[]);
+        const cards = Object.values(found).filter((e): e is SceneCatalogItem => !!e);
+        setCatalog((current) => {
+          const next = { ...current };
+          for (const entry of cards) if (!next[entry.equipmentId]) next[entry.equipmentId] = entry;
+          return next;
+        });
+        starCardsRef.current = found;
+        setStarCards(found);
+        return found;
+      }).catch((): FallingStarCards => {
+        starCardsLoad.current = null;
+        return {};
+      });
+    }
+    return starCardsLoad.current;
+  }, []);
   /** Karty atrakcji (u477): stół według rodzaju, koło ruletki, fotolustro, ścianka, lampa i czasza (także bez wymiarów). */
   const loadAttractionCards = useCallback((): Promise<AttractionCards> => {
     if (!attractionCardsLoad.current) {
@@ -1697,6 +1725,11 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       void loadStandCards().then(() => add(chosen, entry, preset, at, true));
       return;
     }
+    // Spadająca gwiazda (u558): najpierw karty z magazynu — gwiazda, ogon i podstawy (do listy sprzętu).
+    if (kind === 'scenery' && sceneryPreset(preset)?.piece === FALLING_STAR_PIECE && !standsReady && !starCardsRef.current) {
+      void loadStarCards().then(() => add(chosen, entry, preset, at, true));
+      return;
+    }
     // Atrakcje (u477): najpierw karty z magazynu — stół według rodzaju z palety, koło, lampa i czasza (do listy sprzętu).
     if (kind === 'attraction' && !standsReady && !attractionCardsRef.current) {
       void loadAttractionCards().then(() => add(chosen, entry, preset, at, true));
@@ -1726,6 +1759,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       if (card) item.params.stand_id = card.equipmentId;
     }
     if (kind === 'banner' && bannerStands(bannerOf(item)).length) Object.assign(item.params, bannerCardPatch(item.params, standCardsRef.current));
+    if (kind === 'scenery' && item.params.piece === FALLING_STAR_PIECE) Object.assign(item.params, fallingStarCardPatch(item.params, starCardsRef.current));
     // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze — karty z magazynu do listy sprzętu.
     if (kind === 'attraction') {
       const extra = attractionCardsRef.current;
@@ -2151,7 +2185,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         onEditDecor={decor ? () => setComposer({ itemId: item.id }) : null}
         onDecorTables={item.decor ? () => placeOnTables(item.decor!, item.name, typeof item.params.library === 'string' ? item.params.library : null) : null}
         tableWare={tableWare} towerParts={towerParts} tvStands={tvStands} attractionCards={attractionCards} nameOf={(equipmentId) => allCatalog[equipmentId]?.catalog.name.trim() ?? null}
-        standCards={standCards} stand={standFor(item)}
+        standCards={standCards} stand={standFor(item)} starCards={starCards} onStarCards={loadStarCards}
         onWare={(entry) => setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }))}
         onDressTables={table ? () => dressAllTables(item) : null}
         onDuplicate={inGroup ? () => applyCopies(duplicateNearby(latest.current, ids, namesRef.current, newId)) : duplicate}
@@ -3068,8 +3102,11 @@ function ScreenLevelSlider({ level, disabled, onLevel }: { level: number; disabl
 function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, surface, dmx,
-  lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, attractionCards, onLock, onLive, standCards, stand,
+  lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, attractionCards, onLock, onLive, standCards, stand, starCards, onStarCards,
 }: {
+  /** Karty spadającej gwiazdy z magazynu (u558); `null` — jeszcze nie wczytane (`onStarCards` — wczytaj). */
+  starCards: FallingStarCards | null;
+  onStarCards: () => Promise<FallingStarCards>;
   /** Karty statywu z magazynu (u529): płyta Gravity WB i sztyce; `null` — jeszcze się wczytują. */
   standCards: StandCards | null;
   /** Statyw pod urządzeniem (u529, `FixtureStandPanel`); `null` — urządzenie nie stoi na statywie. */
@@ -3253,7 +3290,7 @@ function ItemPanel({
       {item.kind === 'attraction' && (
         <AttractionPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} cards={attractionCards} />
       )}
-      {item.kind === 'scenery' && <SceneryPanel item={item} canEdit={canEdit} onChange={onChange} />}
+      {item.kind === 'scenery' && <SceneryPanel item={item} canEdit={canEdit} onChange={onChange} cards={starCards} onCards={onStarCards} nameOf={nameOf} />}
       {item.kind === 'banner' && <BannerPanel item={item} cards={standCards} support={support} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'person' && <PersonPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'projection_screen' && <RollScreenPanel item={item} canEdit={canEdit} onChange={onChange} />}
@@ -5350,13 +5387,21 @@ function PersonPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: bo
 }
 
 /**
- * Scenografia (u523): element (B1, B2, B3, góra nad ekranem, dekor stojący) i strona — łuk i nadruk z projektu dla tej strony;
- * kolor płyty (dekor stojący, u524 — kolor płyt i pasów), nadruk Art Deco, grubość płyty. Nazwa nadana z elementu idzie za
- * zmianą, własna zostaje.
+ * Scenografia (u523): element (B1, B2, B3, góra nad ekranem, dekor stojący, spadająca gwiazda — u558) i strona — łuk i nadruk
+ * z projektu dla tej strony (gwiazda — ogon w lewo albo w prawo); kolor płyty (dekor stojący, u524 — kolor płyt i pasów), nadruk Art
+ * Deco, grubość płyty; spadająca gwiazda — karty z magazynu na liście sprzętu. Nazwa nadana z elementu idzie za zmianą, własna zostaje.
  */
-function SceneryPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void }) {
+function SceneryPanel({ item, canEdit, onChange, cards, onCards, nameOf }: {
+  item: SceneItem; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void; cards: FallingStarCards | null;
+  onCards: () => Promise<FallingStarCards>; nameOf: (equipmentId: string) => string | null;
+}) {
   const spec = sceneryOf(item);
   const T = SCENERY.thickness;
+  const star = spec.piece === FALLING_STAR_PIECE;
+  // Spadająca gwiazda: karty z magazynu (do „Policz z magazynu” przy elemencie bez kart, np. z kopii).
+  useEffect(() => {
+    if (star && !cards) void onCards();
+  }, [star, cards, onCards]);
   const named = item.name === sceneryLabel(spec.piece, spec.side);
   const set = (patch: Record<string, SceneParamValue | null>, name?: string) => {
     const params = { ...item.params };
@@ -5366,16 +5411,27 @@ function SceneryPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: b
     }
     onChange(name ? { params, name } : { params });
   };
-  // Inny element — kolory z projektu (własny kolor zostaje przy zmianie strony); element bez stron — bez strony.
+  // Inny element — kolory z projektu (własny kolor zostaje przy zmianie strony); element bez stron — bez strony; spadająca gwiazda —
+  // karty z magazynu (inny element — bez kart gwiazdy).
   const choose = (piece: SceneryPiece, side: ScenerySide) => {
     const sided = sceneryInfo(piece).sided;
-    set({ piece, side: sided ? side : null, ...(piece !== spec.piece ? { color: null, accent: null } : {}) },
+    const cardsPatch: Record<string, SceneParamValue | null> = piece === spec.piece ? {}
+      : piece === FALLING_STAR_PIECE ? fallingStarCardPatch({}, cards) : Object.fromEntries(FALLING_STAR_CARD_KEYS.map((key) => [key, null]));
+    set({ piece, side: sided ? side : null, ...(piece !== spec.piece ? { color: null, accent: null } : {}), ...cardsPatch },
       named ? sceneryLabel(piece, sided ? side : 'left') : undefined);
   };
   const info = sceneryInfo(spec.piece);
   const stand = spec.piece === 'gatsby-stand';
   const f = sceneryFootprint(spec);
   const cm = (v: number) => plNumber(v * 100, 2);
+  const thickness = sceneryThicknessDefault(spec.piece);
+  // Karty spadającej gwiazdy: cały dekor albo gwiazda, ogon i dwie podstawy; brakujące — z magazynu jednym kliknięciem.
+  const setCard = typeof item.params.set_id === 'string' ? item.params.set_id : null;
+  const parts = [['star_id', 'gwiazda'], ['tail_id', 'ogon'], ['base_id', 'podstawa × 2']] as const;
+  const missing = star && !setCard ? parts.filter(([key]) => typeof item.params[key] !== 'string') : [];
+  const patch = star ? fallingStarCardPatch(item.params, cards) : {};
+  const counted = setCard ? `${nameOf(setCard) ?? 'cały dekor'} × 1`
+    : parts.filter(([key]) => typeof item.params[key] === 'string').map(([, text]) => text).join(', ');
   return (
     <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
       <div className="grid grid-cols-2 gap-2">
@@ -5389,12 +5445,12 @@ function SceneryPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: b
           <label className="block">
             <span className={label}>Strona</span>
             <select className={inputClass} disabled={!canEdit} value={spec.side} onChange={(e) => choose(spec.piece, e.target.value as ScenerySide)}>
-              {SCENERY_SIDES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+              {SCENERY_SIDES.map((s) => <option key={s.value} value={s.value}>{scenerySideLabel(spec.piece, s.value)}</option>)}
             </select>
           </label>
         )}
         <label className="block">
-          <span className={label}>{stand ? 'Kolor płyt' : 'Kolor płyty'}</span>
+          <span className={label}>{stand || star ? 'Kolor płyt' : 'Kolor płyty'}</span>
           <input type="color" disabled={!canEdit} className="h-9 w-full cursor-pointer rounded border border-[#d3bb73]/20 bg-transparent"
             value={spec.color} onChange={(e) => set({ color: e.target.value.toLowerCase() === info.color ? null : e.target.value.toLowerCase() })} />
         </label>
@@ -5406,8 +5462,8 @@ function SceneryPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: b
               onChange={(e) => set({ accent: e.target.value.toLowerCase() === SCENERY.stand.accent ? null : e.target.value.toLowerCase() })} />
           </label>
         )}
-        <RoomDimension text="Grubość płyty" unit="cm" value={Math.round(spec.thickness * 10000) / 100} min={Math.round(T.min * 10000) / 100} max={Math.round(T.max * 10000) / 100} disabled={!canEdit}
-          onCommit={(v) => set({ thickness: Math.abs(v / 100 - T.default) < 1e-9 ? null : Math.round(v * 100) / 10000 })} />
+        <RoomDimension text={star ? 'Grubość płyt' : 'Grubość płyty'} unit="cm" value={Math.round(spec.thickness * 10000) / 100} min={Math.round(T.min * 10000) / 100} max={Math.round(T.max * 10000) / 100} disabled={!canEdit}
+          onCommit={(v) => set({ thickness: Math.abs(v / 100 - thickness) < 1e-9 ? null : Math.round(v * 100) / 10000 })} />
       </div>
       {info.printed && (
         <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
@@ -5417,8 +5473,18 @@ function SceneryPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: b
       )}
       <p className="text-xs text-[#e5e4e2]/60">
         {spec.top ? `${cm(spec.w)} × ${cm(spec.h)} cm (przy końcu ${cm(SCENERY.top.low)} cm)`
-          : stand ? `${cm(f.y1 - f.y0)} × ${cm(spec.h)} cm, głębokość ${cm(f.x1 - f.x0)} cm` : `${cm(spec.w)} × ${cm(spec.h)} cm`}
+          : stand || star ? `${cm(f.y1 - f.y0)} × ${cm(spec.h)} cm, głębokość ${cm(f.x1 - f.x0)} cm` : `${cm(spec.w)} × ${cm(spec.h)} cm`}
       </p>
+      {star && counted && <p className="text-xs text-[#e5e4e2]/60">Na liście sprzętu: {counted}</p>}
+      {missing.length > 0 && (
+        <p className="text-xs text-amber-300">
+          {missing.map(([, text]) => text).join(', ').replace(/^./, (c) => c.toUpperCase())} — poza listą sprzętu
+          {cards ? (Object.keys(patch).length ? '.' : ' (brak karty w magazynie).') : ' (wczytuję magazyn…)'}
+          {Object.keys(patch).length > 0 && canEdit && (
+            <button type="button" className="ml-1 text-[#d3bb73] hover:underline" onClick={() => set(patch)}>Policz z magazynu</button>
+          )}
+        </p>
+      )}
     </div>
   );
 }

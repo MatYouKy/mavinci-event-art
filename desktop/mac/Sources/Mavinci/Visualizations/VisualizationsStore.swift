@@ -166,6 +166,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// Karty atrakcji z magazynu (u477): stół według rodzaju, koło, lampa i czasza; `nil` — jeszcze nie wczytane.
     @Published private(set) var attractionCards: SceneAttractions.Cards?
     private var attractionCardsTask: Task<Void, Never>?
+    /// Karty spadającej gwiazdy z magazynu (u558): `star`, `tail`, `base` albo `set` (cały dekor); `nil` — jeszcze nie wczytane.
+    @Published private(set) var starCards: [String: SceneCatalogItem]?
+    private var starCardsTask: Task<Void, Never>?
     @Published private(set) var lines: PlanLinesFile?
     /// Zaznaczone elementy (kliknięcie — cała najwyższa grupa, ⌘ / ⇧ + kliknięcie — dodaj albo odejmij, dwuklik — sam element).
     @Published var selection: Set<String> = [] { didSet { if !selection.isEmpty && referenceSelected { referenceSelected = false } } }
@@ -1029,6 +1032,27 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         standCardsTask = nil
     }
 
+    /// Karty spadającej gwiazdy (u558, jak `loadStarCards` w CRM): szukanie „gwiazd” — gwiazda, ogon i podstawa albo jedna pozycja
+    /// na cały dekor; wpisy trafiają do katalogu sceny (nazwy i sztuki na liście sprzętu).
+    func loadStarCards() async {
+        if starCards != nil { return }
+        if let running = starCardsTask {
+            await running.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            struct Reply: Decodable { let items: [SceneCatalogItem] }
+            guard let self, let data = try? await self.get(["op": "equipment", "q": SceneFallingStar.search, "all": "1"]),
+                  let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return }
+            let found = SceneFallingStar.cards(reply.items)
+            for entry in found.values where self.catalog[entry.equipmentId] == nil { self.catalog[entry.equipmentId] = entry }
+            self.starCards = found
+        }
+        starCardsTask = task
+        await task.value
+        starCardsTask = nil
+    }
+
     /// Szukanie w całym magazynie; `all` (u460: telewizor) — także karty bez wymiarów.
     /// Karty atrakcji (u477, jak `loadAttractionCards` w CRM): stół według rodzaju, koło ruletki, fotolustro, ścianka, lampa i czasza
     /// (także bez wymiarów).
@@ -1298,6 +1322,14 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             }
             return
         }
+        // Spadająca gwiazda (u558): najpierw karty z magazynu — gwiazda, ogon i podstawy (do listy sprzętu).
+        if kind == .scenery, SceneScenery.preset(preset)?.piece == .fallingStar, !standsReady, starCards == nil {
+            Task { @MainActor [weak self] in
+                await self?.loadStarCards()
+                self?.add(chosen, entry: entry, at: point, preset: preset, dropped: dropped, standsReady: true)
+            }
+            return
+        }
         // Atrakcje (u477): najpierw karty z magazynu — stół według rodzaju z palety, koło, lampa i czasza (do listy sprzętu).
         if kind == .attraction, !standsReady, attractionCards == nil {
             Task { @MainActor [weak self] in
@@ -1332,6 +1364,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
         if kind == .banner, !SceneBanner.stands(SceneBanner.of(item)).isEmpty {
             for (key, value) in bannerCardPatch(item.params) { item.params[key] = .text(value) }
+        }
+        if kind == .scenery, item.params["piece"]?.string == SceneFallingStar.piece {
+            for (key, value) in SceneFallingStar.cardPatch(item.params, starCards) { item.params[key] = .text(value) }
         }
         // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze — karty z magazynu do listy sprzętu.
         if kind == .attraction {

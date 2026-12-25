@@ -226,17 +226,20 @@ struct VisualizationPaletteView: View {
                     }
                 } else if kind == .scenery {
                     // Scenografia (u523, jak w CRM): komplet wokół ekranu (grupy: bok lewy, bok prawy, góra nad ekranem), pojedyncze elementy
-                    // (lewe i prawe) i dekor stojący „wnęka” (u524).
+                    // (lewe i prawe) i dekor stojący „wnęka” (u524); spadająca gwiazda (u558) — ogon w lewo albo w prawo.
                     var leaves = [PaletteLeaf(id: "scenery:set:gatsby", label: SceneScenery.setLabel, color: kind.color,
                                               choice: VisualizationPaletteChoice(kind: .scenery, preset: "set:gatsby"))]
+                    var star: [PaletteLeaf] = []
                     for piece in SceneScenery.Piece.allCases {
                         for side in piece.sided ? SceneScenery.Side.allCases : [.left] {
-                            leaves.append(PaletteLeaf(id: "scenery:\(piece.rawValue):\(side.rawValue)", label: SceneScenery.label(piece, side),
-                                                      color: Color(nsColor: NSColor(hex: piece.color) ?? .gray),
-                                                      choice: VisualizationPaletteChoice(kind: .scenery, preset: "\(piece.rawValue):\(side.rawValue)")))
+                            let leaf = PaletteLeaf(id: "scenery:\(piece.rawValue):\(side.rawValue)", label: SceneScenery.label(piece, side),
+                                                   color: Color(nsColor: NSColor(hex: piece.color) ?? .gray),
+                                                   choice: VisualizationPaletteChoice(kind: .scenery, preset: "\(piece.rawValue):\(side.rawValue)"))
+                            if piece == .fallingStar { star.append(leaf) } else { leaves.append(leaf) }
                         }
                     }
                     branches.append(PaletteBranch(id: "scenery:gatsby", label: "Gatsby (Art Deco)", leaves: leaves))
+                    branches.append(PaletteBranch(id: "scenery:star", label: "Spadająca gwiazda", leaves: star))
                 } else if kind == .banner {
                     // Plakaty (u557, jak w CRM): 2 × 3 m z tunelami na rurki 35 mm — na statywach Gravity, podwieszony, rząd ze wspólnymi
                     // statywami.

@@ -1226,6 +1226,7 @@ struct VisualizationItemPanel: View {
                 }
                 if item.kind == .scenery {
                     sceneryTools
+                        .task(id: item.id) { if SceneScenery.of(item).piece == .fallingStar { await store.loadStarCards() } }
                 }
                 if item.kind == .banner {
                     bannerTools
@@ -2120,9 +2121,10 @@ struct VisualizationItemPanel: View {
         }
     }
 
-    /// Scenografia (u523, jak `SceneryPanel` w CRM): element (B1, B2, B3, góra nad ekranem, dekor stojący) i strona — łuk i nadruk
-    /// z projektu dla tej strony; kolor płyty (dekor stojący, u524 — kolor płyt i pasów), grubość płyty, nadruk Art Deco. Nazwa nadana
-    /// z elementu idzie za zmianą, własna zostaje.
+    /// Scenografia (u523, jak `SceneryPanel` w CRM): element (B1, B2, B3, góra nad ekranem, dekor stojący, spadająca gwiazda — u558)
+    /// i strona — łuk i nadruk z projektu dla tej strony (gwiazda — ogon w lewo albo w prawo); kolor płyty (dekor stojący, u524 — kolor
+    /// płyt i pasów), grubość płyty, nadruk Art Deco; spadająca gwiazda — karty z magazynu na liście sprzętu. Nazwa nadana z elementu
+    /// idzie za zmianą, własna zostaje.
     @ViewBuilder private var sceneryTools: some View {
         let S = SceneScenery.self
         let spec = S.of(item)
@@ -2135,12 +2137,12 @@ struct VisualizationItemPanel: View {
             .disabled(!store.canEdit)
             if spec.piece.sided {
                 Picker("Strona", selection: Binding(get: { spec.side }, set: { side in setScenery(spec.piece, side, from: spec.piece, named: named) })) {
-                    ForEach(S.Side.allCases) { Text($0.label).tag($0) }
+                    ForEach(S.Side.allCases) { Text(S.sideLabel(spec.piece, $0)).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .disabled(!store.canEdit)
             }
-            ColorPicker(spec.piece == .stand ? "Kolor płyt" : "Kolor płyty",
+            ColorPicker(spec.piece == .stand || spec.piece == .fallingStar ? "Kolor płyt" : "Kolor płyty",
                         selection: Binding(get: { Color(nsColor: NSColor(hex: spec.color) ?? .gray) }, set: { color in
                 let hex = NSColor(color).hexString.lowercased()
                 guard hex != spec.color else { return }
@@ -2155,10 +2157,10 @@ struct VisualizationItemPanel: View {
                 }), supportsOpacity: false)
                 .disabled(!store.canEdit)
             }
-            field("Grubość płyty [cm]", Binding(get: { (spec.thickness * 10000).rounded() / 100 }, set: { v in
+            field(spec.piece == .fallingStar ? "Grubość płyt [cm]" : "Grubość płyty [cm]", Binding(get: { (spec.thickness * 10000).rounded() / 100 }, set: { v in
                 guard v.isFinite else { return }
                 let t = Swift.min(S.thicknessRange.upperBound, Swift.max(S.thicknessRange.lowerBound, (v * 100).rounded() / 10000))
-                store.update(item.id) { $0.params["thickness"] = abs(t - S.thicknessDefault) < 1e-9 ? nil : .number(t) }
+                store.update(item.id) { $0.params["thickness"] = abs(t - spec.piece.thickness) < 1e-9 ? nil : .number(t) }
             }), step: 0.1)
             if spec.piece.printed {
                 Toggle("Nadruk Art Deco z projektu", isOn: Binding(get: { spec.print }, set: { on in
@@ -2168,13 +2170,44 @@ struct VisualizationItemPanel: View {
             }
             Text(dimensions(spec, cm))
                 .font(.caption).foregroundStyle(.secondary)
+            if spec.piece == .fallingStar { fallingStarCards }
+        }
+    }
+
+    /// Karty spadającej gwiazdy (u558, jak w CRM): na liście sprzętu cały dekor albo gwiazda, ogon i dwie podstawy; brakujące —
+    /// z magazynu jednym kliknięciem.
+    @ViewBuilder private var fallingStarCards: some View {
+        let setCard: String? = item.params["set_id"]?.string
+        let parts: [(String, String)] = [("star_id", "gwiazda"), ("tail_id", "ogon"), ("base_id", "podstawa × 2")]
+        let missing: [(String, String)] = setCard == nil ? parts.filter { item.params[$0.0]?.string == nil } : []
+        let patch: [String: String] = SceneFallingStar.cardPatch(item.params, store.starCards)
+        let counted: String = setCard.map { "\(store.catalog[$0]?.catalog.name ?? "cały dekor") × 1" }
+            ?? parts.filter { item.params[$0.0]?.string != nil }.map { $0.1 }.joined(separator: ", ")
+        if !counted.isEmpty {
+            Text("Na liście sprzętu: \(counted)")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if !missing.isEmpty {
+            let what: String = missing.map { $0.1 }.joined(separator: ", ")
+            let state: String = store.starCards == nil ? " (wczytuję magazyn…)" : patch.isEmpty ? " (brak karty w magazynie)." : "."
+            let note: String = what.prefix(1).uppercased() + String(what.dropFirst()) + " — poza listą sprzętu" + state
+            HStack(spacing: 6) {
+                Text(note)
+                    .font(.caption).foregroundStyle(.orange)
+                if !patch.isEmpty && store.canEdit {
+                    Button("Policz z magazynu") {
+                        store.update(item.id) { for (key, value) in patch { $0.params[key] = .text(value) } }
+                    }
+                    .buttonStyle(.link).font(.caption)
+                }
+            }
         }
     }
 
     /// Wymiary elementu scenografii pod panelem (dekor stojący — z głębokością trzech warstw płyt).
     private func dimensions(_ spec: SceneScenery.Spec, _ cm: (Double) -> String) -> String {
         if spec.top { return "\(cm(spec.w)) × \(cm(spec.h)) cm (przy końcu \(cm(SceneScenery.topPart.low)) cm)" }
-        guard spec.piece == .stand else { return "\(cm(spec.w)) × \(cm(spec.h)) cm" }
+        guard spec.piece == .stand || spec.piece == .fallingStar else { return "\(cm(spec.w)) × \(cm(spec.h)) cm" }
         let f = SceneScenery.footprint(spec)
         return "\(cm(f.y1 - f.y0)) × \(cm(spec.h)) cm, głębokość \(cm(f.x1 - f.x0)) cm"
     }
@@ -2188,6 +2221,11 @@ struct VisualizationItemPanel: View {
             if piece != old {
                 $0.params["color"] = nil
                 $0.params["accent"] = nil
+                // Spadająca gwiazda (u558): karty z magazynu; inny element — bez kart gwiazdy.
+                for key in SceneFallingStar.cardKeys { $0.params[key] = nil }
+                if piece == .fallingStar {
+                    for (key, value) in SceneFallingStar.cardPatch([:], store.starCards) { $0.params[key] = .text(value) }
+                }
             }
             if named { $0.name = SceneScenery.label(piece, piece.sided ? side : .left) }
         }

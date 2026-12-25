@@ -4289,3 +4289,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - CRM (`visualizationBanner.ts`, `BannerPanel`) i Mac (`VisualizationBanner.swift`, `bannerTools`): rodzaj `banner` — grafika jak
   na ekranie (też PDF z drukarni), statywy Gravity WB + TLS P 431 + przedłużka 50 cm + obejma 35 mm albo podwieszony, rząd plakatów
   ze wspólnymi statywami, łączenie. cad-service: `banner.py`. Mobile: brak edytora wizualizacji — bez zmian.
+
+## u558 — wizualizator: spadająca gwiazda (gwiazda, ogon, 2 podstawy)
+
+- CRM (`visualizationFallingStar.ts`, `SceneryPanel`) i Mac (`VisualizationFallingStar.swift`, `sceneryTools`): element scenografii
+  `falling-star` — ogon w lewo / w prawo, rowki na gwieździe, podstawy prostopadle do ogona, karty gwiazdy, ogona i dwóch podstaw (albo
+  jednej pozycji na cały dekor) na liście sprzętu. cad-service: `falling_star.py`. Mobile: brak edytora wizualizacji — bez zmian.

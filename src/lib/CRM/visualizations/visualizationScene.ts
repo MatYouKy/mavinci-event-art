@@ -30,6 +30,7 @@ import {
   SCENERY, SCENERY_PIECES, SCENERY_SIDES, sceneryAnchor, sceneryFootprint, sceneryLabel, sceneryOf, sceneryPreset, sceneryTop,
 } from './visualizationScenery';
 import { BANNER, BANNER_MOUNTS, bannerFootprint, bannerOf, bannerPreset, bannerStands, bannerTopExtra } from './visualizationBanner';
+import { FALLING_STAR, FALLING_STAR_CARD_KEYS, FALLING_STAR_PIECE, fallingStarCardIds, fallingStarWarehouse } from './visualizationFallingStar';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
   REVUE_150, revueHeight, revueModel, MATRIX_3WW, MATRIX_WALL, fixtureUnits, matrixHeight, matrixModel, matrixWallOf,
@@ -3488,6 +3489,12 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         if (!Number.isFinite(n) || n < T.min || n > T.max) return { scene: null, error: `${info.label}: grubość płyty od ${T.min} do ${T.max} m.` };
         params.thickness = round(n, 4);
       }
+      // Spadająca gwiazda (u558): karty gwiazdy, ogona, podstawy albo całego dekoru z magazynu.
+      for (const key of FALLING_STAR_CARD_KEYS) {
+        if (!given(key)) continue;
+        if (typeof source[key] !== 'string' || !UUID.test(source[key] as string)) return { scene: null, error: `${info.label}: nieprawidłowa karta z magazynu.` };
+        params[key] = source[key] as string;
+      }
     }
     if (kind === 'banner') {
       // Plakat (u557): mocowanie, statyw z lewej / z prawej (wyłączony — `false`), karty płyty, sztycy i przedłużki z magazynu.
@@ -3799,7 +3806,7 @@ export const sceneEquipmentIds = (scene: VisualizationScene) => Array.from(new S
   // Kratownica pozioma z odcinków różnej długości (u535) — karty odcinków.
   ...(item.kind === 'truss' && !isTrussTower(item) && !trussCornerOf(item) ? trussLineWarehouse(item, null).map((line) => line.equipmentId) : []),
   tvStandCard(item), ...attractionCards(item),
-  ...standCardIds(item),
+  ...standCardIds(item), ...fallingStarCardIds(item),
 ]).filter((id): id is string => !!id)));
 
 /** Miejsca przy stołach i liczba stołów. */
@@ -3834,6 +3841,8 @@ export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<
     for (const card of standWarehouse(item, scene.items)) counts.set(card, (counts.get(card) ?? 0) + 1);
     // Statywy plakatu (u557): płyta, sztyca i przedłużka na każdy statyw.
     for (const card of bannerWarehouse(item)) counts.set(card, (counts.get(card) ?? 0) + 1);
+    // Spadająca gwiazda (u558): cały dekor albo gwiazda, ogon i dwie podstawy.
+    for (const card of fallingStarWarehouse(item)) counts.set(card, (counts.get(card) ?? 0) + 1);
     if (!item.equipmentId) continue;
     // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno; kratownica pozioma (u535) — odcinki różnej długości
     // (bez nich — `count` sztuk karty).
@@ -4275,6 +4284,22 @@ export function cadScene(
         Object.assign(params, {
           piece: spec.piece, side: spec.side, thickness: round(spec.thickness, 4), color: spec.color, accent: spec.accent, print: spec.print,
         });
+        // Spadająca gwiazda (u558): karty gwiazdy, ogona i podstaw (albo całego dekoru) — części z kartą (lista sprzętu w raporcie).
+        if (spec.piece === FALLING_STAR_PIECE) {
+          const S = FALLING_STAR;
+          const cards: [string, string, { w: number; d: number; h: number }][] = [
+            ['set_id', 'set_catalog', { w: S.w, d: S.base.length, h: S.h }],
+            ['star_id', 'star_catalog', { w: S.star.w, d: spec.thickness, h: S.star.h }],
+            ['tail_id', 'tail_catalog', { w: S.tail.w, d: spec.thickness, h: S.tail.h }],
+            ['base_id', 'base_catalog', { w: spec.thickness, d: S.base.length, h: S.base.height }],
+          ];
+          for (const [key, field, dims] of cards) {
+            const card = typeof p[key] === 'string' ? catalog[p[key] as string] ?? null : null;
+            if (!card) continue;
+            usedCatalog[card.key] = { ...cadCatalogFields(card, models), size_m: dims };
+            params[field] = card.key;
+          }
+        }
         break;
       }
       case 'banner': {

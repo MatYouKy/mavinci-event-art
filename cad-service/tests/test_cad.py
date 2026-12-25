@@ -1843,7 +1843,7 @@ def test_scenery():
     assert min(u for u, v in scenery.outline("gatsby-b3", "left") if v == 2.1518) == pytest.approx(1.0984)
     assert [p for p in scenery.outline("gatsby-top", "right") if p[1] == 0.7] == [pytest.approx((1.3946, 0.7)), pytest.approx((0.0, 0.7))]
     for piece, (w, h, _, top) in scenery.PIECES.items():
-        if piece == "gatsby-stand":
+        if piece in ("gatsby-stand", "falling-star"):
             continue
         for side in scenery.SIDES:
             ring = scenery.outline(piece, side)
@@ -2361,6 +2361,76 @@ def test_banner():
     for bad in ({"width": 9.0}, {"mount": "truss"}, {"stand_left": "nie"}):
         with pytest.raises(ValueError):
             banner.check_spec(bad)
+
+
+def test_falling_star():
+    """Spadająca gwiazda (u558, jak ``visualizationFallingStar.ts``): ogon z tyłu i gwiazda przed nim (obrysy przeciwnie do ruchu
+    wskazówek zegara, trójkąty ogona pokrywają obrys), rowki 1 mm przed frontem gwiazdy w kolorze przyciemnionym, dwie podstawy
+    60 × 11 cm prostopadle do ogona; ogon w prawo — odbicie; części osobno = cała bryła; karty: gwiazda, ogon, dwie podstawy albo cały
+    dekor."""
+    from mavinci_cad import falling_star, scenery
+
+    F = falling_star.FALLING_STAR
+
+    def area(ring):
+        return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1])) / 2
+
+    spec = scenery.check_spec({"piece": "falling-star", "side": "left", "thickness": 0.01, "color": "#ba9036", "print": True})
+    assert spec["print"] is False and scenery.layers("falling-star") == 2
+    assert F["h"] == pytest.approx(1.906983, abs=1e-6)
+    for side in scenery.SIDES:
+        panels = scenery.panels("falling-star", side)
+        assert [(accent, layer) for accent, layer, _, _ in panels] == [(False, 0), (False, 1)]
+        for _, _, convex, ring in panels:
+            assert area(ring) > 0
+            assert sum(abs(area(p)) for p in convex) == pytest.approx(area(ring), rel=1e-9)
+        tail_ring = panels[0][3]
+        assert min(y for y, _ in tail_ring) == pytest.approx(-F["w"] / 2 if side == "left" else F["w"] / 2 - F["tail"]["w"], abs=1e-9)
+        assert max(z for _, z in tail_ring) == pytest.approx(F["tail"]["h"], abs=1e-9)
+        star = panels[1][3]
+        assert max(y for y, _ in star) - min(y for y, _ in star) == pytest.approx(F["star"]["w"], abs=1e-9)
+        assert max(z for _, z in star) - min(z for _, z in star) == pytest.approx(F["star"]["h"], abs=1e-9)
+    # Rowki: krawędzie równoległe do krawędzi gwiazdy w odległości osi rowka ± 3 mm.
+    star = falling_star.star_ring("left")
+    for d in (0.039, 0.045, 0.069, 0.075, 0.099, 0.105):
+        ring = falling_star.inset(star, d)
+        for i in range(10):
+            a, b = star[i], star[(i + 1) % 10]
+            p = ring[i]
+            dist = ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / math.hypot(b[0] - a[0], b[1] - a[1])
+            assert dist == pytest.approx(d, abs=1e-9)
+    assert falling_star.groove_color("#ba9036") == "#664f1e"
+    parts = scenery.scenery_parts(spec)
+    assert [color for color, _, _ in parts] == ["#ba9036", "#664f1e"]
+    pts = np.concatenate([p for _, p, _ in parts])
+    assert pts.min(axis=0) == pytest.approx((-0.305, -F["w"] / 2, 0.0), abs=1e-9)
+    assert pts.max(axis=0) == pytest.approx((0.295, F["w"] / 2, F["h"]), abs=1e-9)
+    assert parts[1][1][:, 0] == pytest.approx(0.011)
+    for _, _, nrm in parts:
+        assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-9)
+    right = np.concatenate([p for _, p, _ in scenery.scenery_parts({**spec, "side": "right"})])
+    assert np.array_equal(np.unique(np.round(right * [1, -1, 1], 9) + 0.0, axis=0), np.unique(np.round(pts, 9) + 0.0, axis=0))
+    # Podstawy: 60 cm w głąb (x), 11 cm, w osiach nacięć 14 i 61,6 cm od lewego końca ogona.
+    for which, u in (("base0", 0.14), ("base1", 0.616)):
+        b = np.concatenate([p for _, p, _ in scenery.scenery_parts(spec, which)])
+        assert b.min(axis=0) == pytest.approx((-0.305, u - F["w"] / 2 - 0.005, 0.0), abs=1e-9)
+        assert b.max(axis=0) == pytest.approx((0.295, u - F["w"] / 2 + 0.005, 0.11), abs=1e-9)
+    whole = sum(len(p) for _, p, _ in parts)
+    assert whole == sum(len(p) for which in scenery.FALLING_STAR_PARTS for _, p, _ in scenery.scenery_parts(spec, which))
+
+    # Karty: gwiazda, ogon i dwie podstawy; cały dekor — jedna karta.
+    catalog = {k: CatalogEntry(key=k, name=n, brand="Custom", model="Custom", size_m={"w": 1.0, "d": 0.01, "h": 1.0}) for k, n in (
+        ("star", "Gwiazda złota – pięcioramienna"), ("tail", "Ogoń spadającej gwiazdy"), ("base", "Podstawa stabilizująca do gwiazdy- złota"),
+        ("set", "Spadająca gwiazda"))}
+    params = {"piece": "falling-star", "side": "right", "thickness": 0.01, "color": "#ba9036", "accent": "#d3bb73", "print": False}
+    scene = Scene(name="gwiazdy", catalog=catalog)
+    scene.add(Item("scenery", "Gwiazda 1", x=0.0, y=0.0, params={**params, "star_catalog": "star", "tail_catalog": "tail", "base_catalog": "base"}))
+    scene.add(Item("scenery", "Gwiazda 2", x=3.0, y=0.0, params={**params, "set_catalog": "set", "star_catalog": "star"}))
+    out, geo = expand_scene(scene)
+    first = [p.catalog for p in out if p.item.name == "Gwiazda 1"]
+    second = [p.catalog for p in out if p.item.name == "Gwiazda 2"]
+    assert first == ["tail", "star", "base", "base"] and second == ["set", None, None, None]
+    assert all(p.layer == "Efekty i dodatki" for p in out)
 
 
 def structures_plate_top() -> float:

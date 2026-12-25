@@ -17,10 +17,16 @@
  * 3,40 m (w projekcie ekran 3,5 m zachodzi po 5 cm za boki B1), góra na wierzchu boków B1 (3 m).
  * Łączenie (szybkie łączenie dwóch zaznaczonych elementów): element dosuwa się krawędzią do drugiego (fronty w jednej linii,
  * ta sama wysokość podstawy), góra staje na wierzchu boku; rozłączenie — „Rozgrupuj”.
+ * Spadająca gwiazda (u558, `falling-star`): gwiazda na ogonie z dwiema podstawami — kształty i liczby w `visualizationFallingStar.ts`;
+ * dwie warstwy płyt (ogon z tyłu, gwiazda przed nim), rowki na froncie gwiazdy, podstawy prostopadle do ogona; strona — ogon w lewo
+ * albo w prawo.
  * Te same liczby: `mavinci_cad/scenery.py` w wizualizatorze i `VisualizationScenery.swift` na Macu (nadruk — kopie
  * `mavinci_cad/data/scenery_prints.json` i `VisualizationSceneryPrints.swift`, zgodność: `scripts/ci/check-scenery-prints.mjs`).
  */
 
+import {
+  FALLING_STAR, FALLING_STAR_PIECE, fallingStarBase, fallingStarGrooveColor, fallingStarGrooves, fallingStarStar, fallingStarTail, fallingStarY,
+} from './visualizationFallingStar';
 import type { MeyerMesh } from './visualizationMeyer';
 import type { SceneItem } from './visualizationScene';
 import { Pieces, cached, mm, type Piece } from './visualizationStructures';
@@ -29,7 +35,7 @@ import PRINTS from './sceneryPrints.json';
 type V3 = [number, number, number];
 type P2 = [number, number];
 
-export type SceneryPiece = 'gatsby-b1' | 'gatsby-b2' | 'gatsby-b3' | 'gatsby-top' | 'gatsby-stand';
+export type SceneryPiece = 'gatsby-b1' | 'gatsby-b2' | 'gatsby-b3' | 'gatsby-top' | 'gatsby-stand' | 'falling-star';
 export type ScenerySide = 'left' | 'right';
 
 export interface SceneryPieceInfo {
@@ -54,6 +60,11 @@ export const SCENERY_PIECES: readonly SceneryPieceInfo[] = [
   { value: 'gatsby-b3', label: 'Bok B3 z łukiem (110 × 215 cm)', w: 1.1, h: 2.1518, color: '#404041', top: false, sided: true, printed: true },
   { value: 'gatsby-top', label: 'Góra nad ekranem (280 × 70 cm)', w: 2.8, h: 0.7, color: '#58595b', top: true, sided: true, printed: true },
   { value: 'gatsby-stand', label: 'Dekor stojący — wnęka (211 × 220 cm)', w: 2.1124, h: 2.2, color: '#1d1d1b', top: false, sided: false, printed: false },
+  // Spadająca gwiazda (u558): strona — ogon w lewo albo w prawo.
+  {
+    value: 'falling-star', label: 'Spadająca gwiazda (gwiazda, ogon, 2 podstawy)', w: FALLING_STAR.w, h: FALLING_STAR.h, color: FALLING_STAR.color,
+    top: false, sided: true, printed: false,
+  },
 ];
 export const SCENERY_SIDES: readonly { value: ScenerySide; label: string }[] = [
   { value: 'left', label: 'Lewy' },
@@ -111,8 +122,16 @@ export const sceneryInfo = (piece: SceneryPiece): SceneryPieceInfo => SCENERY_PI
 export const isSceneryPiece = (v: unknown): v is SceneryPiece => SCENERY_PIECES.some((p) => p.value === v);
 export const isScenerySide = (v: unknown): v is ScenerySide => v === 'left' || v === 'right';
 
-/** Nazwa elementu: „Gatsby — bok B1 lewy”, „Gatsby — góra nad ekranem prawa”. */
+/** Strona w panelu elementu: lewy / prawy, spadająca gwiazda (u558) — ogon w lewo / w prawo. */
+export const scenerySideLabel = (piece: SceneryPiece, side: ScenerySide) => (piece === FALLING_STAR_PIECE
+  ? `Ogon w ${side === 'left' ? 'lewo' : 'prawo'}` : SCENERY_SIDES.find((s) => s.value === side)?.label ?? side);
+
+/** Grubość płyty nowego elementu: 2 cm, spadająca gwiazda (u558) — 1 cm z kart. */
+export const sceneryThicknessDefault = (piece: SceneryPiece) => (piece === FALLING_STAR_PIECE ? FALLING_STAR.thickness : SCENERY.thickness.default);
+
+/** Nazwa elementu: „Gatsby — bok B1 lewy”, „Gatsby — góra nad ekranem prawa”, „Spadająca gwiazda — ogon w lewo”. */
 export function sceneryLabel(piece: SceneryPiece, side: ScenerySide): string {
+  if (piece === FALLING_STAR_PIECE) return `Spadająca gwiazda — ogon w ${side === 'left' ? 'lewo' : 'prawo'}`;
   if (piece === 'gatsby-stand') return 'Gatsby — dekor stojący (wnęka)';
   if (piece === 'gatsby-top') return `Gatsby — góra nad ekranem ${side === 'left' ? 'lewa' : 'prawa'}`;
   return `Gatsby — bok ${piece.slice(-2).toUpperCase()} ${side === 'left' ? 'lewy' : 'prawy'}`;
@@ -129,7 +148,7 @@ export function sceneryOf(item: Pick<SceneItem, 'params'>): ScenerySpec {
   const p = item.params;
   const info = sceneryInfo(isSceneryPiece(p.piece) ? p.piece : 'gatsby-b1');
   const T = SCENERY.thickness;
-  const thickness = typeof p.thickness === 'number' && Number.isFinite(p.thickness) ? clamp(p.thickness, T.min, T.max) : T.default;
+  const thickness = typeof p.thickness === 'number' && Number.isFinite(p.thickness) ? clamp(p.thickness, T.min, T.max) : sceneryThicknessDefault(info.value);
   const hex = (v: unknown, fallback: string) => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : fallback);
   return {
     piece: info.value, side: info.sided && p.side === 'right' ? 'right' : 'left', w: info.w, h: info.h, thickness,
@@ -138,8 +157,8 @@ export function sceneryOf(item: Pick<SceneItem, 'params'>): ScenerySpec {
   };
 }
 
-/** Liczba warstw płyt (dekor stojący — trzy, jedna za drugą). */
-export const sceneryLayers = (piece: SceneryPiece): number => (piece === 'gatsby-stand' ? SCENERY.stand.layers : 1);
+/** Liczba warstw płyt (dekor stojący — trzy, jedna za drugą; spadająca gwiazda — ogon i gwiazda przed nim). */
+export const sceneryLayers = (piece: SceneryPiece): number => (piece === 'gatsby-stand' ? SCENERY.stand.layers : piece === FALLING_STAR_PIECE ? 2 : 1);
 
 /** Punkty krzywej Béziera od `p0` do `p3` (bez `p0`). */
 function bezier(p0: P2, p1: P2, p2: P2, p3: P2, n: number): P2[] {
@@ -207,8 +226,18 @@ export function sceneryPrint(piece: SceneryPiece, side: ScenerySide): readonly {
 /** Płyta elementu w układzie elementu: y w poprzek (w prawo patrząc na front), z od spodu; kolor płyty albo złoty, warstwa od tyłu. */
 export interface SceneryPanel { accent: boolean; layer: number; parts: P2[][]; ring: P2[] }
 
-/** Płyty elementu (boki i góra — jedna płyta z obrysu, dekor stojący — płyty warstw). */
+/** Płyty elementu (boki i góra — jedna płyta z obrysu, dekor stojący — płyty warstw, spadająca gwiazda — ogon i gwiazda). */
 export function sceneryPanels(piece: SceneryPiece, side: ScenerySide): SceneryPanel[] {
+  if (piece === FALLING_STAR_PIECE) {
+    const tail = fallingStarTail(side);
+    const star = fallingStarStar(side);
+    const cy = fallingStarY(side, FALLING_STAR.star.center[0]);
+    const cz = FALLING_STAR.star.center[1];
+    return [
+      { accent: false, layer: 0, parts: tail.tris, ring: tail.ring },
+      { accent: false, layer: 1, parts: star.map((p, i): P2[] => [[cy, cz], p, star[(i + 1) % star.length]]), ring: star },
+    ];
+  }
   if (piece === 'gatsby-stand') {
     return SCENERY.stand.panels.map((p) => {
       const ring = p.points.map(([y, z]): P2 => [y, z]);
@@ -227,7 +256,12 @@ export const sceneryFront = (spec: ScenerySpec) => (sceneryLayers(spec.piece) * 
 export function sceneryFootprint(spec: ScenerySpec): { x0: number; x1: number; y0: number; y1: number } {
   const ys = sceneryPanels(spec.piece, spec.side).flatMap((p) => p.ring.map(([y]) => y));
   const front = sceneryFront(spec);
-  return { x0: -front, x1: front + (spec.print ? SCENERY.printGap : 0), y0: Math.min(...ys), y1: Math.max(...ys) };
+  // Spadająca gwiazda (u558): podstawy po 30 cm przed i za osią ogona.
+  const reach = spec.piece === FALLING_STAR_PIECE ? FALLING_STAR.base.length / 2 : 0;
+  const axis = -spec.thickness / 2;
+  return {
+    x0: Math.min(-front, axis - reach), x1: Math.max(front + (spec.print ? SCENERY.printGap : 0), axis + reach), y0: Math.min(...ys), y1: Math.max(...ys),
+  };
 }
 
 /** Wierzch elementu nad spodem [m]. */
@@ -265,6 +299,7 @@ export function sceneryMeshes(spec: ScenerySpec): MeyerMesh[] {
         body.flat([at(a[0], a[1], x0), at(b[0], b[1], x0), at(b[0], b[1], x1), at(a[0], a[1], x1)], [0, dz / l, -dy / l]);
       }
     }
+    if (spec.piece === FALLING_STAR_PIECE) fallingStarExtras(parts, spec, front);
     if (spec.print) {
       const x = front + SCENERY.printGap;
       const hw = spec.w / 2;
@@ -282,6 +317,36 @@ export function sceneryMeshes(spec: ScenerySpec): MeyerMesh[] {
     }
     return parts.done();
   });
+}
+
+/**
+ * Spadająca gwiazda (u558): rowki przed frontem gwiazdy (kolor płyty przyciemniony) i podstawy prostopadle do ogona — płyty
+ * w płaszczyźnie (x, z) w osi ogona, grubości płyty, w osiach nacięć.
+ */
+function fallingStarExtras(parts: Pieces, spec: ScenerySpec, front: number) {
+  const grooves = parts.of(fallingStarGrooveColor(spec.color));
+  const x = front + FALLING_STAR.star.gap;
+  for (const quad of fallingStarGrooves(spec.side)) grooves.flat(quad.map(([y, z]): V3 => [x, y, z]), [1, 0, 0]);
+  const body = parts.of(spec.color);
+  const t = spec.thickness;
+  const axis = -t / 2;
+  const ring = fallingStarBase();
+  for (const u of FALLING_STAR.base.at) {
+    const y = fallingStarY(spec.side, u);
+    const y0 = y - t / 2;
+    const y1 = y + t / 2;
+    body.flat(ring.map(([bx, z]): V3 => [axis + bx, y1, z]), [0, 1, 0]);
+    body.flat(ring.map(([bx, z]): V3 => [axis + bx, y0, z]), [0, -1, 0]);
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i];
+      const b = ring[(i + 1) % ring.length];
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const l = Math.hypot(dx, dz);
+      if (l < 1e-9) continue;
+      body.flat([[axis + a[0], y0, a[1]], [axis + b[0], y0, b[1]], [axis + b[0], y1, b[1]], [axis + a[0], y1, a[1]]], [dz / l, 0, -dx / l]);
+    }
+  }
 }
 
 // MARK: Łączenie
