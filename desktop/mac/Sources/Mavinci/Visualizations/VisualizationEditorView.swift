@@ -3007,6 +3007,7 @@ struct VisualizationSelectionPanel: View {
                     }
                     .controlSize(.small)
                     .disabled(units.count < 3)
+                    SelectionMoveTools(store: store)
                     HStack {
                         Button { store.centerSelection() } label: { Label("Wyśrodkuj na osi", systemImage: "scope") }
                         Button { store.mirrorSelection() } label: { Label("Powiel symetrycznie", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
@@ -3015,7 +3016,6 @@ struct VisualizationSelectionPanel: View {
                     HStack {
                         Button { repeatSelection() } label: { Label("Powiel…", systemImage: "square.stack.3d.down.right") }
                         Button { store.duplicateSelection() } label: { Label("Powiel obok", systemImage: "plus.square.on.square") }
-                        Button { store.rotateSelection(by: 90) } label: { Label("Obróć o 90°", systemImage: "rotate.right") }
                     }
                     .controlSize(.small)
                     HStack {
@@ -3064,6 +3064,84 @@ struct VisualizationSelectionPanel: View {
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
         }
+    }
+
+    private static func metres(_ v: Double) -> String {
+        String(format: "%g", (v * 100).rounded() / 100).replacingOccurrences(of: ".", with: ",")
+    }
+}
+
+/// Przesuń i obróć całość (u554, jak `SelectionMove` w CRM): zaznaczenie (np. grupa kratownic) o podaną wartość — w lewo, w prawo,
+/// w górę i w dół rzutu (jak strzałki), wyżej / niżej (bez stołów, sceny, krzeseł — mają stałą wysokość) i obrót o podany kąt
+/// wokół środka zaznaczenia; układ elementów zostaje.
+private struct SelectionMoveTools: View {
+    @ObservedObject var store: VisualizationsStore
+    @State private var step = 0.5
+    @State private var angle = 15.0
+
+    var body: some View {
+        let liftable = store.liftableCount > 0
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("Przesuń całość o").font(.caption).foregroundStyle(.secondary)
+                NumberField(title: "Krok [m]", value: $step, step: 0.05, range: 0...100, digits: 0...3).frame(width: 80)
+                Text("m").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(alignment: .top, spacing: 12) {
+                Grid(horizontalSpacing: 4, verticalSpacing: 4) {
+                    GridRow {
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                        arrow("Do góry rzutu (↑)", "arrow.up") { move(0, 1, 0) }
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    }
+                    GridRow {
+                        arrow("W lewo (←)", "arrow.left") { move(-1, 0, 0) }
+                        arrow("Do dołu rzutu (↓)", "arrow.down") { move(0, -1, 0) }
+                        arrow("W prawo (→)", "arrow.right") { move(1, 0, 0) }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { move(0, 0, 1) } label: { Label("Wyżej", systemImage: "arrow.up.to.line") }
+                        .help("PageUp")
+                    Button { move(0, 0, -1) } label: { Label("Niżej", systemImage: "arrow.down.to.line") }
+                        .help("PageDown")
+                }
+                .disabled(step <= 0 || !liftable)
+            }
+            .controlSize(.small)
+            HStack(spacing: 6) {
+                Text("Obróć wokół środka o").font(.caption).foregroundStyle(.secondary)
+                NumberField(title: "Obrót [°]", value: $angle, step: 1, range: 0...360, digits: 0...1).frame(width: 72)
+                Text("°").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 4) {
+                Button { store.rotateSelection(by: angle) } label: { Image(systemName: "arrow.counterclockwise") }
+                    .help("Przeciwnie do wskazówek zegara (R)")
+                    .accessibilityLabel("Obróć przeciwnie do wskazówek zegara")
+                Button { store.rotateSelection(by: -angle) } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Zgodnie ze wskazówkami zegara (Shift+R)")
+                    .accessibilityLabel("Obróć zgodnie ze wskazówkami zegara")
+            }
+            .controlSize(.small)
+            .disabled(angle <= 0)
+            if let placement = store.selectionPlacement {
+                Text("Środek X \(Self.metres(placement.x)) · Y \(Self.metres(placement.y)) m" + (placement.z.map { " · najniżej \(Self.metres($0)) m" } ?? ""))
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+
+    private func arrow(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).frame(width: 18) }
+            .help(title)
+            .accessibilityLabel(title)
+            .disabled(step <= 0)
+    }
+
+    private func move(_ dx: Double, _ dy: Double, _ dz: Double) {
+        store.moveSelection(dx: dx * step, dy: dy * step, dz: dz * step)
     }
 
     private static func metres(_ v: Double) -> String {

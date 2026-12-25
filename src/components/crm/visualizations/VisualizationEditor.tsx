@@ -5,9 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import Link from 'next/link';
 import {
   AlertTriangle, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignVerticalJustifyCenter,
-  AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowLeft, ArrowLeftRight, BookmarkPlus, CheckCircle2, Circle, CircleDashed, Copy, Crosshair,
-  Download, FlipHorizontal2, Group, Layers, LayoutGrid, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap, Plus, Redo2, RefreshCw, Repeat,
-  ChevronDown, ChevronUp, Film, ImageMinus, ImagePlus, Lock, Ruler, RotateCw, Save, Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, Unlock,
+  AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BookmarkPlus, CheckCircle2, Circle,
+  CircleDashed, Copy, Crosshair, Download, FlipHorizontal2, Group, Layers, LayoutGrid, Link2, MapPin, Maximize2, Minus, MousePointerClick, Plug, PlugZap,
+  Plus, Redo2, RefreshCw, Repeat, ChevronDown, ChevronUp, ChevronsDown, ChevronsUp, Film, ImageMinus, ImagePlus, Lock, Ruler, RotateCcw, RotateCw, Save,
+  Search, Send, Sparkles, Square, Trash2, Undo2, Ungroup, Unlock,
   Monitor, Radio, Unlink, UserRound, X,
 } from 'lucide-react';
 import { Modal } from '@/components/UI/Modal';
@@ -50,8 +51,9 @@ import {
 } from '@/lib/CRM/visualizations/visualizationPower';
 import {
   ALIGN_MODES, BLOCK_NAME_MAX, SCENE_DIRECTIONS, alignSelection, blockFromSelection, centerOnAxis, clickSelection, distributeSelection,
-  duplicateInPlace, duplicateNearby, duplicateSelection, elementsLabel, flipStage, groupPath, groupSelection, groupTree, groupMembers, dissolve, mirrorSelection,
-  nextGroupName, placeBlock, rotateSelection, selectionUnits, stageFlipText, ungroupSelection, usedGroupNames, type AlignMode, type CopyResult, type SceneBlock,
+  duplicateInPlace, duplicateNearby, duplicateSelection, elementsLabel, flipStage, groupPath, groupSelection, groupTree, groupMembers, dissolve, liftableCount,
+  mirrorSelection, moveSelection, nextGroupName, placeBlock, rotateSelection, selectionPlacement, selectionUnits, stageFlipText, ungroupSelection, usedGroupNames,
+  type AlignMode, type CopyResult, type SceneBlock,
   type SceneDirection, type SceneGroupRow,
 } from '@/lib/CRM/visualizations/visualizationGroups';
 import { screenSpans, snapToWall, standSupport, surfaceTop, venueBounds } from '@/lib/CRM/visualizations/visualizationSolids';
@@ -1262,6 +1264,11 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (refuseLocked(selection, 'obrócić')) return;
     apply(rotateSelection(latest.current, selection, delta, catalogEntry));
   };
+  /** Przesunięcie całego zaznaczenia o wartość (u554): na rzucie i w górę — układ elementów zostaje. */
+  const moveBy = (move: { dx: number; dy: number; dz: number }) => {
+    if (refuseLocked(selection, 'przesunąć')) return;
+    apply(moveSelection(latest.current, selection, move));
+  };
 
   // MARK: Blokada (u461)
 
@@ -2348,8 +2355,12 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
               <SelectionPanel count={selection.length} units={units.length} canEdit={canEdit}
                 title={units.length === 1 && units[0].group ? groupNames[units[0].key] || 'Grupa' : 'Zaznaczenie'}
                 hasGroup={units.some((u) => u.group)} onGroup={group} onUngroup={ungroup} onAlign={alignTo} onDistribute={distribute}
-                onCenter={centerSelection} onMirror={mirror} onRepeat={() => setRepeatOpen(true)} onDuplicate={duplicate} onRotate={() => rotateBy(90)}
+                onCenter={centerSelection} onMirror={mirror} onRepeat={() => setRepeatOpen(true)} onDuplicate={duplicate}
                 onRemove={() => { void askRemove(); }} onSaveBlock={blocks && canSaveBlocks ? askSaveBlock : null}
+                moveTools={canEdit ? (
+                  <SelectionMove placement={selectionPlacement(items, selection, catalogEntry)} liftable={liftableCount(items, selection)}
+                    onMove={moveBy} onRotate={rotateBy} />
+                ) : null}
                 locked={selectedItems.filter((i) => i.locked).length} onLock={canEdit ? (locked) => setLocked(selection, locked) : null}
                 screens={screensInfo}
                 lightFields={lightFields(items.filter((i) => i.kind === 'fixture' && selection.includes(i.id)))} />
@@ -3853,10 +3864,83 @@ interface SpanScreens {
   onImage: () => void; onVideo: () => void; onRemove: () => void;
 }
 
+/**
+ * Przesuń i obróć całość (u554): zaznaczenie (np. grupa kratownic) o podaną wartość — w lewo, w prawo, w górę i w dół rzutu
+ * (jak strzałki), wyżej / niżej (bez stołów, sceny, krzeseł — mają stałą wysokość) i obrót o podany kąt wokół środka
+ * zaznaczenia; układ elementów zostaje.
+ */
+function SelectionMove({ placement, liftable, onMove, onRotate }: {
+  placement: { x: number; y: number; z: number | null } | null;
+  /** Ile zaznaczonych elementów ma wysokość do zmiany (0 — „Wyżej” i „Niżej” wyłączone). */
+  liftable: number;
+  onMove: (move: { dx: number; dy: number; dz: number }) => void;
+  onRotate: (delta: number) => void;
+}) {
+  const [step, setStep] = useState('0,5');
+  const [angle, setAngle] = useState('15');
+  const amount = (text: string, max: number) => {
+    const value = Math.abs(Number(text.trim().replace(',', '.')));
+    return Number.isFinite(value) ? Math.min(max, value) : 0;
+  };
+  const distance = amount(step, 100);
+  const turn = amount(angle, 360);
+  const move = (dx: number, dy: number, dz: number) => onMove({ dx: dx * distance, dy: dy * distance, dz: dz * distance });
+  const arrow = (title: string, icon: ReactNode, onClick: () => void, disabled = !distance) => (
+    <button type="button" title={title} aria-label={title} disabled={disabled} className={secondaryButton} onClick={onClick}>
+      {icon}
+    </button>
+  );
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <label className="flex items-center gap-2">
+        <span className={label}>Przesuń całość o</span>
+        <input inputMode="decimal" className={`${inputClass} max-w-[5rem]`} value={step} aria-label="Przesuń całość o — metry"
+          onChange={(e) => setStep(e.target.value)} />
+        <span className={label}>m</span>
+      </label>
+      <div className="flex items-start gap-3">
+        <div className="grid w-fit grid-cols-3 gap-1">
+          <span />
+          {arrow('Do góry rzutu (↑)', <ArrowUp className="h-4 w-4" />, () => move(0, 1, 0))}
+          <span />
+          {arrow('W lewo (←)', <ArrowLeft className="h-4 w-4" />, () => move(-1, 0, 0))}
+          {arrow('Do dołu rzutu (↓)', <ArrowDown className="h-4 w-4" />, () => move(0, -1, 0))}
+          {arrow('W prawo (→)', <ArrowRight className="h-4 w-4" />, () => move(1, 0, 0))}
+        </div>
+        <div className="grid gap-1">
+          <button type="button" title="PageUp" disabled={!distance || !liftable} className={secondaryButton} onClick={() => move(0, 0, 1)}>
+            <ChevronsUp className="h-4 w-4" />Wyżej
+          </button>
+          <button type="button" title="PageDown" disabled={!distance || !liftable} className={secondaryButton} onClick={() => move(0, 0, -1)}>
+            <ChevronsDown className="h-4 w-4" />Niżej
+          </button>
+        </div>
+      </div>
+      <label className="flex items-center gap-2">
+        <span className={label}>Obróć wokół środka o</span>
+        <input inputMode="decimal" className={`${inputClass} max-w-[4.5rem]`} value={angle} aria-label="Obróć wokół środka o — stopnie"
+          onChange={(e) => setAngle(e.target.value)} />
+        <span className={label}>°</span>
+      </label>
+      <div className="flex gap-1">
+        {arrow('Przeciwnie do wskazówek zegara (R)', <RotateCcw className="h-4 w-4" />, () => onRotate(turn), !turn)}
+        {arrow('Zgodnie ze wskazówkami zegara (Shift+R)', <RotateCw className="h-4 w-4" />, () => onRotate(-turn), !turn)}
+      </div>
+      {placement && (
+        <p className="text-[11px] text-[#e5e4e2]/50">
+          Środek X {metresShort(placement.x)} · Y {metresShort(placement.y)} m{placement.z !== null ? ` · najniżej ${metres(placement.z)}` : ''}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function SelectionPanel({
-  title, count, units, hasGroup, canEdit, onGroup, onUngroup, onAlign, onDistribute, onCenter, onMirror, onRepeat, onDuplicate, onRotate, onRemove,
-  onSaveBlock, lightFields, locked, onLock, screens,
+  title, count, units, hasGroup, canEdit, onGroup, onUngroup, onAlign, onDistribute, onCenter, onMirror, onRepeat, onDuplicate, onRemove,
+  onSaveBlock, lightFields, locked, onLock, screens, moveTools,
 }: {
+  /** Przesuń i obróć całość o wartość (u554); `null` — bez prawa edycji. */
+  moveTools: ReactNode;
   /** Światło zaznaczonych urządzeń (u413) — wszystkim naraz; `null` — bez urządzeń w zaznaczeniu. */
   lightFields: ReactNode;
   /** Kłódka (u461): ile zaznaczonych jest zablokowanych; blokada / odblokowanie wszystkich (`null` — bez prawa edycji). */
@@ -3865,7 +3949,7 @@ function SelectionPanel({
   screens: SpanScreens | null;
   title: string; count: number; units: number; hasGroup: boolean; canEdit: boolean;
   onGroup: () => void; onUngroup: () => void; onAlign: (mode: AlignMode) => void; onDistribute: (across: boolean) => void;
-  onCenter: () => void; onMirror: () => void; onRepeat: () => void; onDuplicate: () => void; onRotate: () => void; onRemove: () => void;
+  onCenter: () => void; onMirror: () => void; onRepeat: () => void; onDuplicate: () => void; onRemove: () => void;
   /** „Zapisz w bibliotece…” (`null` — bez biblioteki albo bez uprawnień). */
   onSaveBlock: (() => void) | null;
 }) {
@@ -3909,12 +3993,12 @@ function SelectionPanel({
               <button type="button" className={small} disabled={units < 3} onClick={() => onDistribute(false)}>W głąb (od sceny)</button>
             </div>
           </div>
+          {moveTools}
           <div className="flex flex-wrap gap-1">
             <button type="button" className={secondaryButton} onClick={onCenter}><Crosshair className="h-4 w-4" />Wyśrodkuj na osi</button>
             <button type="button" className={secondaryButton} onClick={onMirror}><FlipHorizontal2 className="h-4 w-4" />Powiel symetrycznie</button>
             <button type="button" className={secondaryButton} onClick={onRepeat}><Repeat className="h-4 w-4" />Powiel…</button>
             <button type="button" className={secondaryButton} onClick={onDuplicate} title="Cmd/Ctrl+D"><Copy className="h-4 w-4" />Powiel obok</button>
-            <button type="button" className={secondaryButton} onClick={onRotate}><RotateCw className="h-4 w-4" />Obróć o 90°</button>
             {onSaveBlock && <button type="button" className={secondaryButton} onClick={onSaveBlock}><BookmarkPlus className="h-4 w-4" />Zapisz w bibliotece…</button>}
             <button type="button" className={dangerButton} onClick={onRemove}><Trash2 className="h-4 w-4" />Usuń</button>
           </div>

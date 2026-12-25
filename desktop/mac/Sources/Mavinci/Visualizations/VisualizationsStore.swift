@@ -2143,6 +2143,18 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         apply(SceneGroups.rotate(items, selection, by: delta, entry: entry))
     }
 
+    /// Przesunięcie całego zaznaczenia o wartość (u554, panel „Zaznaczenie”): na rzucie i w górę — układ elementów zostaje.
+    func moveSelection(dx: Double, dy: Double, dz: Double) {
+        guard canEdit, !selection.isEmpty, !refuseLocked(selection, "przesunąć") else { return }
+        apply(SceneGroups.move(items, selection, dx: dx, dy: dy, dz: dz))
+    }
+
+    /// Środek zaznaczenia na rzucie i najniższa wysokość (u554).
+    var selectionPlacement: (x: Double, y: Double, z: Double?)? { SceneGroups.placement(items, selection, entry: entry) }
+
+    /// Ile zaznaczonych elementów ma wysokość do zmiany (bez stołów, sceny, krzeseł…).
+    var liftableCount: Int { items.filter { selection.contains($0.id) && !SceneKind.lockedHeight.contains($0.kind) }.count }
+
     // MARK: Blokada (u461, jak w CRM)
 
     /// Zablokowane elementy wśród `ids`.

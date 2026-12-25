@@ -4272,3 +4272,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
   w evencie — podpowiedź „Stała liczba dla całego eventu” (link do karty sprzętu, `?tab=components`). Serwer zwraca `mode`, `perUnit`, `inKits`.
 - Migracja `20261225010000_lina_processor_per_event.sql`: LINA → procesor Galaxy — 1 na cały event (było 1 na każdą LINA).
 - Mac: `EventEquipmentSheets.swift` (`needText`, `modeHint`, odznaka dostępności), `EventEquipmentModels.swift`. Mobile: brak okna komponentów — bez zmian.
+
+## u554 — wizualizator: przesuń i obróć całość o podaną wartość
+
+- CRM (`SelectionMove` w `VisualizationEditor.tsx`) i Mac (`SelectionMoveTools` w `VisualizationEditorView.swift`): panel „Zaznaczenie” —
+  „Przesuń całość o [m]” ← → ↑ ↓, Wyżej / Niżej, „Obróć wokół środka o [°]” ↺ ↻; środek obrotu nie przesuwa się przy kolejnych obrotach
+  (`selectionPivot` = `SceneGroups.pivot`). Mobile: brak edytora wizualizacji — bez zmian.

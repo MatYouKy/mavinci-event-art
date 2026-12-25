@@ -13,8 +13,8 @@
 
 import { axisCoords, mirrorItem, mirroredName } from './visualizationLayout';
 import {
-  SCENE_GROUP_MAX_DEPTH, normalizeDegrees, remapScreenMirrors, sceneItemShape, sceneKindInfo, withItemDmx, type SceneAxis, type SceneCatalogEntry,
-  type SceneItem, type SceneKind, type SceneShape,
+  LOCKED_HEIGHT_KINDS, SCENE_GROUP_MAX_DEPTH, normalizeDegrees, remapScreenMirrors, sceneItemShape, sceneKindInfo, withItemDmx, type SceneAxis,
+  type SceneCatalogEntry, type SceneItem, type SceneKind, type SceneShape,
 } from './visualizationScene';
 
 export const groupPath = (item: SceneItem): string[] => item.groups ?? [];
@@ -382,7 +382,106 @@ export function mirrorSelection(items: SceneItem[], selection: Iterable<string>,
   });
 }
 
-/** Obrót zaznaczenia o `delta` stopni wokół jego środka (położenie i kierunek każdego elementu). */
+/**
+ * Położenie całego zaznaczenia (u554, panel „Zaznaczenie” → „Przesuń i obróć całość”): środek na rzucie — ten, wokół którego
+ * obraca `rotateSelection` (`selectionPivot`) — i najniższa wysokość elementów, które mają wysokość (`null` — same stoły itp.).
+ */
+export function selectionPlacement(items: SceneItem[], selection: Iterable<string>, entryOf: EntryOf): { x: number; y: number; z: number | null } | null {
+  const ids = new Set(selection);
+  const chosen = items.filter((i) => ids.has(i.id));
+  const pivot = selectionPivot(chosen, entryOf);
+  if (!pivot) return null;
+  const lifted = chosen.filter((i) => !LOCKED_HEIGHT_KINDS.includes(i.kind));
+  return { x: r3(pivot.x), y: r3(pivot.y), z: lifted.length ? r3(Math.min(...lifted.map((i) => i.z))) : null };
+}
+
+type PlanPoint = { x: number; y: number };
+
+/**
+ * Środek obrotu zaznaczenia (u554): środek najmniejszego okręgu, w którym mieści się obrys zaznaczenia. Przy obrocie wokół
+ * niego się nie przesuwa (środek prostokąta obrysu ucieka przy obrocie niesymetrycznego układu) — kilka obrotów po 15° daje to
+ * samo co jeden o 45°, a obrót tam i z powrotem wraca na miejsce. Dla układu symetrycznego to środek obrysu.
+ */
+export function selectionPivot(list: SceneItem[], entryOf: EntryOf): PlanPoint | null {
+  const points: PlanPoint[] = [];
+  for (const item of list) {
+    const shape = sceneItemShape(item, entryOf(item));
+    if (shape.type === 'circle') {
+      // Punkty na okręgu obracają się razem z elementem — środek obrotu się nie zmienia.
+      for (let k = 0; k < 12; k++) {
+        const t = ((item.rotation + k * 30) * Math.PI) / 180;
+        points.push({ x: shape.center.x + shape.radius * Math.cos(t), y: shape.center.y + shape.radius * Math.sin(t) });
+      }
+    } else points.push(...shape.points.map((p) => ({ x: p.x, y: p.y })));
+  }
+  return enclosingCenter(points);
+}
+
+/** Środek najmniejszego okręgu obejmującego punkty (Welzl, w stałej kolejności bez wzorca — okrąg i tak jest jeden). */
+function enclosingCenter(input: PlanPoint[]): PlanPoint | null {
+  if (!input.length) return null;
+  const p = input.map((q, i) => ({ q, k: (i * 2654435761) % 4294967296 })).sort((a, b) => a.k - b.k).map((e) => e.q);
+  let c: PlanPoint = { x: p[0].x, y: p[0].y };
+  let r = 0;
+  const outside = (q: PlanPoint) => Math.hypot(q.x - c.x, q.y - c.y) > r + 1e-7;
+  for (let i = 1; i < p.length; i++) {
+    if (!outside(p[i])) continue;
+    c = { x: p[i].x, y: p[i].y };
+    r = 0;
+    for (let j = 0; j < i; j++) {
+      if (!outside(p[j])) continue;
+      c = { x: (p[i].x + p[j].x) / 2, y: (p[i].y + p[j].y) / 2 };
+      r = Math.hypot(p[i].x - c.x, p[i].y - c.y);
+      for (let k = 0; k < j; k++) {
+        if (!outside(p[k])) continue;
+        ({ c, r } = circleThrough(p[i], p[j], p[k]));
+      }
+    }
+  }
+  return c;
+}
+
+/** Okrąg przez trzy punkty; na jednej prostej — okrąg na najdalszej parze. */
+function circleThrough(a: PlanPoint, b: PlanPoint, d: PlanPoint): { c: PlanPoint; r: number } {
+  const bx = b.x - a.x;
+  const by = b.y - a.y;
+  const dx = d.x - a.x;
+  const dy = d.y - a.y;
+  const det = 2 * (bx * dy - by * dx);
+  if (Math.abs(det) < 1e-12) {
+    const pairs: [PlanPoint, PlanPoint][] = [[a, b], [a, d], [b, d]];
+    const [u, v] = pairs.reduce((best, pair) => (Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y)
+      > Math.hypot(best[0].x - best[1].x, best[0].y - best[1].y) ? pair : best));
+    return { c: { x: (u.x + v.x) / 2, y: (u.y + v.y) / 2 }, r: Math.hypot(u.x - v.x, u.y - v.y) / 2 };
+  }
+  const b2 = bx * bx + by * by;
+  const d2 = dx * dx + dy * dy;
+  const ux = (dy * b2 - by * d2) / det;
+  const uy = (bx * d2 - dx * b2) / det;
+  return { c: { x: a.x + ux, y: a.y + uy }, r: Math.hypot(ux, uy) };
+}
+
+/** Elementy zaznaczenia, którym zmienia się wysokość (bez stołów, sceny, krzeseł itp. — `LOCKED_HEIGHT_KINDS`). */
+export const liftableCount = (items: SceneItem[], selection: Iterable<string>) => {
+  const ids = new Set(selection);
+  return items.filter((i) => ids.has(i.id) && !LOCKED_HEIGHT_KINDS.includes(i.kind)).length;
+};
+
+/**
+ * Przesunięcie całego zaznaczenia (u554): o `dx`, `dy` na rzucie i `dz` w górę — układ elementów się nie zmienia. Elementy
+ * o stałej wysokości (stoły, scena, krzesła…) zostają na podłodze; wysokość w zakresie −5…50 m jak PageUp / PageDown.
+ */
+export function moveSelection(items: SceneItem[], selection: Iterable<string>, move: { dx: number; dy: number; dz: number }): SceneItem[] {
+  const ids = new Set(selection);
+  if (Math.abs(move.dx) < 1e-9 && Math.abs(move.dy) < 1e-9 && Math.abs(move.dz) < 1e-9) return items;
+  return items.map((item) => {
+    if (!ids.has(item.id)) return item;
+    const z = LOCKED_HEIGHT_KINDS.includes(item.kind) ? item.z : Math.min(50, Math.max(-5, r3(item.z + move.dz)));
+    return { ...item, x: r3(item.x + move.dx), y: r3(item.y + move.dy), z };
+  });
+}
+
+/** Obrót zaznaczenia o `delta` stopni wokół jego środka (`selectionPivot`, u554) — położenie i kierunek każdego elementu. */
 export function rotateSelection(items: SceneItem[], selection: Iterable<string>, delta: number, entryOf: EntryOf): SceneItem[] {
   const ids = new Set(selection);
   const chosen = items.filter((i) => ids.has(i.id));
@@ -390,9 +489,7 @@ export function rotateSelection(items: SceneItem[], selection: Iterable<string>,
   if (chosen.length === 1) {
     return items.map((i) => (ids.has(i.id) ? { ...i, rotation: normalizeDegrees(i.rotation + delta) } : i));
   }
-  const box = itemsBox(chosen, entryOf, { x: 0, y: 0, rotation: 0 })!;
-  const cx = (box.along[0] + box.along[1]) / 2;
-  const cy = (box.across[0] + box.across[1]) / 2;
+  const { x: cx, y: cy } = selectionPivot(chosen, entryOf)!;
   const t = (delta * Math.PI) / 180;
   const c = Math.cos(t);
   const s = Math.sin(t);

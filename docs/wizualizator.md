@@ -262,7 +262,7 @@ Barwy, logo, font nagłówków i kontakt pochodzą z księgi znaku firmy z ofert
 
 - **Zaznaczanie** — kliknięcie elementu zaznacza go razem z całą najwyższą grupą, w której jest; ⌘ (CRM: Cmd/Ctrl) albo Shift + kliknięcie dodaje albo odejmuje element (grupę); dwuklik zaznacza sam element z grupy (np. jedną dekorację na bufecie); kliknięcie w tło — bez zaznaczenia; ⌘A — wszystko; Esc — nic. Przeciągnięcie zaznaczonego przesuwa całe zaznaczenie (co 5 cm, bez przyciągania pojedynczych elementów; jeden element — jak dotąd z przyciąganiem do osi, ścian i stołów), ⌘ + przeciągnięcie obraca (kilka elementów — wokół środka zaznaczenia). Strzałki, PageUp / PageDown i R działają na całym zaznaczeniu.
 - **Grupy** — ⌘G grupuje zaznaczenie (co najmniej dwa elementy albo grupy; nowa grupa powstaje w najgłębszej grupie wspólnej — grupy w grupach, najwyżej 8 poziomów), ⇧⌘G rozgrupowuje zaznaczone grupy (elementy zostają na miejscu, grupa nad nimi też). Sekcja **„Grupy”** w prawym panelu: drzewo grup z liczbą elementów, nazwa do zmiany, „Zaznacz grupę”, „Powiel…”, „Rozgrupuj”. Panel elementu z grupy pokazuje „W grupie …” i „Zaznacz grupę”. Zapis w scenie: `items[].groups` — grupy elementu od najwyższej do najniższej, `scene.groupNames` — nazwy; serwer sprawdza, że każda grupa ma we wszystkich elementach te same grupy nad sobą. Grupy nie trafiają do cad-service (Capture i MAPP 3D dostają elementy jak dotąd). Cofanie obejmuje grupowanie (nazwy grup — poza cofaniem).
-- **Menu pod prawym przyciskiem** (kliknięcie bez przeciągania; przeciągnięcie prawym dalej przesuwa widok): Grupuj / Rozgrupuj, Zaznacz całą grupę, **Wyrównaj (patrząc ze sceny)** — do lewej, do środka, do prawej, do przodu (bliżej sceny), do środka w głąb, do tyłu; **Rozmieść w równych odstępach** — w poprzek albo w głąb (co najmniej 3 części: skrajne zostają, przerwy między obrysami równe); Wyśrodkuj na osi, Powiel symetrycznie, **Powiel…**, Powiel obok (⌘D), Obróć o 90°, Usuń…. To samo w panelu „Zaznaczenie” (kilka elementów). Wyrównanie i odstępy liczą się z obrysów z krzesłami w układzie osi symetrii; grupa przesuwa się w całości.
+- **Menu pod prawym przyciskiem** (kliknięcie bez przeciągania; przeciągnięcie prawym dalej przesuwa widok): Grupuj / Rozgrupuj, Zaznacz całą grupę, **Wyrównaj (patrząc ze sceny)** — do lewej, do środka, do prawej, do przodu (bliżej sceny), do środka w głąb, do tyłu; **Rozmieść w równych odstępach** — w poprzek albo w głąb (co najmniej 3 części: skrajne zostają, przerwy między obrysami równe); Wyśrodkuj na osi, Powiel symetrycznie, **Powiel…**, Powiel obok (⌘D), Obróć o 90°, Usuń…. To samo w panelu „Zaznaczenie” (kilka elementów; obrót — w „Przesuń i obróć całość”, u554). Wyrównanie i odstępy liczą się z obrysów z krzesłami w układzie osi symetrii; grupa przesuwa się w całości.
 - **Powiel…** — kopie zaznaczenia jedna za drugą: liczba kopii (1–50), kierunek względem sceny (w prawo / w lewo / dalej / bliżej), odstęp między obrysami (domyślnie przejście sali). Grupa kopiuje się jako nowa grupa z nazwą kopii („Bufet 1” → „Bufet 2”, „Bufet 3”); element z grupy zostaje w tej samej grupie. Przykład: bufet z bemarami i dekoracjami → ⌘G → „Powiel…” 3 kopie w prawo.
 - **Usuwanie** — Delete / Backspace (na widoku), „Usuń” w panelach i w menu pytają „Usunąć …?” (grupa z liczbą elementów); cofnięcie ⌘Z.
 - Biblioteka grup do innych projektów — „Biblioteka grup (u389)” niżej.
@@ -1219,3 +1219,18 @@ Układ wzdłuż blatu (`buffetLayout`): ekspres, szklanki, bemary, patery — w 
   „Odwróć stronę sali”, „Do ściany”, „Usuń linię”, „Gotowe”. W panelu „Sala” — „Edytuj na widoku”.
 - Kod: `referenceShifted`, `referenceWithEnd`, `referenceRotated`, `referenceScaled`, `referenceFlipped`, `referenceThrough`,
   `referenceSegmentDistance` (`visualizationScene.ts`) = `SceneReferenceLine` (`VisualizationModels.swift`). Zapis bez zmian (`scene.reference`).
+
+## Przesuń i obróć całość: zaznaczenie albo grupa o podaną wartość (u554)
+
+- Panel „Zaznaczenie” (CRM — po prawej, Mac — inspektor; z prawem edycji): **„Przesuń całość o [m]”** (domyślnie 0,5) i przyciski
+  jak strzałki — ← w lewo, → w prawo, ↑ do góry rzutu, ↓ do dołu rzutu (te same kierunki co klawisze strzałek) oraz **Wyżej** / **Niżej**
+  (jak PageUp / PageDown; stoły, scena, krzesła, parkiet itp. mają stałą wysokość — zostają, gdy zaznaczone są same takie elementy,
+  przyciski są wyłączone). **„Obróć wokół środka o [°]”** (domyślnie 15) — przeciwnie do wskazówek zegara (jak R) albo zgodnie (jak Shift+R).
+  Pod spodem: środek zaznaczenia (X, Y) i najniższa wysokość. Układ elementów w zaznaczeniu się nie zmienia; zablokowane — komunikat.
+- **Środek obrotu** (R, Shift+R, panel; kilka elementów) to środek najmniejszego okręgu, w którym mieści się obrys zaznaczenia — przy
+  obrocie się nie przesuwa: 3 × 15° daje to samo co 45°, obrót tam i z powrotem wraca na miejsce (środek prostokąta obrysu przesuwał się
+  przy obrocie niesymetrycznego układu). Dla układu symetrycznego (np. kratownice na krzyż) — środek obrysu jak dotąd.
+- Przycisk „Obróć o 90°” w panelu zastąpiony obrotem o podany kąt (w menu pod prawym przyciskiem zostaje).
+- Kod: `moveSelection`, `selectionPlacement`, `selectionPivot`, `liftableCount` (`visualizationGroups.ts`), `SelectionMove`
+  (`VisualizationEditor.tsx`) = `SceneGroups.move` / `placement` / `pivot` (`VisualizationGroups.swift`), `moveSelection(dx:dy:dz:)`,
+  `selectionPlacement`, `liftableCount` (`VisualizationsStore.swift`), `SelectionMoveTools` (`VisualizationEditorView.swift`). Zapis bez zmian.

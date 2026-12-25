@@ -460,7 +460,90 @@ enum SceneGroups {
         })
     }
 
-    /// Obrót zaznaczenia o `delta` stopni wokół jego środka (położenie i kierunek każdego elementu).
+    /// Położenie całego zaznaczenia (u554, jak `selectionPlacement` w CRM): środek na rzucie — ten, wokół którego obraca `rotate`
+    /// (`pivot`) — i najniższa wysokość elementów, które mają wysokość (`nil` — same stoły, scena, krzesła itp.).
+    static func placement(_ items: [SceneItem], _ selection: Set<String>,
+                          entry: (SceneItem) -> SceneCatalogEntry?) -> (x: Double, y: Double, z: Double?)? {
+        let chosen = items.filter { selection.contains($0.id) }
+        guard let center = pivot(chosen, entry: entry) else { return nil }
+        let lowest = chosen.filter { !SceneKind.lockedHeight.contains($0.kind) }.map { $0.z }.min()
+        return (r3(center.x), r3(center.y), lowest.map { r3($0) })
+    }
+
+    /// Środek obrotu zaznaczenia (u554, jak `selectionPivot` w CRM): środek najmniejszego okręgu, w którym mieści się obrys.
+    /// Przy obrocie wokół niego się nie przesuwa — kilka obrotów po 15° daje to samo co jeden o 45°, a tam i z powrotem wraca.
+    static func pivot(_ list: [SceneItem], entry: (SceneItem) -> SceneCatalogEntry?) -> (x: Double, y: Double)? {
+        var points: [(x: Double, y: Double)] = []
+        for item in list {
+            switch SceneGeometry.shape(item, entry(item)) {
+            case .circle(let center, let radius, _):
+                // Punkty na okręgu obracają się razem z elementem — środek obrotu się nie zmienia.
+                for k in 0..<12 {
+                    let t = (item.rotation + Double(k) * 30) * .pi / 180
+                    points.append((x: Double(center.x) + radius * cos(t), y: Double(center.y) + radius * sin(t)))
+                }
+            case .polygon(let corners):
+                points.append(contentsOf: corners.map { (x: Double($0.x), y: Double($0.y)) })
+            }
+        }
+        return enclosingCenter(points)
+    }
+
+    /// Środek najmniejszego okręgu obejmującego punkty (Welzl, w stałej kolejności bez wzorca — okrąg i tak jest jeden).
+    private static func enclosingCenter(_ input: [(x: Double, y: Double)]) -> (x: Double, y: Double)? {
+        guard !input.isEmpty else { return nil }
+        let p = input.enumerated()
+            .map { (point: $0.element, key: (UInt64($0.offset) &* 2_654_435_761) & 0xFFFF_FFFF) }
+            .sorted { $0.key < $1.key }
+            .map { $0.point }
+        var c = p[0]
+        var r = 0.0
+        func outside(_ q: (x: Double, y: Double)) -> Bool { hypot(q.x - c.x, q.y - c.y) > r + 1e-7 }
+        for i in 1..<p.count where outside(p[i]) {
+            c = p[i]
+            r = 0
+            for j in 0..<i where outside(p[j]) {
+                c = (x: (p[i].x + p[j].x) / 2, y: (p[i].y + p[j].y) / 2)
+                r = hypot(p[i].x - c.x, p[i].y - c.y)
+                for k in 0..<j where outside(p[k]) {
+                    (c, r) = circleThrough(p[i], p[j], p[k])
+                }
+            }
+        }
+        return c
+    }
+
+    /// Okrąg przez trzy punkty; na jednej prostej — okrąg na najdalszej parze.
+    private static func circleThrough(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double),
+                                      _ d: (x: Double, y: Double)) -> ((x: Double, y: Double), Double) {
+        let bx = b.x - a.x, by = b.y - a.y, dx = d.x - a.x, dy = d.y - a.y
+        let det = 2 * (bx * dy - by * dx)
+        if abs(det) < 1e-12 {
+            let pairs = [(a, b), (a, d), (b, d)]
+            let far = pairs.max { hypot($0.0.x - $0.1.x, $0.0.y - $0.1.y) < hypot($1.0.x - $1.1.x, $1.0.y - $1.1.y) } ?? (a, b)
+            return ((x: (far.0.x + far.1.x) / 2, y: (far.0.y + far.1.y) / 2), hypot(far.0.x - far.1.x, far.0.y - far.1.y) / 2)
+        }
+        let b2 = bx * bx + by * by, d2 = dx * dx + dy * dy
+        let ux = (dy * b2 - by * d2) / det
+        let uy = (bx * d2 - dx * b2) / det
+        return ((x: a.x + ux, y: a.y + uy), hypot(ux, uy))
+    }
+
+    /// Przesunięcie całego zaznaczenia (u554, jak `moveSelection` w CRM) o `dx`, `dy` na rzucie i `dz` w górę — układ elementów
+    /// zostaje; elementy o stałej wysokości (stoły, scena, krzesła…) zostają na podłodze, wysokość w −5…50 m jak PageUp / PageDown.
+    static func move(_ items: [SceneItem], _ selection: Set<String>, dx: Double, dy: Double, dz: Double) -> [SceneItem] {
+        if abs(dx) < 1e-9 && abs(dy) < 1e-9 && abs(dz) < 1e-9 { return items }
+        return items.map { item in
+            guard selection.contains(item.id) else { return item }
+            var next = item
+            next.x = r3(item.x + dx)
+            next.y = r3(item.y + dy)
+            if !SceneKind.lockedHeight.contains(item.kind) { next.z = Swift.min(50, Swift.max(-5, r3(item.z + dz))) }
+            return next
+        }
+    }
+
+    /// Obrót zaznaczenia o `delta` stopni wokół jego środka (`pivot`, u554) — położenie i kierunek każdego elementu.
     static func rotate(_ items: [SceneItem], _ selection: Set<String>, by delta: Double, entry: (SceneItem) -> SceneCatalogEntry?) -> [SceneItem] {
         let chosen = items.filter { selection.contains($0.id) }
         guard !chosen.isEmpty else { return items }
@@ -472,9 +555,8 @@ enum SceneGroups {
                 return next
             }
         }
-        guard let b = box(chosen, entry: entry, axis: SceneAxis(x: 0, y: 0, rotation: 0)) else { return items }
-        let cx = (b.along.lo + b.along.hi) / 2
-        let cy = (b.across.lo + b.across.hi) / 2
+        guard let center = pivot(chosen, entry: entry) else { return items }
+        let cx = center.x, cy = center.y
         let t = delta * .pi / 180
         let c = cos(t), s = sin(t)
         return items.map { item in
