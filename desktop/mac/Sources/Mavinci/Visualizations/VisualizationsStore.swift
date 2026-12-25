@@ -474,7 +474,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             return
         }
         guard SceneGraphics.canHave(target) else {
-            workspace.snack = Snack(kind: .info, text: "Grafikę można dać na ekran LED, inny sprzęt (np. telewizor) albo ściankę.")
+            workspace.snack = Snack(kind: .info, text: "Grafikę można dać na ekran LED, inny sprzęt (np. telewizor), ściankę albo plakat.")
             return
         }
         guard let path = await uploadGraphic(url, longEdge: uploadLongEdge([itemID])), openedID == id else { return }
@@ -1000,7 +1000,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     }
 
     /// Karty statywu pod urządzeniem (u529, jak `loadStandCards` w CRM): szukanie „Gravity” (płyta WB, sztyce TLS P 431 i SP 2332 B)
-    /// i „SAT-3” (Athletic), także karty bez wymiarów; wpisy trafiają do katalogu sceny — nazwy i sztuki na liście sprzętu.
+    /// i „SAT-3” (Athletic), także karty bez wymiarów; statywy plakatów (u557) — też „Przedłużka”; wpisy trafiają do katalogu sceny
+    /// — nazwy i sztuki na liście sprzętu.
     func loadStandCards() async {
         if standCards != nil { return }
         if let running = standCardsTask {
@@ -1012,7 +1013,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             guard let self else { return }
             var entries: [SceneCatalogItem] = []
             var answered = false
-            for query in ["Gravity", "SAT-3"] {
+            for query in ["Gravity", "SAT-3", "Przedłużka"] {
                 guard let data = try? await self.get(["op": "equipment", "q": query, "all": "1"]),
                       let reply = try? JSONDecoder().decode(Reply.self, from: data) else { continue }
                 answered = true
@@ -1289,6 +1290,14 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             }
             return
         }
+        // Plakat (u557): najpierw karty statywu z magazynu — płyta, sztyca, przedłużka (do listy sprzętu).
+        if kind == .banner, !standsReady, standCards == nil {
+            Task { @MainActor [weak self] in
+                await self?.loadStandCards()
+                self?.add(chosen, entry: entry, at: point, preset: preset, dropped: dropped, standsReady: true)
+            }
+            return
+        }
         // Atrakcje (u477): najpierw karty z magazynu — stół według rodzaju z palety, koło, lampa i czasza (do listy sprzętu).
         if kind == .attraction, !standsReady, attractionCards == nil {
             Task { @MainActor [weak self] in
@@ -1321,6 +1330,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         if kind == .tv, let card = tvStands?[item.params["stand"]?.string == "m1950e" ? "m1950e" : "ava1500"] {
             item.params["stand_id"] = .text(card.equipmentId)
         }
+        if kind == .banner, !SceneBanner.stands(SceneBanner.of(item)).isEmpty {
+            for (key, value) in bannerCardPatch(item.params) { item.params[key] = .text(value) }
+        }
         // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze — karty z magazynu do listy sprzętu.
         if kind == .attraction {
             let type = item.params["type"]?.string
@@ -1350,6 +1362,10 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
         if choice.kind == .scenery, choice.preset?.hasPrefix("set:") == true {
             insertScenerySet(at: point)
+            return
+        }
+        if choice.kind == .banner, let count = SceneBanner.rowPreset(choice.preset) {
+            insertBannerRow(count, at: point)
             return
         }
         if choice.kind.equipmentKind == nil {
@@ -1955,6 +1971,29 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             }
             // Kratownice (u526): złącze do złącza — przesuwana jednostka obraca się i dosuwa ścianą do złącza drugiej.
             let itemsA = next.filter { unitA.contains($0.id) }, itemsB = next.filter { unitB.contains($0.id) }
+            // Plakaty (u557): krawędź do krawędzi, fronty w linii, górne krawędzie równo; na statywach — wspólny statyw na styku.
+            if let join = SceneBanner.link(itemsA, itemsB) {
+                let stays = Set(unitA.contains(join.fixedID) ? unitA : unitB)
+                let moved = Set(stays == Set(unitA) ? unitB : unitA).subtracting(stays)
+                if lockedAmong(moved).isEmpty {
+                    linked = next.map { item in
+                        var copy = item
+                        if moved.contains(item.id) {
+                            copy.x = ((item.x + join.dx) * 1000).rounded() / 1000
+                            copy.y = ((item.y + join.dy) * 1000).rounded() / 1000
+                            copy.z = ((item.z + join.dz) * 1000).rounded() / 1000
+                        }
+                        for (key, value) in join.params[item.id] ?? [:] { copy.params[key] = value }
+                        return copy
+                    }
+                    let movedName = next.first(where: { $0.id == join.id })?.name ?? ""
+                    text = "Połączone w „\(name)”: „\(movedName)” \(join.text) — przesuwają się razem."
+                }
+                apply(linked)
+                selection = Set(ids)
+                workspace.succeed(text)
+                return
+            }
             if let joint = SceneTower.link(itemsA, itemsB, items: next, entry: { self.entry($0) }) {
                 let stays = Set(joint.moveB ? unitA : unitB)
                 let moved = Set(joint.moveB ? unitB : unitA).subtracting(stays)
@@ -2244,6 +2283,36 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             return copy
         })
         selection = Set(placed.created)
+    }
+
+    /// Rząd plakatów (u557, jak `insertBannerRow` w CRM): N plakatów 2 × 3 m obok siebie ze wspólnymi statywami na stykach, w grupie,
+    /// względem osi tej wizualizacji (fronty do sali), środek w punkcie; karty statywu z magazynu (wczytane przed wstawieniem).
+    func insertBannerRow(_ count: Int, at point: CGPoint, cardsReady: Bool = false) {
+        guard canEdit else { return }
+        if !cardsReady, standCards == nil {
+            Task { @MainActor [weak self] in
+                await self?.loadStandCards()
+                self?.insertBannerRow(count, at: point, cardsReady: true)
+            }
+            return
+        }
+        let placed = SceneGroups.placeBlock(SceneBanner.row(count), at: point, axis: axis.axis, names: groupNames)
+        groupNames = placed.names
+        apply(items + placed.items.map { item in
+            var copy = item
+            for (key, value) in bannerCardPatch(item.params) { copy.params[key] = .text(value) }
+            return copy
+        })
+        selection = Set(placed.created)
+    }
+
+    /// Karty statywu plakatu (u557), których jeszcze nie ma w parametrach: płyta, sztyca TLS P 431, przedłużka — z magazynu.
+    func bannerCardPatch(_ params: [String: SceneParam]) -> [String: String] {
+        var out: [String: String] = [:]
+        for (key, kind) in [("stand_base_id", "plate"), ("stand_pole_id", "tls"), ("stand_ext_id", "ext")] where params[key]?.string == nil {
+            if let card = standCards?[kind] { out[key] = card.equipmentId }
+        }
+        return out
     }
 
     /// Grupa z biblioteki w punkcie (kliknięcie — środek widoku, upuszczenie — miejsce), ustawiona względem osi tej wizualizacji.

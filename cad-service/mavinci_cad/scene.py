@@ -53,6 +53,7 @@ KINDS = {
     "projection_screen",  # ekran projekcyjny zwijany z sufitu (u475)
     "attraction",  # atrakcje: stoły do kasyna, koło ruletki, fotolustro, ścianka dmuchana (u477)
     "scenery",     # scenografia z projektu 2D: boki i góra nad ekranem z nadrukiem (u523)
+    "banner",      # plakat 2 × 3 m z tunelami na rurki 35 mm, na statywach Gravity albo podwieszony (u557)
 }
 
 LAYERS = {
@@ -76,6 +77,7 @@ LAYERS = {
     "projection_screen": "Ekran LED",
     "attraction": "Efekty i dodatki",
     "scenery": "Efekty i dodatki",
+    "banner": "Efekty i dodatki",
 }
 
 

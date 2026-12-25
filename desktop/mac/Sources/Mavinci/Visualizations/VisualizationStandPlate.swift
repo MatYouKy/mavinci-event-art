@@ -128,10 +128,12 @@ enum SceneStand {
         SceneGeometry.top(front, frontEntry) - back.z
     }
 
-    /// Rodzaj karty statywu z magazynu: `plate` (płyta WB 431 B) albo sztyca (`sat3`, `sp`, `tls`); `nil` — inna karta.
+    /// Rodzaj karty statywu z magazynu: `plate` (płyta WB 431 B), sztyca (`sat3`, `sp`, `tls`) albo `ext` — przedłużka sztycy 50 cm
+    /// (u557, statywy plakatów); `nil` — inna karta.
     static func cardKind(_ card: SceneCatalogEntry) -> String? {
         let text = "\(card.brand ?? "") \(card.model ?? "") \(card.name)"
         func has(_ pattern: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        if has("przedłu[zż]k") && has("sztyc") { return "ext" }
         if has("TLS\\s?P\\s?431|GTLSP431") { return "tls" }
         if has("SP\\s?2332") { return "sp" }
         if has("\\bSAT[-\\s]?3\\b") { return "sat3" }
@@ -139,7 +141,7 @@ enum SceneStand {
         return nil
     }
 
-    /// Karty statywu z wyników szukania „Gravity” i „SAT-3” — pierwsza karta każdego rodzaju (po nazwie).
+    /// Karty statywu z wyników szukania „Gravity”, „SAT-3” i „Przedłużka” (u557) — pierwsza karta każdego rodzaju (po nazwie).
     static func cards(_ items: [SceneCatalogItem]) -> [String: SceneCatalogItem] {
         var out: [String: SceneCatalogItem] = [:]
         for item in items.sorted(by: { $0.catalog.name.localizedCompare($1.catalog.name) == .orderedAscending }) {

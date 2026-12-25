@@ -32,6 +32,7 @@ import { fixtureAim } from './visualizationLights';
 import { furnitureMeshes, furnitureOf } from './visualizationFurniture';
 import { attractionMeshes, attractionOf } from './visualizationAttractions';
 import { sceneryMeshes, sceneryOf } from './visualizationScenery';
+import { BANNER, BANNER_POLE_X, bannerMeshes, bannerOf, bannerPoleTop, bannerStands } from './visualizationBanner';
 import { personMeshes, personOf } from './visualizationPeople';
 import { rollScreenImage, rollScreenMeshes, rollScreenOf } from './visualizationRollScreen';
 import {
@@ -462,6 +463,17 @@ export function sceneItemSolids(
       // Scenografia (u523): płyta z obrysu z nadrukiem; spód na wysokości elementu.
       parts(sceneryMeshes(sceneryOf(item)), 0, 0, item.z);
       break;
+    case 'banner': {
+      // Plakat (u557): tkanina — pierwsza bryła, grafika na jej froncie (`itemScreen`); tunele z rurkami, obejmy i przedłużki
+      // od górnej krawędzi (wysokość elementu); pod przedłużkami statywy Gravity (płyta WB 431 B, sztyca TLS P 431) od podłogi albo
+      // podwyższenia (`support`, `standSupport`).
+      const spec = bannerOf(item);
+      const t = BANNER.fabric;
+      add('box', -t / 2, 0, item.z - spec.height / 2, t, spec.width, spec.height, BANNER.colors.front);
+      parts(bannerMeshes(spec), 0, 0, item.z, true);
+      for (const { y } of bannerStands(spec)) parts(standMeshes(bannerPoleTop(item.z) - support, 'tls'), BANNER_POLE_X, y, support, true);
+      break;
+    }
     case 'person':
       // Postać (u472): postać z instrumentem; stopy na wysokości elementu.
       parts(personMeshes(personOf(item)), 0, 0, item.z);

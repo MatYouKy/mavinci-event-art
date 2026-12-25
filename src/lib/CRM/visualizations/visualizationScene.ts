@@ -29,6 +29,7 @@ import {
 import {
   SCENERY, SCENERY_PIECES, SCENERY_SIDES, sceneryAnchor, sceneryFootprint, sceneryLabel, sceneryOf, sceneryPreset, sceneryTop,
 } from './visualizationScenery';
+import { BANNER, BANNER_MOUNTS, bannerFootprint, bannerOf, bannerPreset, bannerStands, bannerTopExtra } from './visualizationBanner';
 import { checkFixtureGobo, checkFixtureLight, checkSceneLighting, fixtureAim, goboFile, isGoboKey, type SceneLighting } from './visualizationLights';
 import {
   REVUE_150, revueHeight, revueModel, MATRIX_3WW, MATRIX_WALL, fixtureUnits, matrixHeight, matrixModel, matrixWallOf,
@@ -55,7 +56,8 @@ export const VISUALIZATION_EVENT_FOLDER = 'Wizualizacja';
 export type SceneKind =
   | 'stage' | 'stairs' | 'led_wall' | 'truss' | 'lift' | 'fixture' | 'speaker' | 'dj_booth'
   | 'table_round' | 'table_rect' | 'buffet' | 'seating' | 'dance_floor' | 'decor' | 'composition' | 'prop' | 'column' | 'window' | 'door'
-  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture' | 'person' | 'projection_screen' | 'attraction' | 'scenery';
+  | 'audience' | 'speaker_line' | 'mirror_ball' | 'stanchion' | 'tv' | 'furniture' | 'person' | 'projection_screen' | 'attraction' | 'scenery'
+  | 'banner';
 
 export type SceneParamValue = number | string | boolean;
 
@@ -325,6 +327,8 @@ export const SCENE_KINDS: SceneKindInfo[] = [
   // Scenografia (u523): płyty z projektu 2D — Gatsby: boki B1, B2, B3 i góra nad ekranem z nadrukiem Art Deco, komplet wokół ekranu;
   // dekor stojący „wnęka” (u524).
   { kind: 'scenery', label: 'Scenografia', equipmentKind: null, layer: 'Efekty i dodatki', color: '#c9b375', group: 'scenografia' },
+  // Plakat (u557): wydruk 2 × 3 m z tunelami na rurki 35 mm, grafika jak na ekranie; na statywach Gravity albo podwieszony.
+  { kind: 'banner', label: 'Plakat', equipmentKind: null, layer: 'Efekty i dodatki', color: '#b0569b', group: 'scenografia' },
   { kind: 'column', label: 'Słup', equipmentKind: null, layer: 'Sala', color: '#a5a5a0', group: 'sala' },
   { kind: 'window', label: 'Okno', equipmentKind: null, layer: 'Sala', color: '#9ecae1', group: 'sala' },
   { kind: 'door', label: 'Drzwi', equipmentKind: null, layer: 'Sala', color: '#8d6e63', group: 'sala' },
@@ -916,6 +920,11 @@ export const SCENE_NUMBER_PARAMS: Partial<Record<SceneKind, SceneNumberParam[]>>
   stanchion: [
     { key: 'count', label: 'Słupki', min: STANCHION.count.min, max: STANCHION.count.max, step: 1 },
     { key: 'spacing', label: 'Rozstaw słupków', min: STANCHION.spacing.min, max: STANCHION.spacing.max, step: 0.05, unit: 'm' },
+  ],
+  // Plakat (u557): format wydruku (domyślnie 2 × 3 m).
+  banner: [
+    { key: 'width', label: 'Szerokość plakatu', min: BANNER.limits.min, max: BANNER.limits.max, step: 0.05, unit: 'm' },
+    { key: 'height', label: 'Wysokość plakatu', min: BANNER.limits.min, max: BANNER.limits.max, step: 0.05, unit: 'm' },
   ],
   door: [
     { key: 'width', label: 'Szerokość', min: 0.6, max: 8, step: 0.1, unit: 'm' },
@@ -2033,6 +2042,14 @@ export function newSceneItem(
       name = sceneryLabel(chosen.piece, chosen.side);
       break;
     }
+    case 'banner': {
+      // Plakat (u557): 2 × 3 m, mocowanie z wpisu palety; górna krawędź — na najdłuższej sztycy statywu albo 3,2 m podwieszony.
+      const mount = bannerPreset(preset) ?? 'stands';
+      Object.assign(params, { width: BANNER.size.width, height: BANNER.size.height, mount });
+      z = BANNER.top[mount];
+      name = 'Plakat';
+      break;
+    }
     case 'tv': {
       // Telewizor (u460): na stojaku (do 65" North Bayou, większy — Neomounts), środek ekranu 1,5 m; spoza magazynu — 65".
       const own = entry ? tvCardInches(entry.catalog, tvLibrary(entry.catalog)) : null;
@@ -2077,10 +2094,10 @@ export function newCompositionItem(
 // MARK: Grafika na ekranach (u398)
 
 /**
- * Elementy z grafiką na froncie: ekran LED, telewizor (u460 — na szybie), inny sprzęt (monitor) i dekoracje-prostopadłościany
- * (ścianka, roll-up).
+ * Elementy z grafiką na froncie: ekran LED, telewizor (u460 — na szybie), inny sprzęt (monitor), dekoracje-prostopadłościany
+ * (ścianka, roll-up) i plakat (u557).
  */
-export const GRAPHIC_KINDS: SceneKind[] = ['led_wall', 'tv', 'prop', 'decor', 'projection_screen'];
+export const GRAPHIC_KINDS: SceneKind[] = ['led_wall', 'tv', 'prop', 'decor', 'projection_screen', 'banner'];
 /** Grafika w magazynie wizualizacji: `<id wizualizacji>/grafika/<skrót treści>.png` — w scenie ścieżka bez id. */
 export const GRAPHIC_PATH = /^grafika\/[0-9a-f]{16}\.png$/;
 export const GRAPHIC_FOLDER = 'grafika';
@@ -2705,6 +2722,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       // Scenografia (u523): płyta z nadrukiem.
       ({ x0, x1, y0, y1 } = sceneryFootprint(sceneryOf(item)));
       break;
+    case 'banner':
+      // Plakat (u557): tkanina z tunelami, z płytami statywów.
+      ({ x0, x1, y0, y1 } = bannerFootprint(bannerOf(item)));
+      break;
     case 'person':
       // Postać (u472): obrys postaci z instrumentem (z brył).
       ({ x0, x1, y0, y1 } = personBounds(personOf(item)));
@@ -2804,6 +2825,12 @@ const toLocal = (item: SceneItem, x: number, y: number) => {
  * spodem urządzenia). Czwarty argument `sceneItemSolids`.
  */
 export function standSupport(item: SceneItem, items: SceneItem[]): number {
+  // Plakat na statywach (u557): płyty na podwyższeniu pod środkiem plakatu, gdy jest niżej niż sztyca.
+  if (item.kind === 'banner') {
+    if (!bannerStands(bannerOf(item)).length) return 0;
+    const top = surfaceTop(item.x, item.y, items, item.id);
+    return top > 0 && top < item.z - 1 ? top : 0;
+  }
   const onStand = (item.kind === 'fixture' && item.params.mount === 'stand') || (item.kind === 'speaker' && item.params.stack === 'stand');
   if (!onStand) return 0;
   // Na płycie innego urządzenia (u529): płyta leży tam, gdzie płyta gospodarza.
@@ -2909,10 +2936,14 @@ export function standLink(a: SceneItem, b: SceneItem, items: SceneItem[]):
  */
 export const standCover = (front: SceneItem, frontEntry: SceneCatalogEntry | null, back: SceneItem) => sceneItemTop(front, frontEntry) - back.z;
 
-/** Karty statywu z magazynu (u529): płyta WB 431 B i sztyce — rodzaj z marki, modelu albo nazwy karty; `null` — inna karta. */
-export type StandCardKind = 'plate' | StandPole;
+/**
+ * Karty statywu z magazynu (u529): płyta WB 431 B i sztyce — rodzaj z marki, modelu albo nazwy karty; przedłużka sztycy 50 cm (u557,
+ * statywy plakatów — karta „Przedłużka do sztycy dystansowej”); `null` — inna karta.
+ */
+export type StandCardKind = 'plate' | 'ext' | StandPole;
 export function standCardKind(card: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'>): StandCardKind | null {
   const text = `${card.brand ?? ''} ${card.model ?? ''} ${card.name}`;
+  if (/przedłu[zż]k/i.test(text) && /sztyc/i.test(text)) return 'ext';
   if (/TLS\s?P\s?431|GTLSP431/i.test(text)) return 'tls';
   if (/SP\s?2332/i.test(text)) return 'sp';
   if (/\bSAT[-\s]?3\b/i.test(text)) return 'sat3';
@@ -2920,7 +2951,7 @@ export function standCardKind(card: Pick<SceneCatalogEntry, 'name' | 'brand' | '
   return null;
 }
 export type StandCards = Partial<Record<StandCardKind, SceneCatalogItem>>;
-/** Karty statywu z wyników szukania „Gravity” i „SAT-3” (u529) — pierwsza karta każdego rodzaju (po nazwie). */
+/** Karty statywu z wyników szukania „Gravity”, „SAT-3” (u529) i „Przedłużka” (u557) — pierwsza karta każdego rodzaju (po nazwie). */
 export function standCardsOf(items: SceneCatalogItem[]): StandCards {
   const out: StandCards = {};
   for (const item of [...items].sort((a, b) => a.catalog.name.localeCompare(b.catalog.name, 'pl'))) {
@@ -2941,9 +2972,20 @@ export function standWarehouse(item: SceneItem, items: SceneItem[]): string[] {
   return out;
 }
 
-/** Wszystkie karty statywu urządzenia (u529) — do katalogu sceny (bez sprawdzania wspólnej płyty). */
+/** Wszystkie karty statywu urządzenia (u529) — do katalogu sceny (bez sprawdzania wspólnej płyty); plakat (u557) — też przedłużka. */
 const standCardIds = (item: SceneItem) => (onFixtureStand(item)
-  ? [item.params.stand_base_id, item.params.stand_pole_id].filter((v): v is string => typeof v === 'string' && UUID.test(v)) : []);
+  ? [item.params.stand_base_id, item.params.stand_pole_id].filter((v): v is string => typeof v === 'string' && UUID.test(v))
+  : item.kind === 'banner' ? BANNER_CARD_KEYS.map((key) => item.params[key]).filter((v): v is string => typeof v === 'string' && UUID.test(v)) : []);
+
+/** Karty statywu plakatu (u557): płyta Gravity WB, sztyca TLS P 431, przedłużka 50 cm. */
+export const BANNER_CARD_KEYS = ['stand_base_id', 'stand_pole_id', 'stand_ext_id'] as const;
+/** Karty statywów plakatu do listy sprzętu (u557): płyta, sztyca i przedłużka — na każdy statyw plakatu (wspólny liczy sąsiad). */
+export function bannerWarehouse(item: SceneItem): string[] {
+  if (item.kind !== 'banner') return [];
+  const stands = bannerStands(bannerOf(item)).length;
+  const cards = BANNER_CARD_KEYS.map((key) => item.params[key]).filter((v): v is string => typeof v === 'string' && UUID.test(v));
+  return Array.from({ length: stands }, () => cards).flat();
+}
 
 /** Kula lustrzana (u452): średnica i silnik — w `visualizationStructures.ts` (u453: potrzebne też światłom, bez zapętlenia modułów). */
 export { MIRROR_BALL_LIMITS, mirrorBallChainOf, mirrorBallDiameter, mirrorBallMotorOf };
@@ -3059,6 +3101,8 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'furniture': return item.z + furnitureOf(item, entry).h;
     case 'attraction': return item.z + attractionTop(attractionOf(item, entry));
     case 'scenery': return item.z + sceneryTop(sceneryOf(item));
+    // Plakat (u557): wysokość elementu to górna krawędź (obejma na statywie wystaje 5 mm).
+    case 'banner': return item.z + bannerTopExtra(bannerOf(item));
     case 'person': return item.z + personBounds(personOf(item)).top;
     default: return item.z + size.h;
   }
@@ -3445,6 +3489,24 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         params.thickness = round(n, 4);
       }
     }
+    if (kind === 'banner') {
+      // Plakat (u557): mocowanie, statyw z lewej / z prawej (wyłączony — `false`), karty płyty, sztycy i przedłużki z magazynu.
+      const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
+      if (given('mount')) {
+        if (!BANNER_MOUNTS.some((m) => m.value === source.mount)) return { scene: null, error: `${info.label}: nieznane mocowanie plakatu.` };
+        params.mount = String(source.mount);
+      }
+      for (const key of ['stand_left', 'stand_right']) {
+        if (!given(key) || source[key] === true) continue;
+        if (source[key] !== false) return { scene: null, error: `${info.label}: statyw — tak albo nie.` };
+        params[key] = false;
+      }
+      for (const key of ['stand_base_id', 'stand_pole_id', 'stand_ext_id']) {
+        if (!given(key)) continue;
+        if (typeof source[key] !== 'string' || !UUID.test(source[key] as string)) return { scene: null, error: `${info.label}: nieprawidłowy statyw z magazynu.` };
+        params[key] = source[key] as string;
+      }
+    }
     if (kind === 'projection_screen') {
       // Ekran zwijany z sufitu (u475): szerokość obrazu, format, dolna krawędź po wysunięciu, zwinięty, kaseta.
       const R = ROLL_SCREEN;
@@ -3770,6 +3832,8 @@ export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<
     for (const card of attractionCards(item)) counts.set(card, (counts.get(card) ?? 0) + 1);
     // Statyw pod urządzeniem (u529): płyta (raz na płytę — drugie urządzenie stoi na płycie pierwszego) i sztyca.
     for (const card of standWarehouse(item, scene.items)) counts.set(card, (counts.get(card) ?? 0) + 1);
+    // Statywy plakatu (u557): płyta, sztyca i przedłużka na każdy statyw.
+    for (const card of bannerWarehouse(item)) counts.set(card, (counts.get(card) ?? 0) + 1);
     if (!item.equipmentId) continue;
     // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno; kratownica pozioma (u535) — odcinki różnej długości
     // (bez nich — `count` sztuk karty).
@@ -4211,6 +4275,28 @@ export function cadScene(
         Object.assign(params, {
           piece: spec.piece, side: spec.side, thickness: round(spec.thickness, 4), color: spec.color, accent: spec.accent, print: spec.print,
         });
+        break;
+      }
+      case 'banner': {
+        // Plakat (u557, `banner.banner_parts`): format, mocowanie, statywy z lewej / z prawej, spód statywów na podwyższeniu; karty
+        // płyty, sztycy i przedłużki — części z kartą (lista sprzętu w raporcie).
+        const spec = bannerOf(item);
+        Object.assign(params, {
+          width: round(spec.width, 3), height: round(spec.height, 3), mount: spec.mount, stand_left: spec.left, stand_right: spec.right,
+        });
+        const standBase = standSupport(item, scene.items);
+        if (standBase > 0) params.stand_base = round(standBase, 3);
+        const cards: [string, string, { w: number; d: number; h: number }][] = [
+          ['stand_base_id', 'stand_catalog', { w: GRAVITY.plate, d: GRAVITY.plate, h: GRAVITY_PLATE_TOP }],
+          ['stand_pole_id', 'stand_pole_catalog', { w: STAND_POLES.tls.lowerR * 2, d: STAND_POLES.tls.lowerR * 2, h: STAND_POLES.tls.max }],
+          ['stand_ext_id', 'ext_catalog', { w: BANNER.ext.r * 2, d: BANNER.ext.r * 2, h: BANNER.ext.length }],
+        ];
+        for (const [key, field, dims] of cards) {
+          const card = typeof p[key] === 'string' ? catalog[p[key] as string] ?? null : null;
+          if (!card) continue;
+          usedCatalog[card.key] = { ...cadCatalogFields(card, models), size_m: dims };
+          params[field] = card.key;
+        }
         break;
       }
       case 'projection_screen': {

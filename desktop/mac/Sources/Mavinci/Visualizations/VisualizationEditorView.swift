@@ -1188,6 +1188,7 @@ struct VisualizationItemPanel: View {
                             field(SceneTower.corner(item) != nil ? "Wysokość (środek węzła) [m]"
                                     : item.kind == .truss && !SceneTower.isTower(item) ? "Wysokość (środek) [m]"
                                     : item.kind == .mirror_ball ? "Wysokość zawieszenia [m]"
+                                    : item.kind == .banner ? "Górna krawędź [m]"
                                     : item.kind == .projection_screen ? "Montaż (sufit) [m]"
                                     : item.kind == .fixture && SceneStand.onStand(item) && FixtureAim.kind(item.params["type"]?.string) == "bar"
                                     ? "Wysokość wierzchu belki [m]" : "Wysokość podstawy [m]",
@@ -1225,6 +1226,10 @@ struct VisualizationItemPanel: View {
                 }
                 if item.kind == .scenery {
                     sceneryTools
+                }
+                if item.kind == .banner {
+                    bannerTools
+                        .task(id: item.id) { await store.loadStandCards() }
                 }
                 if item.kind == .person {
                     personTools
@@ -2043,6 +2048,75 @@ struct VisualizationItemPanel: View {
             if spec.role.hasAccent {
                 dressingColor(spec.role == .drummer ? "Kotły" : "Korpus", spec.accent, "accent")
             }
+        }
+    }
+
+    /// Plakat (u557, jak `BannerPanel` w CRM): mocowanie (na statywach Gravity albo podwieszony), statyw z lewej i z prawej (patrząc
+    /// na front; bez statywu — wspólny z sąsiednim plakatem), sztyca TLS P 431 i zakres górnej krawędzi na statywach, dół plakatu (leży
+    /// na podłodze), karty statywu na liście sprzętu. Format — pola wyżej, grafika — jak na ekranie (przeciągnięcie pliku na plakat).
+    @ViewBuilder private var bannerTools: some View {
+        let spec = SceneBanner.of(item)
+        let support = SceneGeometry.standSupport(item, store.items)
+        let range = SceneBanner.standRange(base: support)
+        let pole = SceneBanner.poleLength(item.z, base: support)
+        let tls = SceneStructures.Gravity.tls
+        let stands = SceneBanner.stands(spec).count
+        let bottom = ((item.z - spec.height) * 1000).rounded() / 1000
+        let patch = store.bannerCardPatch(item.params)
+        let names: [(key: String, label: String)] = [("stand_base_id", "płyta"), ("stand_pole_id", "sztyca"), ("stand_ext_id", "przedłużka")]
+        let missing = stands > 0 ? names.filter { item.params[$0.key]?.string == nil } : []
+        let poleText = "Gravity WB, TLS P 431 \(SceneTower.metres(pole)), przedłużka 50 cm, obejma 35 mm"
+        let rangeText = " · górna krawędź \(format(range.lowerBound))–\(SceneTower.metres(range.upperBound))"
+        let supportText = support > 0 ? " · na podwyższeniu \(SceneTower.metres(support))" : ""
+        let bottomText = bottom < 0 ? "Dół plakatu leży na podłodze (\(Int((-bottom * 100).rounded())) cm)" : "Dół plakatu na \(SceneTower.metres(bottom))"
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Mocowanie", selection: Binding(get: { spec.mount }, set: { mount in
+                store.update(item.id) { target in
+                    target.params["mount"] = .text(mount.rawValue)
+                    guard mount == .stands else { return }
+                    target.z = (Swift.min(range.upperBound, Swift.max(range.lowerBound, target.z)) * 1000).rounded() / 1000
+                    for (key, value) in patch { target.params[key] = .text(value) }
+                }
+            })) {
+                ForEach(SceneBanner.Mount.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(!store.canEdit)
+            if spec.mount == .stands {
+                HStack {
+                    Toggle("Statyw z lewej", isOn: Binding(get: { spec.left }, set: { on in
+                        store.update(item.id) { $0.params["stand_left"] = on ? nil : .flag(false) }
+                    }))
+                    Toggle("Statyw z prawej", isOn: Binding(get: { spec.right }, set: { on in
+                        store.update(item.id) { $0.params["stand_right"] = on ? nil : .flag(false) }
+                    }))
+                }
+                .disabled(!store.canEdit)
+                if stands > 0 {
+                    Text(poleText + rangeText + supportText).font(.caption).foregroundStyle(.secondary)
+                    if pole < tls.min - 1e-6 || pole > tls.max + 1e-6 {
+                        Text("Sztyca TLS P 431 nie ustawi tej wysokości (\(format(tls.min))–\(SceneTower.metres(tls.max)) nad płytą).")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                if !missing.isEmpty {
+                    let what = missing.map { $0.label }.joined(separator: ", ")
+                    let state = store.standCards == nil ? " (wczytuję magazyn…)" : patch.isEmpty ? " (brak karty w magazynie)." : "."
+                    HStack(spacing: 4) {
+                        Text(what.prefix(1).uppercased() + String(what.dropFirst()) + " — poza listą sprzętu" + state)
+                            .font(.caption).foregroundStyle(.orange)
+                        if !patch.isEmpty && store.canEdit {
+                            Button("Policz z magazynu") {
+                                store.update(item.id) { target in
+                                    for (key, value) in patch { target.params[key] = .text(value) }
+                                }
+                            }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                        }
+                    }
+                }
+            }
+            Text(bottomText).font(.caption).foregroundStyle(bottom < 0 ? Color.orange : Color.secondary)
         }
     }
 

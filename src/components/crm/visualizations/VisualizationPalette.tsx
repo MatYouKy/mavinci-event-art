@@ -10,6 +10,7 @@ import type { SceneBlock } from '@/lib/CRM/visualizations/visualizationGroups';
 import { FURNITURE_PRESETS } from '@/lib/CRM/visualizations/visualizationFurniture';
 import { ATTRACTION_TYPES } from '@/lib/CRM/visualizations/visualizationAttractions';
 import { SCENERY_PIECES, SCENERY_SETS, sceneryLabel } from '@/lib/CRM/visualizations/visualizationScenery';
+import { BANNER } from '@/lib/CRM/visualizations/visualizationBanner';
 import { PERSON_ROLES, PERSON_ROLES_FEMALE } from '@/lib/CRM/visualizations/visualizationPeople';
 import type { DecorComposition } from '@/lib/CRM/visualizations/visualizationDecor';
 import { inputClass } from '../social/socialUi';
@@ -163,6 +164,17 @@ function buildTree(catalog: SceneCatalogItem[], blocks: SceneBlock[], compositio
             ...SCENERY_PIECES.flatMap((p) => (p.sided ? ['left', 'right'] as const : ['left'] as const).map((side): Leaf => ({
               id: `scenery:${p.value}:${side}`, label: sceneryLabel(p.value, side), color: p.color, choice: { kind: 'scenery', preset: `${p.value}:${side}` },
             }))),
+          ],
+        });
+      } else if (info.kind === 'banner') {
+        // Plakaty (u557): 2 × 3 m z tunelami na rurki 35 mm — na statywach Gravity, podwieszony, rząd ze wspólnymi statywami.
+        branches.push({
+          id: 'banner', label: 'Plakaty 2 × 3 m', leaves: [
+            { id: 'banner:stands', label: 'Plakat na statywach Gravity', color: info.color, choice: { kind: 'banner', preset: 'stands' } },
+            { id: 'banner:hanging', label: 'Plakat podwieszony', color: info.color, choice: { kind: 'banner', preset: 'hanging' } },
+            ...BANNER.rows.map((n): Leaf => ({
+              id: `banner:row:${n}`, label: `Rząd ${n} plakatów (wspólne statywy)`, color: info.color, choice: { kind: 'banner', preset: `row:${n}` },
+            })),
           ],
         });
       } else if (info.kind === 'decor') {

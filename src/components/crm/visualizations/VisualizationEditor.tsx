@@ -106,6 +106,9 @@ import {
   type ScenerySide,
 } from '@/lib/CRM/visualizations/visualizationScenery';
 import {
+  BANNER_MOUNTS, bannerLink, bannerOf, bannerPoleLength, bannerRow, bannerRowPreset, bannerStandRange, bannerStands, type BannerMount,
+} from '@/lib/CRM/visualizations/visualizationBanner';
+import {
   ROLL_CASINGS, ROLL_FORMATS, ROLL_SCREEN, rollScreenLayout, rollScreenOf, type RollCasing, type RollFormat,
 } from '@/lib/CRM/visualizations/visualizationRollScreen';
 import {
@@ -648,7 +651,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (!canEdit || !target) return;
     // Plik wideo (przeciągnięty na element albo wybrany) — wideo na ekranie (u422).
     if (isVideoFile(file)) { await placeVideo(itemId, file); return; }
-    if (!canHaveGraphic(target)) { showSnackbar('Grafikę można dać na ekran LED, inny sprzęt (np. telewizor) albo ściankę.', 'warning'); return; }
+    if (!canHaveGraphic(target)) { showSnackbar('Grafikę można dać na ekran LED, inny sprzęt (np. telewizor), ściankę albo plakat.', 'warning'); return; }
     showLoader('Wgrywam grafikę', 'Proszę chwilę poczekać...');
     try {
       const result = await uploadVisualizationGraphic(id, file, graphicLongEdge([itemId]));
@@ -966,6 +969,31 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     // Kratownice (u526): złącze do złącza — przesuwana jednostka obraca się i dosuwa ścianą do złącza drugiej.
     const itemsA = result.items.filter((i) => unitA.includes(i.id));
     const itemsB = result.items.filter((i) => unitB.includes(i.id));
+    // Plakaty (u557): krawędź do krawędzi, fronty w linii, górne krawędzie równo; na statywach — wspólny statyw na styku.
+    const bannerJoin = bannerLink(itemsA, itemsB);
+    if (bannerJoin) {
+      const stays = unitA.includes(bannerJoin.fixedId) ? unitA : unitB;
+      const movedIds = (stays === unitA ? unitB : unitA).filter((id) => !stays.includes(id));
+      const free = !lockedAmong(movedIds).length;
+      const moved = new Set(movedIds);
+      const r3 = (v: number) => Math.round(v * 1000) / 1000;
+      apply(free ? result.items.map((i) => {
+        const placed = moved.has(i.id) ? { ...i, x: r3(i.x + bannerJoin.dx), y: r3(i.y + bannerJoin.dy), z: r3(i.z + bannerJoin.dz) } : i;
+        const patch = bannerJoin.params[i.id];
+        if (!patch) return placed;
+        const params = { ...placed.params };
+        for (const [key, value] of Object.entries(patch)) {
+          if (value === null) delete params[key];
+          else params[key] = value;
+        }
+        return { ...placed, params };
+      }) : result.items);
+      setSelection(ids);
+      const movedName = result.items.find((i) => i.id === bannerJoin.id)?.name ?? '';
+      showSnackbar(free ? `Połączone w „${name}”: „${movedName}” ${bannerJoin.text} — przesuwają się razem.`
+        : `Połączone w „${name}” — przesuwają się razem. „Rozgrupuj” w panelu zaznaczenia.`, 'success');
+      return;
+    }
     const joint = trussLink(itemsA, itemsB, result.items, catalogEntry);
     if (joint) {
       const stays = joint.moveB ? unitA : unitB;
@@ -1184,11 +1212,12 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   }, []);
   /**
    * Karty statywu pod urządzeniem (u529): szukanie „Gravity” (płyta WB, sztyce TLS P 431 i SP 2332 B) i „SAT-3” (Athletic), także karty
-   * bez wymiarów; wpisy trafiają do katalogu sceny — nazwy i sztuki na liście sprzętu.
+   * bez wymiarów; statywy plakatów (u557) — też „Przedłużka” (przedłużka sztycy 50 cm); wpisy trafiają do katalogu sceny — nazwy
+   * i sztuki na liście sprzętu.
    */
   const loadStandCards = useCallback((): Promise<StandCards> => {
     if (!standCardsLoad.current) {
-      standCardsLoad.current = Promise.all(['Gravity', 'SAT-3'].map((q) => visualizationGet('equipment', { q, all: '1' }))).then((replies) => {
+      standCardsLoad.current = Promise.all(['Gravity', 'SAT-3', 'Przedłużka'].map((q) => visualizationGet('equipment', { q, all: '1' }))).then((replies) => {
         const found = standCardsOf(replies.flatMap((data) => (data.items || []) as SceneCatalogItem[]));
         const cards = Object.values(found).filter((e): e is SceneCatalogItem => !!e);
         setCatalog((current) => {
@@ -1382,6 +1411,22 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     const base = surfaceTop(point.x, point.y, latest.current);
     setGroupNames(placed.names);
     apply([...latest.current, ...placed.items.map((i) => ({ ...i, z: Math.round((i.z + base) * 1000) / 1000 }))]);
+    setSelection(placed.created);
+  };
+
+  /**
+   * Rząd plakatów (u557): N plakatów 2 × 3 m obok siebie ze wspólnymi statywami na stykach, w grupie, względem osi tej wizualizacji
+   * (fronty do sali), środek w punkcie (domyślnie środek widoku); karty statywu z magazynu (wczytane przed wstawieniem).
+   */
+  const insertBannerRow = (count: number, at?: ScenePoint, cardsReady = false) => {
+    if (!cardsReady && !standCardsRef.current) {
+      void loadStandCards().then(() => insertBannerRow(count, at, true));
+      return;
+    }
+    const point = at ?? viewRef.current?.center() ?? { x: 0, y: 0 };
+    const placed = placeBlock(bannerRow(count), point, axis, namesRef.current, newId);
+    setGroupNames(placed.names);
+    apply([...latest.current, ...placed.items.map((i) => ({ ...i, params: { ...i.params, ...bannerCardPatch(i.params, standCardsRef.current) } }))]);
     setSelection(placed.created);
   };
 
@@ -1647,6 +1692,11 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       void loadTvStands().then(() => add(chosen, entry, preset, at, true));
       return;
     }
+    // Plakat (u557): najpierw karty statywu z magazynu — płyta, sztyca, przedłużka (do listy sprzętu).
+    if (kind === 'banner' && !standsReady && !standCardsRef.current) {
+      void loadStandCards().then(() => add(chosen, entry, preset, at, true));
+      return;
+    }
     // Atrakcje (u477): najpierw karty z magazynu — stół według rodzaju z palety, koło, lampa i czasza (do listy sprzętu).
     if (kind === 'attraction' && !standsReady && !attractionCardsRef.current) {
       void loadAttractionCards().then(() => add(chosen, entry, preset, at, true));
@@ -1675,6 +1725,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       const card = tvStandsRef.current?.[item.params.stand === 'm1950e' ? 'm1950e' : 'ava1500'];
       if (card) item.params.stand_id = card.equipmentId;
     }
+    if (kind === 'banner' && bannerStands(bannerOf(item)).length) Object.assign(item.params, bannerCardPatch(item.params, standCardsRef.current));
     // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze — karty z magazynu do listy sprzętu.
     if (kind === 'attraction') {
       const extra = attractionCardsRef.current;
@@ -1700,6 +1751,8 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (choice.block) { insertBlock(choice.block, at); return; }
     if (choice.composition) { insertComposition(choice.composition, at); return; }
     if (choice.kind === 'scenery' && choice.preset?.startsWith('set:')) { insertScenerySet(at); return; }
+    const bannerCount = choice.kind === 'banner' ? bannerRowPreset(choice.preset ?? null) : null;
+    if (bannerCount) { insertBannerRow(bannerCount, at); return; }
     const info = sceneKindInfo(choice.kind);
     if (info.equipmentKind === null) { add(choice.kind, null, choice.preset ?? null, at); return; }
     // Narożnik kratownicy (u526): karta Corner Box / L z magazynu (bez karty — sam narożnik, poza listą sprzętu).
@@ -2154,7 +2207,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   useEffect(() => {
     if (tvSelected && canEdit) void loadTvStands();
   }, [tvSelected, canEdit, loadTvStands]);
-  const fixtureSelected = selectedItems.some((i) => i.kind === 'fixture');
+  const fixtureSelected = selectedItems.some((i) => i.kind === 'fixture' || i.kind === 'banner');
   useEffect(() => {
     if (fixtureSelected && canEdit) void loadStandCards();
   }, [fixtureSelected, canEdit, loadStandCards]);
@@ -2330,7 +2383,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             onReferencePick={canEdit && !liveOn ? () => setScenePick({ kind: 'reference' }) : null}
             lighting={settings.lighting} onLightingChange={canEdit ? changeLighting : null}
             liveCells={liveOn ? (live.looks ?? {}) : null} />
-          <input ref={graphicInput} type="file" accept="image/*" className="hidden"
+          <input ref={graphicInput} type="file" accept="image/*,application/pdf,.pdf" className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
               const target = graphicTarget.current;
@@ -3146,6 +3199,7 @@ function ItemPanel({
         {!LOCKED_HEIGHT_KINDS.includes(item.kind) &&
           numberField(trussCornerOf(item) ? 'Wysokość (środek węzła)' : item.kind === 'truss' && !isTrussTower(item) ? 'Wysokość (środek)'
             : item.kind === 'mirror_ball' ? 'Wysokość zawieszenia'
+            : item.kind === 'banner' ? 'Górna krawędź'
             : item.kind === 'projection_screen' ? 'Montaż (sufit)'
             : item.kind === 'fixture' && item.params.mount === 'stand' && fixtureKind(item.params.type) === 'bar' ? 'Wysokość wierzchu belki'
             : 'Wysokość podstawy',
@@ -3200,6 +3254,7 @@ function ItemPanel({
         <AttractionPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} cards={attractionCards} />
       )}
       {item.kind === 'scenery' && <SceneryPanel item={item} canEdit={canEdit} onChange={onChange} />}
+      {item.kind === 'banner' && <BannerPanel item={item} cards={standCards} support={support} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'person' && <PersonPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'projection_screen' && <RollScreenPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {(item.kind === 'table_round' || item.kind === 'table_rect' || item.kind === 'seating') && (
@@ -5363,6 +5418,92 @@ function SceneryPanel({ item, canEdit, onChange }: { item: SceneItem; canEdit: b
       <p className="text-xs text-[#e5e4e2]/60">
         {spec.top ? `${cm(spec.w)} × ${cm(spec.h)} cm (przy końcu ${cm(SCENERY.top.low)} cm)`
           : stand ? `${cm(f.y1 - f.y0)} × ${cm(spec.h)} cm, głębokość ${cm(f.x1 - f.x0)} cm` : `${cm(spec.w)} × ${cm(spec.h)} cm`}
+      </p>
+    </div>
+  );
+}
+
+/** Karty statywu plakatu (u557), których jeszcze nie ma w parametrach: płyta, sztyca TLS P 431, przedłużka — z magazynu. */
+function bannerCardPatch(params: SceneItem['params'], cards: StandCards | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  const found: [string, SceneCatalogItem | undefined][] = [['stand_base_id', cards?.plate], ['stand_pole_id', cards?.tls], ['stand_ext_id', cards?.ext]];
+  for (const [key, card] of found) if (card && typeof params[key] !== 'string') out[key] = card.equipmentId;
+  return out;
+}
+
+/**
+ * Plakat (u557): mocowanie (na statywach Gravity albo podwieszony), statyw z lewej i z prawej (patrząc na front; bez statywu — wspólny
+ * z sąsiednim plakatem), sztyca TLS P 431 i zakres górnej krawędzi na statywach, dół plakatu (leży na podłodze), karty statywu
+ * na liście sprzętu. Format — pola wyżej, grafika — jak na ekranie (przeciągnięcie pliku na plakat).
+ */
+function BannerPanel({ item, cards, support, canEdit, onChange }: {
+  item: SceneItem; cards: StandCards | null; support: number; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void;
+}) {
+  const spec = bannerOf(item);
+  const set = (patch: Record<string, SceneParamValue | null>, extra: Partial<SceneItem> = {}) => {
+    const params = { ...item.params };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete params[key];
+      else params[key] = value;
+    }
+    onChange({ ...extra, params });
+  };
+  const stands = bannerStands(spec).length;
+  const range = bannerStandRange(support);
+  const pole = bannerPoleLength(item.z, support);
+  const P = STAND_POLES.tls;
+  const bottom = Math.round((item.z - spec.height) * 1000) / 1000;
+  const missing = stands ? (['stand_base_id', 'stand_pole_id', 'stand_ext_id'] as const).filter((key) => typeof item.params[key] !== 'string') : [];
+  const names = { stand_base_id: 'płyta', stand_pole_id: 'sztyca', stand_ext_id: 'przedłużka' };
+  const patch = bannerCardPatch(item.params, cards);
+  const ready = missing.filter((key) => patch[key]);
+  const what = missing.map((key) => names[key]).join(', ');
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <label className="block">
+        <span className={label}>Mocowanie</span>
+        <select className={inputClass} disabled={!canEdit} value={spec.mount}
+          onChange={(e) => {
+            const mount = e.target.value as BannerMount;
+            // Na statywy — górna krawędź w zasięgu sztycy, karty statywu z magazynu.
+            const z = mount === 'stands' ? Math.round(Math.min(range.max, Math.max(range.min, item.z)) * 1000) / 1000 : item.z;
+            set({ mount, ...(mount === 'stands' ? patch : {}) }, z !== item.z ? { z } : {});
+          }}>
+          {BANNER_MOUNTS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+        </select>
+      </label>
+      {spec.mount === 'stands' && (
+        <>
+          <div className="flex gap-4">
+            {(['left', 'right'] as const).map((side) => (
+              <label key={side} className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+                <input type="checkbox" disabled={!canEdit} checked={spec[side]}
+                  onChange={(e) => set({ [side === 'left' ? 'stand_left' : 'stand_right']: e.target.checked ? null : false })} />
+                Statyw z {side === 'left' ? 'lewej' : 'prawej'}
+              </label>
+            ))}
+          </div>
+          {stands > 0 && (
+            <p className="text-xs text-[#e5e4e2]/60">
+              Gravity WB, TLS P 431 {metres(pole)}, przedłużka 50 cm, obejma 35 mm · górna krawędź {metresShort(range.min)}–{metres(range.max)}
+              {support > 0 ? ` · na podwyższeniu ${metres(support)}` : ''}
+            </p>
+          )}
+          {stands > 0 && (pole < P.min - 1e-6 || pole > P.max + 1e-6) && (
+            <p className="text-xs text-amber-300">Sztyca TLS P 431 nie ustawi tej wysokości ({metresShort(P.min)}–{metres(P.max)} nad płytą).</p>
+          )}
+          {missing.length > 0 && (
+            <p className="text-xs text-amber-300">
+              {what.charAt(0).toUpperCase() + what.slice(1)} — poza listą sprzętu{cards ? (ready.length ? '.' : ' (brak karty w magazynie).') : ' (wczytuję magazyn…)'}
+              {ready.length > 0 && canEdit && (
+                <button type="button" className="ml-1 text-[#d3bb73] hover:underline" onClick={() => set(patch)}>Policz z magazynu</button>
+              )}
+            </p>
+          )}
+        </>
+      )}
+      <p className={`text-xs ${bottom < 0 ? 'text-amber-300' : 'text-[#e5e4e2]/60'}`}>
+        {bottom < 0 ? `Dół plakatu leży na podłodze (${Math.round(-bottom * 100)} cm)` : `Dół plakatu na ${metres(bottom)}`}
       </p>
     </div>
   );

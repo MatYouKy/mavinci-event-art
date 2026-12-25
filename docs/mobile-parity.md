@@ -4283,3 +4283,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 
 - CRM (`MirrorBallPanel`) i Mac (`mirrorBallTools`): pole „Łańcuch pod silnikiem [m]” (0–5 m) i „Spód kuli na X m”; bryła, odbicia
   i pliki wizualizatora (cad-service `chain`) z tą samą geometrią ogniw. Mobile: brak edytora wizualizacji — bez zmian.
+
+## u557 — wizualizator: plakaty 2 × 3 m z tunelami na rurki 35 mm
+
+- CRM (`visualizationBanner.ts`, `BannerPanel`) i Mac (`VisualizationBanner.swift`, `bannerTools`): rodzaj `banner` — grafika jak
+  na ekranie (też PDF z drukarni), statywy Gravity WB + TLS P 431 + przedłużka 50 cm + obejma 35 mm albo podwieszony, rząd plakatów
+  ze wspólnymi statywami, łączenie. cad-service: `banner.py`. Mobile: brak edytora wizualizacji — bez zmian.

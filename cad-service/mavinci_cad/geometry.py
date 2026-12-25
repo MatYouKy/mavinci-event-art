@@ -18,7 +18,7 @@ from typing import Callable
 import numpy as np
 import trimesh
 
-from . import attractions, furniture, meyer, people, rollscreen, scenery, structures, tableware
+from . import attractions, banner, furniture, meyer, people, rollscreen, scenery, structures, tableware
 from .arrays import box_matrices, speaker_array
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
 from .scene import Item, Scene, item_matrix, speaker_cabinets
@@ -44,6 +44,7 @@ COLORS: dict[str, RGBA] = {
     "furniture": (0.44, 0.42, 0.39, 1.0),
     "attraction": (0.56, 0.23, 0.27, 1.0),
     "scenery": (0.79, 0.7, 0.46, 1.0),
+    "banner": (0.91, 0.9, 0.87, 1.0),
     "person": (0.69, 0.54, 0.43, 1.0),
     "projection_screen": (0.72, 0.74, 0.76, 1.0),
     "tv": (0.09, 0.09, 0.1, 1.0),
@@ -602,7 +603,7 @@ def expand_scene(scene: Scene) -> tuple[list[Part], Geometry]:
 
 # --- grafika na froncie ---------------------------------------------------------------------
 
-PICTURE_KINDS = ("led_wall", "tv", "prop", "projection_screen")
+PICTURE_KINDS = ("led_wall", "tv", "prop", "projection_screen", "banner")
 PICTURE_CELLS = 120  # kratki na dłuższym boku frontu
 PICTURE_COLORS = 48  # kolory po redukcji (USDZ i 3DS — materiał na kolor)
 PICTURE_GAP = 0.003  # m przed frontem (bez migotania z jego ścianą)
@@ -690,6 +691,10 @@ def _picture_front(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) -
     if item.kind == "projection_screen":
         # Ekran zwijany z sufitu (u475): biała powierzchnia obrazu; zwinięty — bez grafiki.
         return rollscreen.image_rect(rollscreen.check_spec(item.params, item.name), item.z)
+    if item.kind == "banner":
+        # Plakat (u557): cały front tkaniny, ``z`` elementu — górna krawędź.
+        spec = banner.check_spec(item.params, item.name)
+        return 0.0, -spec["width"] / 2, spec["width"] / 2, -spec["height"], 0.0
     if item.kind == "prop" and parts:
         # Gotowy model z szybą (telewizor Sony, u417): szyba w ramce, nie cały przód.
         entry = scene.entry(item)
@@ -1217,6 +1222,34 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         key = geo.register(_key("scenery", *(spec[k] for k in ("piece", "side", "thickness", "color", "accent", "print"))),
                            lambda: scenery.scenery_mesh(spec))
         part(item.name, np.eye(4), key, color=COLORS["scenery"])
+        return out
+    if item.kind == "banner":
+        # Plakat (u557, banner.py): tkanina (grafika na froncie — ``_picture_front``), tunele z rurkami i obejmy; na statywach — płyta
+        # WB 431 B, sztyca TLS P 431 i przedłużka 50 cm w osi sztycy za plakatem (karty ``stand_catalog``, ``stand_pole_catalog``,
+        # ``ext_catalog`` — części z kartą, lista sprzętu w raporcie); ``z`` — górna krawędź, spód statywów na ``stand_base``.
+        spec = banner.check_spec(p, item.name)
+        key = geo.register(_key("banner_fabric", spec["width"], spec["height"]), lambda: banner.fabric_mesh(spec))
+        part(item.name, np.eye(4), key, color=COLORS["banner"], catalog=None)
+        sides = tuple(side for side, _ in banner.stands(spec))
+        key = geo.register(_key("banner", spec["width"], spec["height"], *sides), lambda: banner.banner_mesh(spec, False))
+        part(f"Rurki 35 mm i obejmy — {item.name}"[:120], np.eye(4), key, catalog=None)
+        if sides:
+            base = stand_base()
+            top = structures.stand_top(banner.pole_top(item.z) - base)
+            cards = [p.get(k) if p.get(k) in scene.catalog else None for k in ("stand_catalog", "stand_pole_catalog", "ext_catalog")]
+            names = ["Płyta Gravity WB 431 B", f"Sztyca {structures.STAND_POLES['tls']['label']}", "Przedłużka sztycy 50 cm"]
+            keys = [geo.register(_key("stand_plate"), lambda: structures.stand_mesh(top, "tls", True, False)),
+                    geo.register(_key("stand_pole", top, "tls"), lambda: structures.stand_mesh(top, "tls", False, True)),
+                    geo.register(_key("banner_ext"), banner.extension_mesh)]
+            turn = math.radians(item.rz)
+            for _side, y in banner.stands(spec):
+                wx = item.x + banner.POLE_X * math.cos(turn) - y * math.sin(turn)
+                wy = item.y + banner.POLE_X * math.sin(turn) + y * math.cos(turn)
+                heights = (base, base, item.z - banner.EXT_DROP)
+                for card, label, key, z in zip(cards, names, keys, heights):
+                    out.append(Part(name=scene.catalog[card].label() if card else label, matrix=item_matrix(wx, wy, z, item.rz), geom_key=key,
+                                    mvr_class="SceneObject", color=COLORS["prop"], item=item, layer=item.layer, catalog=card, fixture=None,
+                                    outline="box"))
         return out
     if item.kind == "projection_screen":
         # Ekran zwijany z sufitu (u475, rollscreen.py): kaseta albo maskownica na suficie (``z``), płótno w dół do dolnej krawędzi.

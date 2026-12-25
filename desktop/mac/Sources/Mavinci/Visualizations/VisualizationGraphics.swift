@@ -10,8 +10,10 @@ import UniformTypeIdentifiers
 // zapis przez serwer CRM (`op=graphic`), podgląd w scenie przycięty do proporcji frontu („cover”, bez rozciągania).
 
 enum SceneGraphicFile {
-    /// PNG do wysłania (najdłuższy bok do `maxPixels`, bez przezroczystości); `nil` — plik nie jest obrazem.
+    /// PNG do wysłania (najdłuższy bok do `maxPixels`, bez przezroczystości); `nil` — plik nie jest obrazem. PDF z drukarni (u557,
+    /// plakaty) — pierwsza strona narysowana w `maxPixels`.
     static func preparedPNG(_ url: URL, maxPixels: Int = SceneGraphics.maxPixels) -> Data? {
+        if isPDF(url) { return pdfPicture(url, maxPixels: maxPixels).flatMap(png) }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -20,6 +22,30 @@ enum SceneGraphicFile {
         ]
         guard let picture = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return png(picture)
+    }
+
+    /// Plik PDF (rozszerzenie albo typ pliku).
+    static func isPDF(_ url: URL) -> Bool {
+        url.pathExtension.lowercased() == "pdf" || (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.conforms(to: .pdf) == true
+    }
+
+    /// Pierwsza strona PDF (np. plakat z drukarni 2000 × 3000 mm) jako obraz o dłuższym boku `maxPixels`, na białym tle.
+    static func pdfPicture(_ url: URL, maxPixels: Int) -> CGImage? {
+        guard let document = CGPDFDocument(url as CFURL), let page = document.page(at: 1) else { return nil }
+        let box = page.getBoxRect(.cropBox)
+        guard box.width > 0, box.height > 0 else { return nil }
+        let scale = Double(maxPixels) / Double(Swift.max(box.width, box.height))
+        let width = Swift.max(1, Int((Double(box.width) * scale).rounded())), height = Swift.max(1, Int((Double(box.height) * scale).rounded()))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.interpolationQuality = .high
+        context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        context.translateBy(x: -box.minX, y: -box.minY)
+        context.drawPDFPage(page)
+        return context.makeImage()
     }
 
     /// PNG z obrazu na czarnym tle (bez przezroczystości) — grafika albo klatka wideo; `nil` — pusty obraz.
@@ -384,8 +410,8 @@ extension VisualizationsStore {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.image]
-        panel.message = "Grafika na ekran · obraz (JPG, PNG, HEIC…) · wypełni front, przycięta do jego proporcji"
+        panel.allowedContentTypes = [.image, .pdf]
+        panel.message = "Grafika na ekran albo plakat · obraz (JPG, PNG, HEIC…) albo PDF z drukarni · wypełni front, przycięta do jego proporcji"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await placeGraphic(itemID, url: url) }
     }

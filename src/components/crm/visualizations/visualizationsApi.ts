@@ -82,8 +82,51 @@ export async function buildInBackground(id: string): Promise<BuildState> {
  * Grafika na ekran (LED, telewizor, ścianka): obraz z dysku → PNG z najdłuższym bokiem do `GRAPHIC_MAX_PX` (przezroczystość
  * na czarnym tle — tak wygląda wyłączony ekran) → serwer. Zwraca ścieżkę do `params.image` i podpisany adres podglądu.
  */
-export async function uploadVisualizationGraphic(id: string, file: Blob, maxPx: number): Promise<{ path: string; url: string | null }> {
-  if (!/^image\//.test(file.type)) throw new VisualizationCallError('To nie jest obraz (JPG, PNG, WebP, GIF).', 400, {});
+/** Plik PDF (typ albo rozszerzenie nazwy). */
+export const isPdfFile = (file: Blob) => file.type === 'application/pdf' || (typeof File !== 'undefined' && file instanceof File && /\.pdf$/i.test(file.name));
+
+/**
+ * Obraz z PDF z drukarni (u557 — plakaty: PDF z jednym obrazem JPEG w środku, np. Disco-1.pdf 2000 × 3000 mm): największy obraz JPEG
+ * (strumień `/DCTDecode` zaczynający się od znacznika JPEG) jako plik JPEG; `null` — to nie PDF albo PDF bez obrazu JPEG (np. grafika
+ * wektorowa — trzeba ją zapisać jako JPG albo PNG).
+ */
+export async function pdfPicture(file: Blob): Promise<Blob | null> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const ascii = (text: string) => Array.from(text, (ch) => ch.charCodeAt(0));
+  const find = (pattern: number[], from: number, to = bytes.length) => {
+    for (let i = bytes.indexOf(pattern[0], from); i >= 0 && i <= to - pattern.length; i = bytes.indexOf(pattern[0], i + 1)) {
+      let k = 1;
+      while (k < pattern.length && bytes[i + k] === pattern[k]) k += 1;
+      if (k === pattern.length) return i;
+    }
+    return -1;
+  };
+  if (find(ascii('%PDF-'), 0, Math.min(bytes.length, 1024)) < 0) return null;
+  const dct = ascii('/DCTDecode');
+  const stream = ascii('stream');
+  const end = ascii('endstream');
+  let best: [number, number] | null = null;
+  for (let at = find(dct, 0); at >= 0; at = find(dct, at + dct.length)) {
+    const keyword = find(stream, at);
+    if (keyword < 0) break;
+    let start = keyword + stream.length;
+    if (bytes[start] === 0x0d) start += 1;
+    if (bytes[start] === 0x0a) start += 1;
+    const close = find(end, start);
+    if (close < 0) break;
+    let stop = close;
+    while (stop > start && (bytes[stop - 1] === 0x0a || bytes[stop - 1] === 0x0d)) stop -= 1;
+    if (bytes[start] === 0xff && bytes[start + 1] === 0xd8 && (!best || stop - start > best[1] - best[0])) best = [start, stop];
+    at = close;
+  }
+  return best ? new Blob([bytes.subarray(best[0], best[1])], { type: 'image/jpeg' }) : null;
+}
+
+export async function uploadVisualizationGraphic(id: string, source: Blob, maxPx: number): Promise<{ path: string; url: string | null }> {
+  // PDF z drukarni (u557, plakaty): obraz JPEG z pliku.
+  const file = isPdfFile(source) ? await pdfPicture(source) : source;
+  if (!file) throw new VisualizationCallError('W tym PDF nie ma obrazu JPEG — zapisz grafikę jako JPG albo PNG.', 400, {});
+  if (!/^image\//.test(file.type)) throw new VisualizationCallError('To nie jest obraz (JPG, PNG, WebP, GIF, PDF z drukarni).', 400, {});
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file);

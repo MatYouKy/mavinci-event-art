@@ -1236,3 +1236,34 @@ Układ wzdłuż blatu (`buffetLayout`): ekspres, szklanki, bemary, patery — w 
 - Kod: `moveSelection`, `selectionPlacement`, `selectionPivot`, `liftableCount` (`visualizationGroups.ts`), `SelectionMove`
   (`VisualizationEditor.tsx`) = `SceneGroups.move` / `placement` / `pivot` (`VisualizationGroups.swift`), `moveSelection(dx:dy:dz:)`,
   `selectionPlacement`, `liftableCount` (`VisualizationsStore.swift`), `SelectionMoveTools` (`VisualizationEditorView.swift`). Zapis bez zmian.
+
+## Plakaty 2 × 3 m z tunelami na rurki 35 mm (u557)
+
+- **Paleta** „Scenografia” → „Plakaty 2 × 3 m”: plakat na statywach Gravity, plakat podwieszony, „Rząd 2 / 3 / 4 / 5 plakatów (wspólne
+  statywy)” — rząd w grupie, fronty do sali (jak komplet scenografii), sąsiednie plakaty dzielą statyw na styku (N + 1 statywów).
+- **Grafika** jak na ekranie: przeciągnięcie pliku na plakat, menu „Wgraj grafikę…” albo panel; wypełnia cały front 2 × 3 m (przycięta
+  do proporcji frontu). Przyjmuje też **PDF z drukarni** z jednym obrazem JPEG w środku (np. Disco-1.pdf 2000 × 3000 mm) — CRM wyjmuje
+  obraz z pliku (`pdfPicture` w `visualizationsApi.ts`), Mac rysuje pierwszą stronę (`SceneGraphicFile.pdfPicture`). Wspólny obraz
+  na kilka zaznaczonych plakatów — jak na ekranach (u461).
+- **Bryła** (te same liczby w CRM, na Macu i w plikach wizualizatora): tkanina 1 mm, front w +x, `z` elementu — górna krawędź; tunele
+  u góry i u dołu za tkaniną z wycięciami 5 cm przy krawędziach, w nich rurki Alustage Ø 35 mm na całą szerokość (dolna obciąża plakat).
+  Na statywach: na każdym końcu górnej rurki obejma obrotowa 35 mm (dwie obejmy plecami, szerokość 30 mm, rozstaw osi 64 mm — typowe
+  wymiary, np. Doughty Atom 35 mm; obejma dochodzi do tyłu tkaniny, wystaje 5 mm nad plakat), pod nią przedłużka 50 cm Ø 35 mm z tuleją
+  (karta „Przedłużka do sztycy dystansowej”), sztyca Gravity TLS P 431 i płyta WB 431 B — oś sztycy 88,5 mm za frontem, na krawędzi
+  plakatu. Statyw ustawi górną krawędź od 1,95 do 2,92 m (TLS P 431 1,43–2,40 m nad płytą); plakat 3 m przy najwyżej podniesionych
+  statywach leży dołem 8 cm na podłodze. Nowy plakat: na statywach 2,91 m, podwieszony 3,2 m.
+- **Panel**: format (szerokość, wysokość, 0,5–6 m), „Górna krawędź”, mocowanie, „Statyw z lewej / z prawej” (patrząc na front; bez
+  statywu — wspólny z sąsiednim plakatem), sztyca TLS P 431 i zakres górnej krawędzi (uwaga, gdy sztyca nie ustawi wysokości), dół
+  plakatu („leży na podłodze …”), karty statywu („Policz z magazynu”). Plakaty na scenie — statywy od jej wierzchu (`standSupport`).
+- **Łączenie**: zaznacz dwa plakaty (albo rzędy) i kliknij ikonę łączenia — plakat dosuwa się krawędzią (fronty w linii, górne krawędzie
+  równo), oba na statywach — wspólny statyw na styku. Rozłączenie — „Rozgrupuj” (statyw włącza się w panelu).
+- **Lista sprzętu**: na każdy statyw płyta Gravity WB, sztyca TLS P 431 i przedłużka (karty z magazynu, szukanie „Gravity” i „Przedłużka”).
+  Plakat, rurki i obejmy nie mają kart w magazynie — poza listą. W plikach wizualizatora płyta, sztyca i przedłużka to osobne części
+  z kartą; tkanina z grafiką i „Rurki 35 mm i obejmy” — osobno.
+- **Kod**: `visualizationBanner.ts` (`BANNER`, `bannerOf`, `bannerMeshes`, `bannerStands`, `bannerStandRange`, `bannerPoleLength`,
+  `bannerFootprint`, `bannerRow`, `bannerLink`), rodzaj `banner` w `visualizationScene.ts` (sprawdzenie sceny, `bannerWarehouse`, `cadScene`,
+  `standCardKind` — `ext`), `sceneItemSolids` (tkanina — pierwsza bryła pod grafikę, `standMeshes` pod przedłużkami), `BannerPanel`,
+  `insertBannerRow`, szybkie łączenie w `VisualizationEditor.tsx`; Mac: `VisualizationBanner.swift` (`SceneBanner`), `bannerTools`,
+  `insertBannerRow`, `bannerCardPatch`; cad-service: `banner.py`, rodzaj `banner` (warstwa „Efekty i dodatki”), test `test_banner`.
+  Siatki CRM ↔ wizualizator zgodne co do wierzchołka (5 wariantów).
+

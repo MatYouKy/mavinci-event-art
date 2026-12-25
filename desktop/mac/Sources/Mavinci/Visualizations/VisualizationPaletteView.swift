@@ -237,6 +237,20 @@ struct VisualizationPaletteView: View {
                         }
                     }
                     branches.append(PaletteBranch(id: "scenery:gatsby", label: "Gatsby (Art Deco)", leaves: leaves))
+                } else if kind == .banner {
+                    // Plakaty (u557, jak w CRM): 2 × 3 m z tunelami na rurki 35 mm — na statywach Gravity, podwieszony, rząd ze wspólnymi
+                    // statywami.
+                    var leaves = [
+                        PaletteLeaf(id: "banner:stands", label: "Plakat na statywach Gravity", color: kind.color,
+                                    choice: VisualizationPaletteChoice(kind: .banner, preset: "stands")),
+                        PaletteLeaf(id: "banner:hanging", label: "Plakat podwieszony", color: kind.color,
+                                    choice: VisualizationPaletteChoice(kind: .banner, preset: "hanging")),
+                    ]
+                    for n in SceneBanner.rows {
+                        leaves.append(PaletteLeaf(id: "banner:row:\(n)", label: "Rząd \(n) plakatów (wspólne statywy)", color: kind.color,
+                                                  choice: VisualizationPaletteChoice(kind: .banner, preset: "row:\(n)")))
+                    }
+                    branches.append(PaletteBranch(id: "banner", label: "Plakaty 2 × 3 m", leaves: leaves))
                 } else if kind == .decor {
                     for preset in DecorPreset.all {
                         loose.append(PaletteLeaf(id: "decor:\(preset.id)", label: preset.label, color: Color(nsColor: NSColor(hex: preset.color) ?? .gray),

@@ -2307,6 +2307,67 @@ def test_gravity_stand():
     assert np.allclose(stands[0].matrix[:3, 3], (2, 1, 0)) and np.allclose(stands[1].matrix[:3, 3], (6, 1, 0))
 
 
+def test_banner():
+    """Plakat (u557, jak ``bannerMeshes`` w CRM): tkanina 2 × 3 m z górną krawędzią na ``z``, tunele z rurkami 35 mm, na statywach — płyta
+    WB 431 B, sztyca TLS P 431 i przedłużka 50 cm w osi sztycy 88,5 mm za frontem, obejma na wierzchu przedłużki; wspólny statyw — bez
+    statywu z jednej strony; podwieszony — bez statywów; grafika na całym froncie; zły format i mocowanie — błąd."""
+    from mavinci_cad import banner
+    from mavinci_cad.geometry import _picture_front
+
+    lo, hi = banner.stand_range()
+    assert (lo, hi) == pytest.approx((1.9485, 2.9185), abs=1e-9)
+    assert banner.pole_top(hi) - structures_plate_top() == pytest.approx(2.4, abs=1e-9)
+    scene = Scene(name="plakaty", catalog={
+        "wb": CatalogEntry(key="wb", name="Gravity WB Podstawa do sztyc Gwint m20", brand="Gravity", model="Gravity WB",
+                           size_m={"w": 0.563, "d": 0.563, "h": 0.015}),
+        "tls": CatalogEntry(key="tls", name="SZTYCA Drążek dystansowy 240cm", brand="Gravity", model="GTLSP431", size_m={"w": 0.04, "d": 0.04, "h": 2.4}),
+        "ext": CatalogEntry(key="ext", name="Przedłużka do sztycy dystansowej", brand="Custom", model="Custom", size_m={"w": 0.035, "d": 0.035, "h": 0.5}),
+    })
+    cards = {"stand_catalog": "wb", "stand_pole_catalog": "tls", "ext_catalog": "ext"}
+    scene.add(Item("banner", "Plakat 1", x=0.0, y=0.0, z=2.91, params={"width": 2.0, "height": 3.0, "mount": "stands", **cards}))
+    scene.add(Item("banner", "Plakat 2", x=0.0, y=2.0, z=2.91, params={"width": 2.0, "height": 3.0, "mount": "stands", "stand_left": False, **cards}))
+    scene.add(Item("banner", "Podwieszony", x=4.0, y=0.0, z=3.2, params={"width": 2.0, "height": 3.0, "mount": "hanging"}))
+    parts, geo = expand_scene(scene)
+    by_item: dict[str, list] = {}
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        by_item.setdefault(part.item.name, []).append((part, mesh.bounds))
+    fabric = by_item["Plakat 1"][0][1]
+    assert (float(fabric[0][2]), float(fabric[1][2])) == pytest.approx((2.91 - 3.0, 2.91), abs=1e-9)
+    assert (float(fabric[0][1]), float(fabric[1][1])) == pytest.approx((-1.0, 1.0), abs=1e-9)
+    assert float(fabric[1][0]) == pytest.approx(0.0, abs=1e-9)
+    counted = [p.catalog for name in ("Plakat 1", "Plakat 2") for p, _ in by_item[name] if p.catalog]
+    assert counted.count("wb") == 3 and counted.count("tls") == 3 and counted.count("ext") == 3
+    assert not [p for p, _ in by_item["Podwieszony"] if p.catalog]
+    # Sztyca TLS do spodu przedłużki, przedłużka do obejmy; oś 88,5 mm za frontem, na krawędziach plakatu.
+    pole = [b for p, b in by_item["Plakat 1"] if p.catalog == "tls"]
+    ext = [b for p, b in by_item["Plakat 1"] if p.catalog == "ext"]
+    assert [float(b[1][2]) for b in pole] == pytest.approx([banner.pole_top(2.91)] * 2, abs=1e-6)
+    assert [float(b[1][2]) for b in ext] == pytest.approx([2.91 - banner.EXT_DROP] * 2, abs=1e-6)
+    assert sorted(float((b[0][1] + b[1][1]) / 2) for b in ext) == pytest.approx([-1.0, 1.0], abs=1e-6)
+    assert float((ext[0][0][0] + ext[0][1][0]) / 2) == pytest.approx(banner.POLE_X, abs=1e-6)
+    # Wspólny statyw: drugi plakat bez statywu z lewej (−y, przy pierwszym), obejma 5 mm nad górną krawędzią.
+    second = [b for p, b in by_item["Plakat 2"] if p.catalog == "ext"]
+    assert len(second) == 1 and float((second[0][0][1] + second[0][1][1]) / 2) == pytest.approx(3.0, abs=1e-6)
+    hardware = by_item["Plakat 1"][1][1]
+    assert float(hardware[1][2]) == pytest.approx(2.915, abs=1e-6)
+    assert _picture_front(scene, scene.items[0], geo, []) == pytest.approx((0.0, -1.0, 1.0, -3.0, 0.0))
+    # Części jak w CRM: przedłużki w siatce plakatu = osobne części przedłużek.
+    spec = banner.check_spec({"width": 2.0, "height": 3.0})
+    whole = sum(len(p) for _, p, _ in banner.banner_parts(spec))
+    split = sum(len(p) for _, p, _ in banner.banner_parts(spec, False)) + 2 * sum(len(p) for _, p, _ in banner.extension_parts())
+    assert whole == split
+    for bad in ({"width": 9.0}, {"mount": "truss"}, {"stand_left": "nie"}):
+        with pytest.raises(ValueError):
+            banner.check_spec(bad)
+
+
+def structures_plate_top() -> float:
+    from mavinci_cad.structures import GRAVITY_PLATE_TOP
+    return GRAVITY_PLATE_TOP
+
+
 def test_stand_shared_plate():
     """Dwie lampy na jednej płycie Gravity (u529, jak w CRM): przednia na Athletic SAT-3 w środkowym gnieździe, tylna na TLS P 431
     w gnieździe 21 cm za nią — bez własnej płyty (``stand_plate: false``); płyta i sztyce osobno, z kartami; zła sztyca — błąd."""

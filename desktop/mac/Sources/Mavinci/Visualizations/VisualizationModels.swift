@@ -28,7 +28,8 @@ enum SceneParam: Codable, Equatable, Hashable {
 
 enum SceneKind: String, Codable, CaseIterable, Identifiable {
     case stage, stairs, led_wall, tv, truss, lift, fixture, speaker, dj_booth, table_round, table_rect, buffet, seating, furniture, dance_floor,
-         person, decor, composition, stanchion, prop, attraction, scenery, column, window, door, speaker_line, audience, mirror_ball, projection_screen
+         person, decor, composition, stanchion, prop, attraction, scenery, banner, column, window, door, speaker_line, audience, mirror_ball,
+         projection_screen
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -67,6 +68,8 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .attraction: return "Atrakcja"
         // Scenografia (u523, `VisualizationScenery.swift`): płyty z projektu 2D — Gatsby: boki B1, B2, B3 i góra nad ekranem.
         case .scenery: return "Scenografia"
+        // Plakat (u557, `VisualizationBanner.swift`): wydruk 2 × 3 m z tunelami na rurki 35 mm, grafika jak na ekranie.
+        case .banner: return "Plakat"
         }
     }
     /// Rodzaj sprzętu z katalogu; `nil` — element bez sprzętu (stoły, parkiet, dekoracje, sala); `.prop` — dowolny sprzęt.
@@ -75,7 +78,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         // Kula lustrzana (u452), słupki z kordonem (u454), telewizor (u460): karta z wyszukiwania w magazynie albo bez karty — jak
         // elementy bez sprzętu.
         case .table_round, .table_rect, .buffet, .seating, .dance_floor, .decor, .composition, .column, .window, .door, .speaker_line, .audience,
-             .mirror_ball, .stanchion, .tv, .furniture, .person, .projection_screen, .attraction, .scenery: return nil
+             .mirror_ball, .stanchion, .tv, .furniture, .person, .projection_screen, .attraction, .scenery, .banner: return nil
         default: return self
         }
     }
@@ -90,7 +93,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .table_round, .table_rect, .buffet, .seating, .furniture: return .meble
         case .decor, .composition, .stanchion, .prop: return .dekoracje
         case .attraction: return .atrakcje
-        case .scenery: return .scenografia
+        case .scenery, .banner: return .scenografia
         case .column, .window, .door: return .sala
         }
     }
@@ -149,6 +152,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .person: return Color(red: 0.69, green: 0.54, blue: 0.43)
         case .attraction: return Color(red: 0.56, green: 0.23, blue: 0.27)
         case .scenery: return Color(red: 0.79, green: 0.7, blue: 0.46)
+        case .banner: return Color(red: 0.69, green: 0.34, blue: 0.61)
         }
     }
     var symbol: String {
@@ -182,6 +186,7 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .person: return "figure.stand"
         case .attraction: return "die.face.5"
         case .scenery: return "theatermasks"
+        case .banner: return "photo.artframe"
         }
     }
 }
@@ -327,6 +332,11 @@ extension SceneKind {
                   max: Double(SceneStructures.Stanchion.countRange.upperBound), step: 1, unit: nil),
             .init(key: "spacing", label: "Rozstaw słupków", min: SceneStructures.Stanchion.spacingRange.lowerBound,
                   max: SceneStructures.Stanchion.spacingRange.upperBound, step: 0.05, unit: "m"),
+        ]
+        // Plakat (u557): format wydruku (domyślnie 2 × 3 m).
+        case .banner: return [
+            .init(key: "width", label: "Szerokość plakatu", min: SceneBanner.sizeRange.lowerBound, max: SceneBanner.sizeRange.upperBound, step: 0.05, unit: "m"),
+            .init(key: "height", label: "Wysokość plakatu", min: SceneBanner.sizeRange.lowerBound, max: SceneBanner.sizeRange.upperBound, step: 0.05, unit: "m"),
         ]
         default: return []
         }
@@ -1688,7 +1698,7 @@ struct SceneFloor: Codable, Equatable {
 /// Grafika na froncie elementu (u398, jak `GRAPHIC_*` i `itemGraphic` w CRM): ekran LED, telewizor (u460 — na szybie), inny sprzęt
 /// (monitor), ścianka. Plik PNG w magazynie wizualizacji (`<id>/grafika/<skrót>.png`), w scenie `params["image"]` — ścieżka bez id.
 enum SceneGraphics {
-    static let kinds: Set<SceneKind> = [.led_wall, .tv, .prop, .decor, .projection_screen]
+    static let kinds: Set<SceneKind> = [.led_wall, .tv, .prop, .decor, .projection_screen, .banner]
     /// Największy bok grafiki po przygotowaniu [px] i największy plik przyjmowany przez serwer.
     static let maxPixels = 1920
     static let maxBytes = 12 * 1024 * 1024
@@ -2736,6 +2746,10 @@ enum SceneGeometry {
             // Scenografia (u523): płyta z nadrukiem.
             let f = SceneScenery.footprint(SceneScenery.of(item))
             x0 = f.x0; x1 = f.x1; y0 = f.y0; y1 = f.y1
+        case .banner:
+            // Plakat (u557): tkanina z tunelami, z płytami statywów.
+            let f = SceneBanner.footprint(SceneBanner.of(item))
+            x0 = f.x0; x1 = f.x1; y0 = f.y0; y1 = f.y1
         case .person:
             // Postać (u472): obrys postaci z instrumentem (z brył).
             let b = ScenePeople.bounds(ScenePeople.of(item))
@@ -2872,6 +2886,8 @@ enum SceneGeometry {
         case .furniture: return item.z + SceneFurniture.of(item, entry).h
         case .attraction: return item.z + SceneAttractions.top(SceneAttractions.of(item, entry))
         case .scenery: return item.z + SceneScenery.top(SceneScenery.of(item))
+        // Plakat (u557): wysokość elementu to górna krawędź (obejma na statywie wystaje 5 mm).
+        case .banner: return item.z + SceneBanner.topExtra(SceneBanner.of(item))
         case .person: return item.z + ScenePeople.bounds(ScenePeople.of(item)).top
         case .tv: return item.z + SceneStructures.Tv.top(SceneStructures.Tv.of(item, entry))
         case .projection_screen: return item.z
@@ -3106,6 +3122,14 @@ enum SceneGeometry {
             params["side"] = .text(chosen.side.rawValue)
             z = chosen.piece == .top ? SceneScenery.topZ : 0
             name = SceneScenery.label(chosen.piece, chosen.side)
+        case .banner:
+            // Plakat (u557): 2 × 3 m, mocowanie z wpisu palety; górna krawędź — na najdłuższej sztycy statywu albo 3,2 m podwieszony.
+            let mount = SceneBanner.preset(preset) ?? .stands
+            params["width"] = .number(SceneBanner.width)
+            params["height"] = .number(SceneBanner.height)
+            params["mount"] = .text(mount.rawValue)
+            z = mount == .stands ? SceneBanner.topStands : SceneBanner.topHanging
+            name = "Plakat"
         case .person:
             // Postać (u472): rola z wpisu palety (`rola` albo `rola:female` — kobieta, u476); wzrost i kolory — domyślne (w ustawieniach).
             let key = preset?.split(separator: ":", omittingEmptySubsequences: false).map(String.init) ?? []
@@ -3215,6 +3239,8 @@ enum SceneGeometry {
             for card in SceneAttractions.cards(item) { counts[card, default: 0] += 1 }
             // Statyw pod urządzeniem (u529): płyta (raz na płytę — drugie urządzenie stoi na płycie pierwszego) i sztyca.
             for card in SceneStand.warehouse(item, items) { counts[card, default: 0] += 1 }
+            // Statywy plakatu (u557): płyta, sztyca i przedłużka na każdy statyw.
+            for card in SceneBanner.warehouse(item) { counts[card, default: 0] += 1 }
             guard let id = item.equipmentId else { continue }
             // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
             // Kratownica pozioma (u535): odcinki różnej długości (bez nich — `count` sztuk karty).
@@ -3281,6 +3307,12 @@ extension SceneGeometry {
     /// z dekoracji, stół, bufet) — statyw stoi na jego wierzchu (`surfaceTop`), a nie przebija go od podłogi; 0 — podłoga (także gdy
     /// wierzch nie jest co najmniej 10 cm pod spodem urządzenia). Argument `support` w `solids`.
     static func standSupport(_ item: SceneItem, _ items: [SceneItem]) -> Double {
+        // Plakat na statywach (u557): płyty na podwyższeniu pod środkiem plakatu, gdy jest niżej niż sztyca.
+        if item.kind == .banner {
+            guard !SceneBanner.stands(SceneBanner.of(item)).isEmpty else { return 0 }
+            let top = surfaceTop(item.x, item.y, items: items, except: item.id)
+            return top > 0 && top < item.z - 1 ? top : 0
+        }
         let onStand = (item.kind == .fixture && item.params["mount"]?.string == "stand")
             || (item.kind == .speaker && item.params["stack"]?.string == "stand")
         guard onStand else { return 0 }
@@ -3600,6 +3632,16 @@ extension SceneGeometry {
         case .scenery:
             // Scenografia (u523): płyta z obrysu z nadrukiem; spód na wysokości elementu.
             parts(SceneScenery.meshes(SceneScenery.of(item)), 0, 0, item.z)
+        case .banner:
+            // Plakat (u557, jak w CRM): tkanina — pierwsza bryła, grafika na jej froncie (`screen`); tunele z rurkami, obejmy i przedłużki
+            // od górnej krawędzi; pod przedłużkami statywy Gravity (płyta WB 431 B, sztyca TLS P 431) od podłogi albo podwyższenia.
+            let spec = SceneBanner.of(item)
+            let t = SceneBanner.fabric
+            add(.box, -t / 2, 0, item.z - spec.height / 2, t, spec.width, spec.height, NSColor(hex: SceneBanner.frontColor))
+            parts(SceneBanner.meshes(spec), 0, 0, item.z, attached: true)
+            for stand in SceneBanner.stands(spec) {
+                parts(SceneStructures.stand(top: SceneBanner.poleTop(item.z) - support, pole: "tls"), SceneBanner.poleX, stand.y, support, attached: true)
+            }
         case .person:
             // Postać (u472): postać z instrumentem; stopy na wysokości elementu.
             parts(ScenePeople.meshes(ScenePeople.of(item)), 0, 0, item.z)
