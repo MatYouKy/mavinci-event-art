@@ -2769,6 +2769,12 @@ enum SceneGeometry {
             // Bawiący się goście (u559): parkiet.
             let f = SceneDancers.footprint(SceneDancers.of(item))
             x0 = f.x0; x1 = f.x1; y0 = f.y0; y1 = f.y1
+        case .dj_booth:
+            // Stół Gravity FDJT 01 (u560): blat, półka na laptopa za szyną, gramofony za bokami blatu.
+            if SceneStructures.djBoothLook(entry) == "gravity" {
+                let b = SceneDjDesk.bounds(SceneDjDesk.of(item))
+                x0 = b.x0; x1 = b.x1; y0 = b.y0; y1 = b.y1
+            }
         case .table_rect:
             let chairs = item.number("sides", 2) > 0 && item.number("seats_per_side", 0) > 0 ? chairZone : 0
             let half = item.number("length", 1.8) / 2
@@ -2905,6 +2911,8 @@ enum SceneGeometry {
         case .banner: return item.z + SceneBanner.topExtra(SceneBanner.of(item))
         case .person: return item.z + ScenePeople.bounds(ScenePeople.of(item)).top
         case .dancers: return item.z + SceneDancers.top(SceneDancers.of(item))
+        // Stół Gravity FDJT 01 (u560): blat z półkami, urządzeniami i laptopem (wysokość blatu z ustawień, nie z karty).
+        case .dj_booth: return item.z + (SceneStructures.djBoothLook(entry) == "gravity" ? SceneDjDesk.top(SceneDjDesk.of(item)) : size.h)
         case .tv: return item.z + SceneStructures.Tv.top(SceneStructures.Tv.of(item, entry))
         case .projection_screen: return item.z
         default: return item.z + size.h
@@ -3265,6 +3273,8 @@ enum SceneGeometry {
             for card in SceneBanner.warehouse(item) { counts[card, default: 0] += 1 }
             // Spadająca gwiazda (u558): cały dekor albo gwiazda, ogon i dwie podstawy.
             for card in SceneFallingStar.warehouse(item) { counts[card, default: 0] += 1 }
+            // Stół Gravity FDJT 01 (u560): kontroler albo mikser i dwa gramofony na blacie.
+            for card in SceneDjDesk.warehouse(item) { counts[card, default: 0] += 1 }
             guard let id = item.equipmentId else { continue }
             // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno.
             // Kratownica pozioma (u535): odcinki różnej długości (bez nich — `count` sztuk karty).
@@ -3605,6 +3615,12 @@ extension SceneGeometry {
             if SceneStructures.djBoothLook(entry) == "one-leg" {
                 parts(SceneStructures.djBooth(w: size.w, d: size.d, h: size.h), 0, 0, item.z) { part in
                     SceneStructures.djBoothPlexi(part) ? SceneStructures.DJBooth.plexiOpacity : 1
+                }
+            } else if SceneStructures.djBoothLook(entry) == "gravity" {
+                // Stół Gravity FDJT 01 (u560): stół z półkami (część główna), laptop i urządzenia na blacie.
+                let spec = SceneDjDesk.of(item)
+                for part in SceneDjDesk.parts(spec) {
+                    parts(SceneDjDesk.meshes(spec, part), 0, 0, item.z + SceneDjDesk.partZ(spec, part), attached: part != .desk)
                 }
             } else {
                 add(.box, 0, 0, item.z + size.h / 2, size.d, size.w, size.h)

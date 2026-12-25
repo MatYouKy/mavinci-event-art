@@ -1238,6 +1238,10 @@ struct VisualizationItemPanel: View {
                 if item.kind == .dancers {
                     dancersTools
                 }
+                if item.kind == .dj_booth, SceneStructures.djBoothLook(entry?.catalog) == "gravity" {
+                    djDeskTools
+                        .task(id: item.id) { await store.loadGearCards() }
+                }
                 if item.kind == .projection_screen {
                     rollScreenTools
                 }
@@ -2093,6 +2097,67 @@ struct VisualizationItemPanel: View {
                     .font(.caption).foregroundStyle(.orange)
             }
         }
+    }
+
+    /// Stół Gravity FDJT 01 (u560, jak `DjDeskPanel` w CRM): urządzenia na blacie, wysokość blatu i półek, laptop, karty urządzeń
+    /// z magazynu na liście sprzętu; brakujące — z magazynu jednym kliknięciem.
+    @ViewBuilder private var djDeskTools: some View {
+        let D = SceneDjDesk.self
+        let spec = D.of(item)
+        let ids = D.warehouse(item)
+        let counted: String = ids.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            .map { id in "\(store.catalog[id]?.catalog.name.trimmingCharacters(in: .whitespaces) ?? "sprzęt z magazynu") × \(ids.filter { $0 == id }.count)" }
+            .joined(separator: ", ")
+        let missing: [String] = D.missing(item)
+        let patch: [String: String] = D.cardPatch(item.params, store.gearCards, spec.gear)
+        let overhang = (D.turntablesWidth - D.w) / 2
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Na blacie", selection: Binding(get: { spec.gear }, set: { gear in
+                store.update(item.id) { $0.params = D.change($0.params, store.gearCards, gear) }
+            })) {
+                ForEach(D.Gear.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(!store.canEdit)
+            HStack(spacing: 8) {
+                djDeskNumber("Wysokość blatu [cm]", spec.height, "height", D.height.def, D.height.min, D.height.max)
+                djDeskNumber("Półki nad blatem [cm]", spec.trays, "trays", D.trays.def, D.trays.min, D.trays.max)
+            }
+            Toggle("Laptop na półce", isOn: Binding(get: { spec.laptop }, set: { on in
+                store.update(item.id) { $0.params["laptop"] = on ? nil : .flag(false) }
+            }))
+            .disabled(!store.canEdit)
+            if spec.gear == .turntables && overhang > 0 {
+                Text("Gramofony wystają po \(dancersNumber(overhang * 100, 1)) cm za boki blatu.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !counted.isEmpty {
+                Text("Na liście sprzętu: \(counted)")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !missing.isEmpty {
+                let what: String = missing.joined(separator: ", ")
+                let state: String = store.gearCards == nil ? " (wczytuję magazyn…)" : patch.isEmpty ? " (brak karty w magazynie)." : "."
+                HStack(spacing: 6) {
+                    Text(what.prefix(1).uppercased() + String(what.dropFirst()) + " — poza listą sprzętu" + state)
+                        .font(.caption).foregroundStyle(.orange)
+                    if !patch.isEmpty && store.canEdit {
+                        Button("Policz z magazynu") {
+                            store.update(item.id) { for (key, value) in patch { $0.params[key] = .text(value) } }
+                        }
+                        .buttonStyle(.link).font(.caption)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Wysokość stołu Gravity w centymetrach (u560): w zakresie producenta, wartość domyślna — bez parametru.
+    private func djDeskNumber(_ title: String, _ value: Double, _ key: String, _ fallback: Double, _ lo: Double, _ hi: Double) -> some View {
+        field(title, Binding(get: { (value * 1000).rounded() / 10 }, set: { v in
+            guard v.isFinite else { return }
+            let m = Swift.min(hi, Swift.max(lo, (v * 10).rounded() / 1000))
+            store.update(item.id) { $0.params[key] = abs(m - fallback) < 1e-9 ? nil : .number(m) }
+        }), step: 0.5)
     }
 
     /// Udział w procentach (u559): wartość domyślna — bez parametru.

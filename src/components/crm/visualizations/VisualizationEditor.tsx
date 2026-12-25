@@ -110,6 +110,10 @@ import {
   FALLING_STAR_CARD_KEYS, FALLING_STAR_PIECE, FALLING_STAR_SEARCH, fallingStarCardPatch, fallingStarCardsOf, type FallingStarCards,
 } from '@/lib/CRM/visualizations/visualizationFallingStar';
 import {
+  DJ_GEARS, DJ_GEAR_SEARCH, GRAVITY_DESK, djDeskFromCard, djDeskOf, djGearCardPatch, djGearCardsOf, djGearChange, djGearMissing,
+  djGearWarehouse, djTurntablesWidth, type DjGear, type DjGearCards,
+} from '@/lib/CRM/visualizations/visualizationDjDesk';
+import {
   BANNER_MOUNTS, bannerLink, bannerOf, bannerPoleLength, bannerRow, bannerRowPreset, bannerStandRange, bannerStands, type BannerMount,
 } from '@/lib/CRM/visualizations/visualizationBanner';
 import {
@@ -120,7 +124,7 @@ import {
   STAND_POLES, STAND_POLE_KINDS, STAND_SOCKETS, type StandPole, barUprightHeight, fixtureKind, fixtureMount, MATRIX_WALL, matrixWallOf,
   isMirrorBallCard, isStanchionCard, mirrorBallChainOf, mirrorBallHeight, stanchionOf, towerSegmentKey,
   type TrussBase, TV, TV_MOUNTS, TV_STANDS, TV_STAND_KEYS, isTvCard, isTvStandCard, tvCardInches, tvStandModel, tvStandRange, type TvMount,
-  type TvStandKey,
+  type TvStandKey, djBoothLook,
 } from '@/lib/CRM/visualizations/visualizationStructures';
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
@@ -244,6 +248,10 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
   const [starCards, setStarCards] = useState<FallingStarCards | null>(null);
   const starCardsRef = useRef<FallingStarCards | null>(null);
   const starCardsLoad = useRef<Promise<FallingStarCards> | null>(null);
+  /** Karty urządzeń na stole Gravity z magazynu (u560): kontroler, mikser, gramofon; `null` — jeszcze nie wczytane. */
+  const [gearCards, setGearCards] = useState<DjGearCards | null>(null);
+  const gearCardsRef = useRef<DjGearCards | null>(null);
+  const gearCardsLoad = useRef<Promise<DjGearCards> | null>(null);
   const [tablesOpen, setTablesOpen] = useState(false);
   const [venueOpen, setVenueOpen] = useState(false);
   /** Tryb edytora („Sala” / „Aranżacja”); pierwsze wczytanie: pusta scena — „Sala”. */
@@ -1264,6 +1272,27 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
     return starCardsLoad.current;
   }, []);
+  /** Karty urządzeń na stole Gravity FDJT 01 (u560): DDJ-FLX10, DJM-900, RP-8000 MK2 (do listy sprzętu). */
+  const loadGearCards = useCallback((): Promise<DjGearCards> => {
+    if (!gearCardsLoad.current) {
+      gearCardsLoad.current = Promise.all(DJ_GEAR_SEARCH.map((q) => visualizationGet('equipment', { q, all: '1' }))).then((replies) => {
+        const found = djGearCardsOf(replies.flatMap((data) => (data.items || []) as SceneCatalogItem[]));
+        const cards = Object.values(found).filter((e): e is SceneCatalogItem => !!e);
+        setCatalog((current) => {
+          const next = { ...current };
+          for (const entry of cards) if (!next[entry.equipmentId]) next[entry.equipmentId] = entry;
+          return next;
+        });
+        gearCardsRef.current = found;
+        setGearCards(found);
+        return found;
+      }).catch((): DjGearCards => {
+        gearCardsLoad.current = null;
+        return {};
+      });
+    }
+    return gearCardsLoad.current;
+  }, []);
   /** Karty atrakcji (u477): stół według rodzaju, koło ruletki, fotolustro, ścianka, lampa i czasza (także bez wymiarów). */
   const loadAttractionCards = useCallback((): Promise<AttractionCards> => {
     if (!attractionCardsLoad.current) {
@@ -1739,6 +1768,12 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
       void loadStarCards().then(() => add(chosen, entry, preset, at, true));
       return;
     }
+    // Stół Gravity FDJT 01 (u560): najpierw karty urządzeń z magazynu — kontroler, mikser, gramofony (do listy sprzętu).
+    const gravityDesk = kind === 'dj_booth' && !!entry && djBoothLook(entry.catalog) === 'gravity';
+    if (gravityDesk && !standsReady && !gearCardsRef.current) {
+      void loadGearCards().then(() => add(chosen, entry, preset, at, true));
+      return;
+    }
     // Atrakcje (u477): najpierw karty z magazynu — stół według rodzaju z palety, koło, lampa i czasza (do listy sprzętu).
     if (kind === 'attraction' && !standsReady && !attractionCardsRef.current) {
       void loadAttractionCards().then(() => add(chosen, entry, preset, at, true));
@@ -1773,6 +1808,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     }
     if (kind === 'banner' && bannerStands(bannerOf(item)).length) Object.assign(item.params, bannerCardPatch(item.params, standCardsRef.current));
     if (kind === 'scenery' && item.params.piece === FALLING_STAR_PIECE) Object.assign(item.params, fallingStarCardPatch(item.params, starCardsRef.current));
+    if (gravityDesk) Object.assign(item.params, djGearCardPatch(item.params, gearCardsRef.current, djDeskOf(item).gear));
     // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze — karty z magazynu do listy sprzętu.
     if (kind === 'attraction') {
       const extra = attractionCardsRef.current;
@@ -1828,8 +1864,17 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
           // Meble i parawany (u471): rodzaj i wygląd z nowej karty, wymiary z karty (bez własnych).
           : replaced?.kind === 'furniture' ? furnitureFromCard(replaced.params, entry.catalog)
             // Atrakcje (u477): rodzaj z nowej karty (inny rodzaj — bez jego ustawień), wymiary z karty.
-            : replaced?.kind === 'attraction' ? attractionFromCard(replaced.params, entry.catalog) : null;
+            : replaced?.kind === 'attraction' ? attractionFromCard(replaced.params, entry.catalog)
+              // Stół Gravity FDJT 01 (u560): karty urządzeń z magazynu; inne stanowisko — bez ustawień stołu.
+              : replaced?.kind === 'dj_booth' ? djDeskFromCard(replaced.params, entry.catalog, gearCardsRef.current) : null;
       update(picker.replace, { equipmentId: entry.equipmentId, name: entry.catalog.name, ...(params ? { params } : {}) });
+      if (replaced?.kind === 'dj_booth' && djBoothLook(entry.catalog) === 'gravity' && !gearCardsRef.current) {
+        const id = picker.replace;
+        void loadGearCards().then((cards) => {
+          const now = latest.current.find((i) => i.id === id);
+          if (now && now.equipmentId === entry.equipmentId) update(id, { params: djDeskFromCard(now.params, entry.catalog, cards) });
+        });
+      }
     } else {
       add(picker.kind, entry);
     }
@@ -2198,7 +2243,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         onEditDecor={decor ? () => setComposer({ itemId: item.id }) : null}
         onDecorTables={item.decor ? () => placeOnTables(item.decor!, item.name, typeof item.params.library === 'string' ? item.params.library : null) : null}
         tableWare={tableWare} towerParts={towerParts} tvStands={tvStands} attractionCards={attractionCards} nameOf={(equipmentId) => allCatalog[equipmentId]?.catalog.name.trim() ?? null}
-        standCards={standCards} stand={standFor(item)} starCards={starCards} onStarCards={loadStarCards}
+        standCards={standCards} stand={standFor(item)} starCards={starCards} onStarCards={loadStarCards} gearCards={gearCards} onGearCards={loadGearCards}
         onWare={(entry) => setCatalog((current) => ({ ...current, [entry.equipmentId]: entry }))}
         onDressTables={table ? () => dressAllTables(item) : null}
         onFitFloor={item.kind === 'dancers' ? fitDancers(item) : null}
@@ -3117,10 +3162,14 @@ function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, onFitFloor, surface, dmx,
   lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, attractionCards, onLock, onLive, standCards, stand, starCards, onStarCards,
+  gearCards, onGearCards,
 }: {
   /** Karty spadającej gwiazdy z magazynu (u558); `null` — jeszcze nie wczytane (`onStarCards` — wczytaj). */
   starCards: FallingStarCards | null;
   onStarCards: () => Promise<FallingStarCards>;
+  /** Karty urządzeń na stole Gravity z magazynu (u560); `null` — jeszcze nie wczytane (`onGearCards` — wczytaj). */
+  gearCards: DjGearCards | null;
+  onGearCards: () => Promise<DjGearCards>;
   /** Karty statywu z magazynu (u529): płyta Gravity WB i sztyce; `null` — jeszcze się wczytują. */
   standCards: StandCards | null;
   /** Statyw pod urządzeniem (u529, `FixtureStandPanel`); `null` — urządzenie nie stoi na statywie. */
@@ -3310,6 +3359,9 @@ function ItemPanel({
       {item.kind === 'banner' && <BannerPanel item={item} cards={standCards} support={support} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'person' && <PersonPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {item.kind === 'dancers' && <DancersPanel item={item} canEdit={canEdit} onChange={onChange} onFitFloor={onFitFloor} />}
+      {item.kind === 'dj_booth' && djBoothLook(entry?.catalog) === 'gravity' && (
+        <DjDeskPanel item={item} canEdit={canEdit} onChange={onChange} cards={gearCards} onCards={onGearCards} nameOf={nameOf} />
+      )}
       {item.kind === 'projection_screen' && <RollScreenPanel item={item} canEdit={canEdit} onChange={onChange} />}
       {(item.kind === 'table_round' || item.kind === 'table_rect' || item.kind === 'seating') && (
         <TableDressingPanel item={item} canEdit={canEdit} onChange={onChange} ware={tableWare} owned={owned} nameOf={nameOf} onWare={onWare}
@@ -5399,6 +5451,67 @@ function DancersPanel({ item, canEdit, onChange, onFitFloor }: {
         <p className="text-xs text-amber-300">Nie mieści się {layout.overflow} z {spec.count} osób — parkiet za mały.</p>
       ) : layout.comfort === 0 && (
         <p className="text-xs text-amber-300">Bardzo ciasno — bez przestrzeni osobistej.</p>
+      )}
+    </div>
+  );
+}
+
+/** Stół Gravity FDJT 01 (u560): urządzenia na blacie, wysokość blatu i półek, laptop; karty urządzeń z magazynu. */
+function DjDeskPanel({ item, canEdit, onChange, cards, onCards, nameOf }: {
+  item: SceneItem; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void; cards: DjGearCards | null;
+  onCards: () => Promise<DjGearCards>; nameOf: (equipmentId: string) => string | null;
+}) {
+  const spec = djDeskOf(item);
+  const G = GRAVITY_DESK;
+  // Karty urządzeń z magazynu (do „Policz z magazynu” przy stole bez kart, np. z kopii).
+  useEffect(() => {
+    if (!cards) void onCards();
+  }, [cards, onCards]);
+  const set = (patch: Record<string, SceneParamValue | null>) => {
+    const params = { ...item.params };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete params[key];
+      else params[key] = value;
+    }
+    onChange({ params });
+  };
+  const cm = (v: number) => Math.round(v * 1000) / 10;
+  const counts = new Map<string, number>();
+  for (const id of djGearWarehouse(item)) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const counted = Array.from(counts, ([id, n]) => `${nameOf(id) ?? 'sprzęt z magazynu'} × ${n}`).join(', ');
+  const missing = djGearMissing(item);
+  const patch = djGearCardPatch(item.params, cards, spec.gear);
+  const overhang = (djTurntablesWidth() - G.w) / 2;
+  return (
+    <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
+      <label className="block">
+        <span className={label}>Na blacie</span>
+        <select className={inputClass} disabled={!canEdit} value={spec.gear} onChange={(e) => set(djGearChange(item.params, cards, e.target.value as DjGear))}>
+          {DJ_GEARS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
+        </select>
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <RoomDimension text="Wysokość blatu" unit="cm" value={cm(spec.height)} min={cm(G.height.min)} max={cm(G.height.max)} disabled={!canEdit}
+          onCommit={(v) => set({ height: Math.abs(v / 100 - G.height.def) < 1e-9 ? null : Math.round(v * 10) / 1000 })} />
+        <RoomDimension text="Półki nad blatem" unit="cm" value={cm(spec.trays)} min={cm(G.trays.min)} max={cm(G.trays.max)} disabled={!canEdit}
+          onCommit={(v) => set({ trays: Math.abs(v / 100 - G.trays.def) < 1e-9 ? null : Math.round(v * 10) / 1000 })} />
+      </div>
+      <label className="flex items-center gap-2 text-xs text-[#e5e4e2]/80">
+        <input type="checkbox" disabled={!canEdit} checked={spec.laptop} onChange={(e) => set({ laptop: e.target.checked ? null : false })} />
+        Laptop na półce
+      </label>
+      {spec.gear === 'turntables' && overhang > 0 && (
+        <p className="text-xs text-[#e5e4e2]/60">Gramofony wystają po {plNumber(overhang * 100, 1)} cm za boki blatu.</p>
+      )}
+      {counted && <p className="text-xs text-[#e5e4e2]/60">Na liście sprzętu: {counted}</p>}
+      {missing.length > 0 && (
+        <p className="text-xs text-amber-300">
+          {missing.join(', ').replace(/^./, (c) => c.toUpperCase())} — poza listą sprzętu
+          {cards ? (Object.keys(patch).length ? '.' : ' (brak karty w magazynie).') : ' (wczytuję magazyn…)'}
+          {Object.keys(patch).length > 0 && canEdit && (
+            <button type="button" className="ml-1 text-[#d3bb73] hover:underline" onClick={() => set(patch)}>Policz z magazynu</button>
+          )}
+        </p>
       )}
     </div>
   );

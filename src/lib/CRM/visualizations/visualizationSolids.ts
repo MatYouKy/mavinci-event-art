@@ -33,6 +33,7 @@ import { furnitureMeshes, furnitureOf } from './visualizationFurniture';
 import { attractionMeshes, attractionOf } from './visualizationAttractions';
 import { sceneryMeshes, sceneryOf } from './visualizationScenery';
 import { DANCERS, dancerPartColor, dancersLayout, dancersOf } from './visualizationDancers';
+import { djDeskOf, djDeskPartMeshes, djDeskPartZ, djDeskParts } from './visualizationDjDesk';
 import { BANNER, BANNER_POLE_X, bannerMeshes, bannerOf, bannerPoleTop, bannerStands } from './visualizationBanner';
 import { PEOPLE, dancerMeshes, personMeshes, personOf } from './visualizationPeople';
 import { rollScreenImage, rollScreenMeshes, rollScreenOf } from './visualizationRollScreen';
@@ -537,6 +538,12 @@ export function sceneItemSolids(
         const first = out.length;
         parts(djBoothMeshes(size.w, size.d, size.h), 0, 0, item.z);
         for (let i = first; i < out.length; i++) if (out[i].color === DJ_BOOTH.colors.plexi) out[i].opacity = DJ_BOOTH.plexiOpacity;
+        break;
+      }
+      // Stół Gravity FDJT 01 (u560): stół z półkami (część główna), laptop i urządzenia na blacie.
+      if (djBoothLook(entry) === 'gravity') {
+        const spec = djDeskOf(item);
+        for (const part of djDeskParts(spec)) parts(djDeskPartMeshes(spec, part), 0, 0, item.z + djDeskPartZ(spec, part), part !== 'desk');
         break;
       }
       add('box', 0, 0, item.z + size.h / 2, size.d, size.w, size.h);

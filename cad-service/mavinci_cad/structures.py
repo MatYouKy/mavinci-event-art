@@ -2097,11 +2097,14 @@ DJ_BOOTH = {
 
 
 def dj_booth_look(entry) -> str | None:
-    """Stanowisko DJ z gotową bryłą (u450, jak ``djBoothLook`` w CRM): „na jednej nodze” — marka, model albo nazwa karty."""
+    """Stanowisko DJ z gotową bryłą (u450, jak ``djBoothLook`` w CRM): „na jednej nodze” — marka, model albo nazwa karty; stół
+    Gravity FDJT 01 (u560, ``dj_desk.py``) — „FDJT 01” / „GFDJT01”."""
     if entry is None:
         return None
     text = f"{getattr(entry, 'brand', None) or ''} {getattr(entry, 'model', None) or ''} {getattr(entry, 'name', None) or ''}"
-    return "one-leg" if re.search(r"ONE[\s-]*LEG|JEDNEJ\s+NODZE", text, re.IGNORECASE) else None
+    if re.search(r"ONE[\s-]*LEG|JEDNEJ\s+NODZE", text, re.IGNORECASE):
+        return "one-leg"
+    return "gravity" if re.search(r"G?FDJT[\s-]*0?1", text, re.IGNORECASE) else None
 
 
 def _slab_y(piece: _Piece, profile, y0: float, y1: float) -> None:
@@ -2119,6 +2122,24 @@ def _slab_y(piece: _Piece, profile, y0: float, y1: float) -> None:
         piece.flat([(ax, y0, az), (bx, y0, bz), (bx, y1, bz), (ax, y1, az)], _unit((nx, 0.0, nz)))
     piece.flat([(x, y0, z) for x, z in profile], (0.0, -1.0, 0.0))
     piece.flat([(x, y1, z) for x, z in profile], (0.0, 1.0, 0.0))
+
+
+def rp8000_parts(parts: _Pieces, xf: float, yc: float, top: float) -> None:
+    """Gramofon Reloop RP-8000 MK2 (u450, jak ``rp8000Parts`` w CRM) przodem do DJ-a (−x): korpus od ``xf`` w głąb, środek szerokości
+    ``yc``, wierzch korpusu na ``top``; talerz po lewej (od DJ-a) stronie, ramię z prawej z tyłu, przeciwwaga za osią. Też na stole
+    Gravity FDJT 01 (u560)."""
+    C, T = DJ_BOOTH["colors"], DJ_BOOTH["rp8000"]
+    parts.of(C["deck"]).box(xf, xf + T["d"], yc - T["w"] / 2, yc + T["w"] / 2, top - T["body"], top)
+    px, py = xf + T["d"] / 2, yc + T["w"] / 2 - T["platter_left"]
+    ph = T["platter_h"]
+    parts.of(C["platter"]).frustum((px, py, top), (px, py, top + ph), T["platter"] / 2, T["platter"] / 2, 48)
+    parts.of(C["mat"]).frustum((px, py, top + ph), (px, py, top + ph + 0.003), T["mat"] / 2, T["mat"] / 2, 48)
+    arm = parts.of(C["arm"])
+    ax, ay = px + T["pivot"][0], py + T["pivot"][1]
+    ah = top + T["arm_h"]
+    arm.frustum((ax, ay, top), (ax, ay, ah), 0.028, 0.024, 24)
+    arm.beam((ax, ay, ah), (xf + T["rest"][0], yc + T["rest"][1], ah), 0.004, 0.004, (0.0, 1.0, 0.0))
+    arm.frustum((ax + 0.02, ay, ah), (ax + 0.07, ay, ah), 0.017, 0.017, 20)
 
 
 def dj_booth_parts(w: float, d: float, h: float):
@@ -2142,18 +2163,7 @@ def dj_booth_parts(w: float, d: float, h: float):
     M, T = B["djm900"], B["rp8000"]
     parts.of(C["mixer"]).box(xf, xf + M["d"], -M["w"] / 2, M["w"] / 2, top - M["h"], top)
     for side in (1.0, -1.0):
-        yc = side * (M["w"] / 2 + B["gap"] + T["w"] / 2)
-        parts.of(C["deck"]).box(xf, xf + T["d"], yc - T["w"] / 2, yc + T["w"] / 2, top - T["body"], top)
-        px, py = xf + T["d"] / 2, yc + T["w"] / 2 - T["platter_left"]
-        ph = T["platter_h"]
-        parts.of(C["platter"]).frustum((px, py, top), (px, py, top + ph), T["platter"] / 2, T["platter"] / 2, 48)
-        parts.of(C["mat"]).frustum((px, py, top + ph), (px, py, top + ph + 0.003), T["mat"] / 2, T["mat"] / 2, 48)
-        arm = parts.of(C["arm"])
-        ax, ay = px + T["pivot"][0], py + T["pivot"][1]
-        ah = top + T["arm_h"]
-        arm.frustum((ax, ay, top), (ax, ay, ah), 0.028, 0.024, 24)
-        arm.beam((ax, ay, ah), (xf + T["rest"][0], yc + T["rest"][1], ah), 0.004, 0.004, (0.0, 1.0, 0.0))
-        arm.frustum((ax + 0.02, ay, ah), (ax + 0.07, ay, ah), 0.017, 0.017, 20)
+        rp8000_parts(parts, xf, side * (M["w"] / 2 + B["gap"] + T["w"] / 2), top)
     S, X = B["stand"], B["xp2"]
     x1 = d / 2 - B["frame"]
     x0 = x1 - S["depth"]

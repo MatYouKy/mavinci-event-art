@@ -2745,6 +2745,47 @@ def test_dj_booth_one_leg():
     assert float(plain.bounds[1][2]) == pytest.approx(0.93, abs=1e-6)
 
 
+def test_dj_gravity_desk():
+    """Stół Gravity FDJT 01 (u560, jak ``djDeskPartMeshes`` w CRM): blat 1190 × 560 mm na wysokości z ustawień, półki nad blatem,
+    na blacie DDJ-FLX10 (domyślnie) albo DJM-900NXS i 2 × RP-8000 MK2 — części z kartą magazynu; laptop na półce (bez karty)."""
+    from mavinci_cad import dj_desk
+    from mavinci_cad.structures import DJ_BOOTH
+
+    desk = CatalogEntry(key="g", name="Stół DJ Gravity FDJT 01", brand="Gravity", model="FDJT 01", size_m={"w": 1.19, "d": 0.56, "h": 1.09})
+    flx = CatalogEntry(key="f", name="Pioneer DJ DDJ-FLX10", brand="Pioneer", size_m={"w": 0.716, "d": 0.4003, "h": 0.0734})
+    mixer = CatalogEntry(key="m", name="Mixer DJM-900 nexus", size_m={"w": 0.331, "d": 0.409, "h": 0.108})
+    scene = Scene(name="dj", catalog={"g": desk, "f": flx, "m": mixer})
+    scene.add(Item("dj_booth", "DJ", x=2.0, y=1.0, z=0.0, catalog="g", params={"controller_catalog": "f"}))
+    scene.add(Item("dj_booth", "DJ 2", x=5.0, y=1.0, z=0.0, catalog="g",
+                   params={"gear": "turntables", "height": 0.9, "trays": 0.33, "laptop": False, "mixer_catalog": "m"}))
+    parts, geo = expand_scene(scene)
+    one = [p for p in parts if p.item.name == "DJ"]
+    assert [p.catalog for p in one] == ["g", None, "f"]
+    table = geo.mesh(one[0].geom_key)
+    lo, hi = table.bounds
+    G = dj_desk.GRAVITY_DESK
+    assert (float(lo[0]), float(lo[1]), float(hi[1]), float(lo[2])) == pytest.approx((-G["d"] / 2, -G["w"] / 2, G["w"] / 2, 0.0), abs=1e-6)
+    assert float(hi[2]) == pytest.approx(0.95 + 0.3 + G["trays"]["stop"]["h"], abs=1e-6)
+    controller = geo.mesh(one[2].geom_key).copy()
+    controller.apply_transform(one[2].matrix)
+    clo, chi = controller.bounds
+    assert float(clo[2]) == pytest.approx(0.95, abs=1e-6) and float(chi[2]) == pytest.approx(0.95 + dj_desk.FLX10["h"], abs=1e-6)
+    assert float(chi[1] - clo[1]) == pytest.approx(dj_desk.FLX10["w"], abs=1e-6)
+    assert float(chi[0] - clo[0]) == pytest.approx(dj_desk.FLX10["d"], abs=1e-6)
+    two = [p for p in parts if p.item.name == "DJ 2"]
+    assert [p.catalog for p in two] == ["g", "m", None, None]
+    decks = [geo.mesh(p.geom_key).copy() for p in two[2:]]
+    for deck, p in zip(decks, two[2:]):
+        deck.apply_transform(p.matrix)
+    T = DJ_BOOTH["rp8000"]
+    width = DJ_BOOTH["djm900"]["w"] + 2 * (dj_desk.GEAR_GAP + T["w"])
+    assert float(decks[0].bounds[1][1] - decks[1].bounds[0][1]) == pytest.approx(width, abs=1e-6)
+    assert float(decks[0].bounds[0][2]) == pytest.approx(0.9, abs=1e-6)
+    scene.items[1].params["gear"] = "x"
+    with pytest.raises(ValueError):
+        expand_scene(scene)
+
+
 def test_truss_horizon():
     """Horyzont przy kratownicy poziomej (u448, jak ``trussHorizon`` w CRM): biała tkanina od wierzchu kratownicy do podłogi, na całej
     długości, 5 cm za kratownicą (``back`` — przeciwnie do przodu elementu) albo przed nią; inna wartość — błąd."""

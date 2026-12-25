@@ -1328,3 +1328,35 @@ Układ wzdłuż blatu (`buffetLayout`): ekspres, szklanki, bemary, patery — w 
   Mac: `VisualizationDancers.swift` (`SceneDancers`), `ScenePeople.dancerMeshes`, `dancersTools`, `fitDancers`; cad-service:
   `dancers.py`, `people.dancer_parts`, test `test_dancers`. Siatki postaci CRM ↔ wizualizator zgodne (30 wariantów); układ Maca
   sprawdzony przepisaniem 1:1 na Pythona — 36 układów zgodnych z CRM.
+
+## Stół DJ Gravity FDJT 01: kontroler DDJ-FLX10 albo DJM-900NXS z 2 × RP-8000 MK2 (u560)
+
+- **Magazyn**: migracja `20261225210000_equipment_gravity_fdjt01.sql` — karta „Stół DJ Gravity FDJT 01” (Gravity, model FDJT 01,
+  kategoria „STANOWISKO DJ”, 119 × 56 × 109 cm, 25,24 kg, 0 szt. — egzemplarze dodaje magazyn) z wpisem „Wizualizacja” → stanowisko DJ.
+  Paleta „Scena i parkiet” → „Stanowisko DJ” → karta stołu; istniejące stanowisko — „Zmień sprzęt” na tę kartę. Karta rozpoznawana po
+  „FDJT 01” / „GFDJT01” w marce, modelu albo nazwie (`djBoothLook` → `gravity`); inne stanowiska bez zmian.
+- **Stół** (karta katalogowa Gravity): blat 1190 × 560 mm (głębokość użytkowa 500 mm, z tyłu szyna półek), wysokość blatu 68–109 cm
+  („Wysokość blatu”, domyślnie 95 cm — wysokość karty to największa), dwie półki na monitory 25 × 25 cm po bokach i półka na laptopa
+  48 × 33 cm na środku, na słupkach w szynie, 26,3–35,8 cm nad blatem („Półki nad blatem”, domyślnie 30 cm). Rama ze zdjęć producenta
+  (przód, tył, boki, detale): nogi teleskopowe po bokach (rura górna 27 mm, dolna 38 mm, rozstaw osi 1077 mm) pochylone dołem do DJ-a,
+  pokrętło z zielonym pierścieniem od środka, płozy 52 cm od przodu do tyłu ze stopkami i gałką poziomującą, rura poprzeczna z tyłu,
+  skośny łącznik od lewej nogi pod blatem do prawego tylnego narożnika; stal czarna, zielone akcenty.
+- **Na blacie** („Na blacie”, przodem do DJ-a, 3 cm od przedniej krawędzi, na środku): Pioneer DDJ-FLX10 (domyślnie; 716 × 400,3 ×
+  73,4 mm, jog Ø 206 mm — dane producenta; jogi z wyświetlaczem, pady 2 × 4, CUE / PLAY, tempo, sekcja miksera z gałkami i faderami
+  z widoku z góry producenta), Pioneer DJM-900NXS (331 × 409 × 108 mm z karty, gałki i fadery jak na widoku z góry serii DJM-900)
+  z 2 × Reloop RP-8000 MK2 po bokach (te same co w stanowisku „na jednej nodze” — razem 125,5 cm, gramofony wystają po 3,3 cm za boki
+  blatu; obrys elementu je obejmuje) albo „Bez sprzętu”. „Laptop na półce” (domyślnie tak): MacBook Pro 16″ (355,7 × 248,1 × 16,8 mm,
+  Apple), klapa otwarta 20° za pion, ekranem do DJ-a.
+- **Lista sprzętu**: karty urządzeń z magazynu w parametrach — `controller_id` (DDJ-FLX10), `mixer_id` (DJM-900), `turntable_id`
+  (RP-8000 MK2 × 2); przy dodaniu stołu i zmianie urządzeń dobierane same (szukanie „FLX10”, „DJM-900”, „RP-8000” / „RP8000”), pod
+  panelem „Na liście sprzętu: …”; bez karty — „… — poza listą sprzętu (brak karty w magazynie)”, z kartą w magazynie — „Policz
+  z magazynu”. Gramofonu RP-8000 MK2 nie ma jeszcze w magazynie — po dodaniu karty liczy się sam (× 2).
+- **Wierzch** elementu: blat + najwyższe z półek, urządzeń i laptopa (stawianie na stole, obrys w rzucie: blat, półka na laptopa za szyną).
+  Pliki wizualizatora: stół (karta stołu), laptop i urządzenia osobnymi częściami — urządzenia z kartą magazynu (`controller_catalog`,
+  `mixer_catalog`, `turntable_catalog`).
+- **Kod**: `visualizationDjDesk.ts` (`GRAVITY_DESK`, `FLX10`, `DJM900`, `DJ_LAPTOP`, `djDeskOf`, `djDeskPartMeshes`, `djDeskTop`,
+  `djDeskBounds`, karty: `djGearCardsOf`, `djGearWarehouse`, `djGearChange`, `djDeskFromCard`), `rp8000Parts` i `djBoothLook`
+  w `visualizationStructures.ts`, `sceneItemSolids`, rodzaj `dj_booth` w `visualizationScene.ts` (obrys, wierzch, sprawdzenie sceny,
+  lista sprzętu, `cadScene`), `DjDeskPanel` w `VisualizationEditor.tsx`; Mac: `VisualizationDjDesk.swift` (`SceneDjDesk`),
+  `SceneStructures.rp8000`, `djDeskTools`, `loadGearCards`; cad-service: `dj_desk.py`, `structures.rp8000_parts`, test
+  `test_dj_gravity_desk`. Siatki CRM ↔ wizualizator zgodne (5 ustawień, wszystkie części); stanowisko „na jednej nodze” bez zmian.

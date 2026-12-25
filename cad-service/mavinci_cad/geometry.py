@@ -18,7 +18,7 @@ from typing import Callable
 import numpy as np
 import trimesh
 
-from . import attractions, banner, dancers, falling_star, furniture, meyer, people, rollscreen, scenery, structures, tableware
+from . import attractions, banner, dancers, dj_desk, falling_star, furniture, meyer, people, rollscreen, scenery, structures, tableware
 from .arrays import box_matrices, speaker_array
 from .layout import RectTable, RoundTable, rect_table_chairs, round_table_chairs
 from .scene import Item, Scene, item_matrix, speaker_cabinets
@@ -1311,6 +1311,25 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         return out
     if item.kind == "dj_booth":
         s = entry.size_m
+        if structures.dj_booth_look(entry) == "gravity":
+            # Stół Gravity FDJT 01 (u560, dj_desk.py): stół z półkami (karta stołu), laptop i urządzenia na blacie — części z kartą
+            # magazynu (``controller_catalog``, ``mixer_catalog``, ``turntable_catalog`` × 2); laptop i urządzenia od wierzchu blatu.
+            spec = dj_desk.check_spec(p, item.name)
+            names = {"laptop": "Laptop na półce", "controller": "Pioneer DJ DDJ-FLX10", "mixer": "Pioneer DJM-900NXS",
+                     "turntable0": "Reloop RP-8000 MK2", "turntable1": "Reloop RP-8000 MK2"}
+            fields = {"controller": "controller_catalog", "mixer": "mixer_catalog", "turntable0": "turntable_catalog", "turntable1": "turntable_catalog"}
+            for which in dj_desk.parts_of(spec):
+                key = geo.register(_key("dj-gravity", *dj_desk.part_key(spec, which)), lambda which=which: dj_desk.part_mesh(spec, which))
+                local = np.eye(4)
+                local[2, 3] = dj_desk.part_z(spec, which)
+                if which == "desk":
+                    part(entry.label(), local, key, color=COLORS["dj"])
+                    continue
+                card = p.get(fields[which]) if which in fields else None
+                card = card if card in scene.catalog else None
+                label = scene.catalog[card].label() if card else f"{names[which]} — {item.name}"
+                part(label[:120], local, key, color=COLORS["dj"], outline="none", catalog=card)
+            return out
         key = _model_key(geo, entry)
         if key is None and structures.dj_booth_look(entry) == "one-leg":
             # Stanowisko „na jednej nodze” (u450, structures.py): blat z kompletem (2 × RP-8000 MK2, DJM-900NXS, DDJ-XP2 na plexi).

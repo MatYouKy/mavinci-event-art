@@ -22,6 +22,9 @@ import {
 } from './visualizationFurniture';
 import { PEOPLE, PERSON_ROLES, personBounds, personOf, personRoleLabel } from './visualizationPeople';
 import { DANCERS, dancersCad, dancersFootprint, dancersOf, dancersTop } from './visualizationDancers';
+import {
+  DJ_GEARS, DJ_GEAR_CARD_KEYS, FLX10, GRAVITY_DESK, djDeskBounds, djDeskOf, djDeskTop, djGearCardIds, djGearWarehouse,
+} from './visualizationDjDesk';
 import { ROLL_CASINGS, ROLL_FORMATS, ROLL_SCREEN, rollScreenFootprint, rollScreenOf } from './visualizationRollScreen';
 import {
   ATTRACTION, ATTRACTION_TYPES, LAMP_SIDES, attractionCardType, attractionCards, attractionFootprint, attractionLabel, attractionOf, attractionTop,
@@ -42,7 +45,7 @@ import {
   portmanModel,
   stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type StairsCover, type TowerBase, type TrussBase,
   TRUSS_CORNER, trussCornerPoint, type TrussCornerKind, type TrussCornerPlane,
-  TV, TV_STANDS, tvCardInches, tvFootprint, tvSpec, tvTop, type TvLibrary, type TvSpec,
+  TV, TV_STANDS, tvCardInches, tvFootprint, tvSpec, tvTop, type TvLibrary, type TvSpec, DJ_BOOTH, djBoothLook,
 } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -2750,6 +2753,10 @@ export function sceneItemShape(item: SceneItem, entry: SceneCatalogEntry | null)
       // Bawiący się goście (u559): parkiet.
       ({ x0, x1, y0, y1 } = dancersFootprint(dancersOf(item)));
       break;
+    case 'dj_booth':
+      // Stół Gravity FDJT 01 (u560): blat, półka na laptopa za szyną, gramofony za bokami blatu.
+      if (djBoothLook(entry) === 'gravity') ({ x0, x1, y0, y1 } = djDeskBounds(djDeskOf(item)));
+      break;
     case 'table_rect': {
       const chairs = num(p.sides, 2) > 0 && num(p.seats_per_side, 0) > 0 ? CHAIR_ZONE_M : 0;
       const half = num(p.length, 1.8) / 2;
@@ -3125,6 +3132,8 @@ export function sceneItemTop(item: SceneItem, entry: SceneCatalogEntry | null): 
     case 'banner': return item.z + bannerTopExtra(bannerOf(item));
     case 'person': return item.z + personBounds(personOf(item)).top;
     case 'dancers': return item.z + dancersTop(dancersOf(item));
+    // Stół Gravity FDJT 01 (u560): blat z półkami, urządzeniami i laptopem (wysokość blatu z ustawień, nie z karty).
+    case 'dj_booth': return item.z + (djBoothLook(entry) === 'gravity' ? djDeskTop(djDeskOf(item)) : size.h);
     default: return item.z + size.h;
   }
 }
@@ -3435,6 +3444,26 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         params.seed = n;
       }
       if (typeof params.count === 'number' && !Number.isInteger(params.count)) return { scene: null, error: `${info.label}: liczba osób — całkowita.` };
+    }
+    if (kind === 'dj_booth') {
+      // Stół Gravity FDJT 01 (u560): urządzenia na blacie, wysokość blatu i półek, laptop (wyłączony — `false`), karty urządzeń.
+      const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
+      if (given('gear')) {
+        if (!DJ_GEARS.some((g) => g.value === source.gear)) return { scene: null, error: `${info.label}: nieznany sprzęt na blacie.` };
+        params.gear = String(source.gear);
+      }
+      for (const [key, label, range] of [['height', 'wysokość blatu', GRAVITY_DESK.height], ['trays', 'wysokość półek', GRAVITY_DESK.trays]] as const) {
+        if (!given(key)) continue;
+        const n = typeof source[key] === 'number' ? (source[key] as number) : NaN;
+        if (!Number.isFinite(n) || n < range.min || n > range.max) return { scene: null, error: `${info.label}: ${label} od ${range.min} do ${range.max} m.` };
+        params[key] = round(n, 3);
+      }
+      if (source.laptop === false) params.laptop = false;
+      for (const key of DJ_GEAR_CARD_KEYS) {
+        if (!given(key)) continue;
+        if (typeof source[key] !== 'string' || !UUID.test(source[key] as string)) return { scene: null, error: `${info.label}: nieprawidłowa karta z magazynu.` };
+        params[key] = source[key] as string;
+      }
     }
     if (kind === 'furniture') {
       // Meble i parawany (u471): rodzaj, miejsca sofy, kolor, wygląd parawanu, panele, odchylenie paneli, szerokość i wysokość.
@@ -3847,7 +3876,7 @@ export const sceneEquipmentIds = (scene: VisualizationScene) => Array.from(new S
   // Kratownica pozioma z odcinków różnej długości (u535) — karty odcinków.
   ...(item.kind === 'truss' && !isTrussTower(item) && !trussCornerOf(item) ? trussLineWarehouse(item, null).map((line) => line.equipmentId) : []),
   tvStandCard(item), ...attractionCards(item),
-  ...standCardIds(item), ...fallingStarCardIds(item),
+  ...standCardIds(item), ...fallingStarCardIds(item), ...djGearCardIds(item),
 ]).filter((id): id is string => !!id)));
 
 /** Miejsca przy stołach i liczba stołów. */
@@ -3884,6 +3913,8 @@ export function sceneEquipmentCounts(scene: VisualizationScene, catalog: Record<
     for (const card of bannerWarehouse(item)) counts.set(card, (counts.get(card) ?? 0) + 1);
     // Spadająca gwiazda (u558): cały dekor albo gwiazda, ogon i dwie podstawy.
     for (const card of fallingStarWarehouse(item)) counts.set(card, (counts.get(card) ?? 0) + 1);
+    // Stół Gravity FDJT 01 (u560): kontroler albo mikser i dwa gramofony na blacie.
+    for (const card of djGearWarehouse(item)) counts.set(card, (counts.get(card) ?? 0) + 1);
     if (!item.equipmentId) continue;
     // Wieża (u430): odcinki różnej długości i podstawa — każda karta osobno; kratownica pozioma (u535) — odcinki różnej długości
     // (bez nich — `count` sztuk karty).
@@ -4382,6 +4413,25 @@ export function cadScene(
         const spec = tvOf(item, entry);
         Object.assign(params, { diagonal: round(spec.inches, 3), mount: spec.mount, stand: spec.stand });
         if (spec.mount !== 'feet') params.height = round(spec.center, 4);
+        break;
+      }
+      case 'dj_booth': {
+        // Stół Gravity FDJT 01 (u560, `dj_desk.dj_desk_parts`): urządzenia, wysokość blatu i półek, laptop; karty kontrolera, miksera
+        // i gramofonów — części z kartą (lista sprzętu w raporcie).
+        if (djBoothLook(entry) !== 'gravity') break;
+        const spec = djDeskOf(item);
+        Object.assign(params, { gear: spec.gear, height: round(spec.height, 3), trays: round(spec.trays, 3), laptop: spec.laptop });
+        const T = DJ_BOOTH.rp8000;
+        const cards: [string, string, { w: number; d: number; h: number }][] = spec.gear === 'flx10'
+          ? [['controller_id', 'controller_catalog', { w: FLX10.w, d: FLX10.d, h: FLX10.h }]]
+          : spec.gear === 'turntables'
+            ? [['mixer_id', 'mixer_catalog', DJ_BOOTH.djm900], ['turntable_id', 'turntable_catalog', { w: T.w, d: T.d, h: T.body + T.armH }]] : [];
+        for (const [key, field, dims] of cards) {
+          const card = typeof p[key] === 'string' ? catalog[p[key] as string] ?? null : null;
+          if (!card) continue;
+          usedCatalog[card.key] = { ...cadCatalogFields(card, models), size_m: { w: dims.w, d: dims.d, h: dims.h } };
+          params[field] = card.key;
+        }
         break;
       }
       case 'dance_floor': {

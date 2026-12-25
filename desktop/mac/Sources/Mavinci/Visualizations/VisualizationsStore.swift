@@ -169,6 +169,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     /// Karty spadającej gwiazdy z magazynu (u558): `star`, `tail`, `base` albo `set` (cały dekor); `nil` — jeszcze nie wczytane.
     @Published private(set) var starCards: [String: SceneCatalogItem]?
     private var starCardsTask: Task<Void, Never>?
+    /// Karty urządzeń na stole Gravity z magazynu (u560): `controller`, `mixer`, `turntable`; `nil` — jeszcze nie wczytane.
+    @Published private(set) var gearCards: [String: SceneCatalogItem]?
+    private var gearCardsTask: Task<Void, Never>?
     @Published private(set) var lines: PlanLinesFile?
     /// Zaznaczone elementy (kliknięcie — cała najwyższa grupa, ⌘ / ⇧ + kliknięcie — dodaj albo odejmij, dwuklik — sam element).
     @Published var selection: Set<String> = [] { didSet { if !selection.isEmpty && referenceSelected { referenceSelected = false } } }
@@ -1053,6 +1056,35 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         starCardsTask = nil
     }
 
+    /// Karty urządzeń na stole Gravity FDJT 01 (u560, jak `loadGearCards` w CRM): DDJ-FLX10, DJM-900, RP-8000 MK2; wpisy trafiają
+    /// do katalogu sceny (nazwy i sztuki na liście sprzętu).
+    func loadGearCards() async {
+        if gearCards != nil { return }
+        if let running = gearCardsTask {
+            await running.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            struct Reply: Decodable { let items: [SceneCatalogItem] }
+            guard let self else { return }
+            var entries: [SceneCatalogItem] = []
+            var answered = false
+            for query in SceneDjDesk.search {
+                guard let data = try? await self.get(["op": "equipment", "q": query, "all": "1"]),
+                      let reply = try? JSONDecoder().decode(Reply.self, from: data) else { continue }
+                answered = true
+                entries += reply.items
+            }
+            guard answered else { return }
+            let found = SceneDjDesk.cards(entries)
+            for entry in found.values where self.catalog[entry.equipmentId] == nil { self.catalog[entry.equipmentId] = entry }
+            self.gearCards = found
+        }
+        gearCardsTask = task
+        await task.value
+        gearCardsTask = nil
+    }
+
     /// Szukanie w całym magazynie; `all` (u460: telewizor) — także karty bez wymiarów.
     /// Karty atrakcji (u477, jak `loadAttractionCards` w CRM): stół według rodzaju, koło ruletki, fotolustro, ścianka, lampa i czasza
     /// (także bez wymiarów).
@@ -1357,6 +1389,15 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             }
             return
         }
+        // Stół Gravity FDJT 01 (u560): najpierw karty urządzeń z magazynu — kontroler, mikser, gramofony (do listy sprzętu).
+        let gravityDesk = kind == .dj_booth && SceneStructures.djBoothLook(entry?.catalog) == "gravity"
+        if gravityDesk, !standsReady, gearCards == nil {
+            Task { @MainActor [weak self] in
+                await self?.loadGearCards()
+                self?.add(chosen, entry: entry, at: point, preset: preset, dropped: dropped, standsReady: true)
+            }
+            return
+        }
         // Atrakcje (u477): najpierw karty z magazynu — stół według rodzaju z palety, koło, lampa i czasza (do listy sprzętu).
         if kind == .attraction, !standsReady, attractionCards == nil {
             Task { @MainActor [weak self] in
@@ -1404,6 +1445,9 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
         }
         if kind == .scenery, item.params["piece"]?.string == SceneFallingStar.piece {
             for (key, value) in SceneFallingStar.cardPatch(item.params, starCards) { item.params[key] = .text(value) }
+        }
+        if gravityDesk {
+            for (key, value) in SceneDjDesk.cardPatch(item.params, gearCards, SceneDjDesk.of(item).gear) { item.params[key] = .text(value) }
         }
         // Atrakcje (u477): koło na stole do ruletki, lampa i czasza przy fotolustrze — karty z magazynu do listy sprzętu.
         if kind == .attraction {
@@ -1481,6 +1525,17 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             if $0.kind == .attraction, let type = SceneAttractions.cardType(entry.catalog), $0.params["type"]?.string != type.rawValue {
                 for key in ["color", "wheel", "wheel_id", "wheel_d", "chips", "lamp", "lamp_id", "dish_id", "side", "lamp_height", "curve"] { $0.params[key] = nil }
                 $0.params["type"] = .text(type.rawValue)
+            }
+            // Stół Gravity FDJT 01 (u560): karty urządzeń z magazynu; inne stanowisko — bez ustawień stołu.
+            if $0.kind == .dj_booth { $0.params = SceneDjDesk.fromCard($0.params, entry.catalog, gearCards) }
+        }
+        // Karty urządzeń jeszcze niewczytane — po wczytaniu dopisane do stołu (gdy wciąż ma tę kartę).
+        if items.first(where: { $0.id == id })?.kind == .dj_booth, SceneStructures.djBoothLook(entry.catalog) == "gravity", gearCards == nil {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.loadGearCards()
+                guard self.items.first(where: { $0.id == id })?.equipmentId == entry.equipmentId else { return }
+                self.update(id) { $0.params = SceneDjDesk.fromCard($0.params, entry.catalog, self.gearCards) }
             }
         }
     }

@@ -885,9 +885,16 @@ export const DJ_BOOTH = {
   plexiOpacity: 0.35,
 } as const;
 
-/** Stanowisko DJ z gotową bryłą (u450): „na jednej nodze” — marka, model albo nazwa karty („ONE-LEG”, „na jednej nodze”). */
-export const djBoothLook = (entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null | undefined): 'one-leg' | null =>
-  entry && /ONE[\s-]*LEG|JEDNEJ\s+NODZE/i.test(`${entry.brand ?? ''} ${entry.model ?? ''} ${entry.name ?? ''}`) ? 'one-leg' : null;
+/**
+ * Stanowisko DJ z gotową bryłą (u450): „na jednej nodze” — marka, model albo nazwa karty („ONE-LEG”, „na jednej nodze”); stół
+ * Gravity FDJT 01 (u560, `visualizationDjDesk.ts`) — „FDJT 01” / „GFDJT01”.
+ */
+export function djBoothLook(entry: Pick<SceneCatalogEntry, 'name' | 'brand' | 'model'> | null | undefined): 'one-leg' | 'gravity' | null {
+  if (!entry) return null;
+  const text = `${entry.brand ?? ''} ${entry.model ?? ''} ${entry.name ?? ''}`;
+  if (/ONE[\s-]*LEG|JEDNEJ\s+NODZE/i.test(text)) return 'one-leg';
+  return /G?FDJT[\s-]*0?1/i.test(text) ? 'gravity' : null;
+}
 
 /** Płyta z wielokąta wypukłego w płaszczyźnie x–z, od y0 do y1 (bok podstawki z plexi). */
 function slabY(piece: Piece, profile: [number, number][], y0: number, y1: number) {
@@ -907,6 +914,27 @@ function slabY(piece: Piece, profile: [number, number][], y0: number, y1: number
   }
   piece.flat(profile.map(([x, z]): V3 => [x, y0, z]), [0, -1, 0]);
   piece.flat(profile.map(([x, z]): V3 => [x, y1, z]), [0, 1, 0]);
+}
+
+/**
+ * Gramofon Reloop RP-8000 MK2 (u450) przodem do DJ-a (−x): korpus od `xf` w głąb, środek szerokości `yc`, wierzch korpusu na `top`;
+ * talerz po lewej (od DJ-a) stronie, ramię z prawej z tyłu (oś ramienia 215 mm od osi talerza), przeciwwaga za osią. Też na stole
+ * Gravity FDJT 01 (u560).
+ */
+export function rp8000Parts(parts: Pieces, xf: number, yc: number, top: number) {
+  const C = DJ_BOOTH.colors;
+  const T = DJ_BOOTH.rp8000;
+  parts.of(C.deck).box(xf, xf + T.d, yc - T.w / 2, yc + T.w / 2, top - T.body, top);
+  const px = xf + T.d / 2;
+  const py = yc + T.w / 2 - T.platterLeft;
+  parts.of(C.platter).frustum([px, py, top], [px, py, top + T.platterH], T.platter / 2, T.platter / 2, 48);
+  parts.of(C.mat).frustum([px, py, top + T.platterH], [px, py, top + T.platterH + 0.003], T.mat / 2, T.mat / 2, 48);
+  const arm = parts.of(C.arm);
+  const ax = px + T.pivot[0];
+  const ay = py + T.pivot[1];
+  arm.frustum([ax, ay, top], [ax, ay, top + T.armH], 0.028, 0.024, 24);
+  arm.beam([ax, ay, top + T.armH], [xf + T.rest[0], yc + T.rest[1], top + T.armH], 0.004, 0.004, [0, 1, 0]);
+  arm.frustum([ax + 0.02, ay, top + T.armH], [ax + 0.07, ay, top + T.armH], 0.017, 0.017, 20);
 }
 
 /** Siatki stanowiska „na jednej nodze” (u450): blat w × d, wierzch na wysokości h nad podłogą; środek podstawy w (0, 0, 0). */
@@ -931,21 +959,7 @@ export function djBoothMeshes(w: number, d: number, h: number): MeyerMesh[] {
     const M = B.djm900;
     const T = B.rp8000;
     parts.of(C.mixer).box(xf, xf + M.d, -M.w / 2, M.w / 2, top - M.h, top);
-    for (const side of [1, -1]) {
-      const yc = side * (M.w / 2 + B.gap + T.w / 2);
-      parts.of(C.deck).box(xf, xf + T.d, yc - T.w / 2, yc + T.w / 2, top - T.body, top);
-      // Talerz po lewej (od DJ-a) stronie gramofonu, ramię z prawej z tyłu (oś ramienia 215 mm od osi talerza), przeciwwaga za osią.
-      const px = xf + T.d / 2;
-      const py = yc + T.w / 2 - T.platterLeft;
-      parts.of(C.platter).frustum([px, py, top], [px, py, top + T.platterH], T.platter / 2, T.platter / 2, 48);
-      parts.of(C.mat).frustum([px, py, top + T.platterH], [px, py, top + T.platterH + 0.003], T.mat / 2, T.mat / 2, 48);
-      const arm = parts.of(C.arm);
-      const ax = px + T.pivot[0];
-      const ay = py + T.pivot[1];
-      arm.frustum([ax, ay, top], [ax, ay, top + T.armH], 0.028, 0.024, 24);
-      arm.beam([ax, ay, top + T.armH], [xf + T.rest[0], yc + T.rest[1], top + T.armH], 0.004, 0.004, [0, 1, 0]);
-      arm.frustum([ax + 0.02, ay, top + T.armH], [ax + 0.07, ay, top + T.armH], 0.017, 0.017, 20);
-    }
+    for (const side of [1, -1]) rp8000Parts(parts, xf, side * (M.w / 2 + B.gap + T.w / 2), top);
     // Podstawka z plexi z tyłu blatu: dwa skośne boki i płyta, na niej DDJ-XP2 pochylony do DJ-a.
     const S = B.stand;
     const X = B.xp2;

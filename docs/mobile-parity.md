@@ -4301,3 +4301,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - CRM (`visualizationDancers.ts`, `DancersPanel`) i Mac (`VisualizationDancers.swift`, `dancersTools`): rodzaj `dancers` — liczba osób na
   parkiecie, pary, grupy i solo, wzrost kobiet 168 cm i mężczyzn 182 cm (±10 cm), ten sam układ (losowanie z ziarna), „Na cały parkiet”.
   cad-service: `dancers.py`. Mobile: brak edytora wizualizacji — bez zmian.
+
+## u560 — wizualizator: stół DJ Gravity FDJT 01 z DDJ-FLX10 albo DJM-900NXS i 2 × RP-8000 MK2
+
+- CRM (`visualizationDjDesk.ts`, `DjDeskPanel`) i Mac (`VisualizationDjDesk.swift`, `djDeskTools`): stanowisko DJ z kartą „FDJT 01” —
+  stół z półkami (wysokość blatu i półek), na blacie DDJ-FLX10, DJM-900NXS z dwoma RP-8000 MK2 albo nic, laptop na półce; karty urządzeń
+  z magazynu na liście sprzętu. cad-service: `dj_desk.py`. Migracja karty stołu: `20261225210000_equipment_gravity_fdjt01.sql`.
+  Mobile: brak edytora wizualizacji — bez zmian.

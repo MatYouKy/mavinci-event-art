@@ -3098,11 +3098,29 @@ extension SceneStructures {
         static let plexiColor = NSColor(hex: plexi) ?? .white
     }
 
-    /// Stanowisko DJ z gotową bryłą (u450, jak `djBoothLook` w CRM): „na jednej nodze” — marka, model albo nazwa karty.
+    /// Stanowisko DJ z gotową bryłą (u450, jak `djBoothLook` w CRM): „na jednej nodze” — marka, model albo nazwa karty; stół Gravity
+    /// FDJT 01 (u560, `VisualizationDjDesk.swift`) — „FDJT 01” / „GFDJT01”.
     static func djBoothLook(_ entry: SceneCatalogEntry?) -> String? {
         guard let entry else { return nil }
         let text = "\(entry.brand ?? "") \(entry.model ?? "") \(entry.name)"
-        return text.range(of: #"ONE[\s-]*LEG|JEDNEJ\s+NODZE"#, options: [.regularExpression, .caseInsensitive]) != nil ? "one-leg" : nil
+        if text.range(of: #"ONE[\s-]*LEG|JEDNEJ\s+NODZE"#, options: [.regularExpression, .caseInsensitive]) != nil { return "one-leg" }
+        return text.range(of: #"G?FDJT[\s-]*0?1"#, options: [.regularExpression, .caseInsensitive]) != nil ? "gravity" : nil
+    }
+
+    /// Gramofon Reloop RP-8000 MK2 (u450, jak `rp8000Parts` w CRM) przodem do DJ-a (−x): korpus od `xf` w głąb, środek szerokości `yc`,
+    /// wierzch korpusu na `top`; talerz po lewej (od DJ-a) stronie, ramię z prawej z tyłu, przeciwwaga za osią ramienia. Też na stole
+    /// Gravity FDJT 01 (u560); `of` — część w kolorze.
+    static func rp8000(_ of: (String) -> Piece, _ xf: Double, _ yc: Double, _ top: Double) {
+        let B = DJBooth.self, T = B.deck
+        of(B.deckColor).box(xf, xf + T.d, yc - T.w / 2, yc + T.w / 2, top - T.body, top)
+        let px = xf + T.d / 2, py = yc + T.w / 2 - T.platterLeft
+        of(B.platterColor).frustum(SIMD3(px, py, top), SIMD3(px, py, top + T.platterH), T.platter / 2, T.platter / 2, 48)
+        of(B.matColor).frustum(SIMD3(px, py, top + T.platterH), SIMD3(px, py, top + T.platterH + 0.003), T.mat / 2, T.mat / 2, 48)
+        let arm = of(B.armColor)
+        let ax = px + T.pivot.x, ay = py + T.pivot.y
+        arm.frustum(SIMD3(ax, ay, top), SIMD3(ax, ay, top + T.armH), 0.028, 0.024, 24)
+        arm.beam(SIMD3(ax, ay, top + T.armH), SIMD3(xf + T.rest.x, yc + T.rest.y, top + T.armH), 0.004, 0.004, SIMD3(0, 1, 0))
+        arm.frustum(SIMD3(ax + 0.02, ay, top + T.armH), SIMD3(ax + 0.07, ay, top + T.armH), 0.017, 0.017, 20)
     }
 
     /// Część z plexi (półprzezroczysta w widoku).
@@ -3143,19 +3161,7 @@ extension SceneStructures {
             let xf = -d / 2 + B.frame
             let M = B.mixer, T = B.deck
             parts.of(B.mixerColor).box(xf, xf + M.d, -M.w / 2, M.w / 2, top - M.h, top)
-            for side in [1.0, -1.0] {
-                let yc = side * (M.w / 2 + B.gap + T.w / 2)
-                parts.of(B.deckColor).box(xf, xf + T.d, yc - T.w / 2, yc + T.w / 2, top - T.body, top)
-                // Talerz po lewej (od DJ-a) stronie gramofonu, ramię z prawej z tyłu, przeciwwaga za osią ramienia.
-                let px = xf + T.d / 2, py = yc + T.w / 2 - T.platterLeft
-                parts.of(B.platterColor).frustum(SIMD3(px, py, top), SIMD3(px, py, top + T.platterH), T.platter / 2, T.platter / 2, 48)
-                parts.of(B.matColor).frustum(SIMD3(px, py, top + T.platterH), SIMD3(px, py, top + T.platterH + 0.003), T.mat / 2, T.mat / 2, 48)
-                let arm = parts.of(B.armColor)
-                let ax = px + T.pivot.x, ay = py + T.pivot.y
-                arm.frustum(SIMD3(ax, ay, top), SIMD3(ax, ay, top + T.armH), 0.028, 0.024, 24)
-                arm.beam(SIMD3(ax, ay, top + T.armH), SIMD3(xf + T.rest.x, yc + T.rest.y, top + T.armH), 0.004, 0.004, SIMD3(0, 1, 0))
-                arm.frustum(SIMD3(ax + 0.02, ay, top + T.armH), SIMD3(ax + 0.07, ay, top + T.armH), 0.017, 0.017, 20)
-            }
+            for side in [1.0, -1.0] { rp8000({ parts.of($0) }, xf, side * (M.w / 2 + B.gap + T.w / 2), top) }
             // Podstawka z plexi z tyłu blatu: dwa skośne boki i płyta, na niej DDJ-XP2 pochylony do DJ-a.
             let S = B.stand, X = B.xp2
             let x1 = d / 2 - B.frame, x0 = x1 - S.depth
