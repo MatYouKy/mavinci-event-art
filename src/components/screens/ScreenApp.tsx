@@ -66,7 +66,11 @@ export default function ScreenApp() {
   const channel = useRef<RealtimeChannel | null>(null);
   const [liveChannel, setLiveChannel] = useState<RealtimeChannel | null>(null);
 
-  useEffect(() => { setDevice(readDevice()); }, []);
+  useEffect(() => {
+    setDevice(readDevice());
+    // Sygnał dla awaryjnego skryptu strony (`/ekran`): aplikacja ruszyła w tej przeglądarce.
+    (window as any).__mavinciScreenReady = true;
+  }, []);
 
   // Ekran nie gaśnie (gdzie przeglądarka pozwala).
   useEffect(() => {
@@ -178,7 +182,7 @@ export default function ScreenApp() {
     return () => { channel.current = null; setLiveChannel(null); void supabase.removeChannel(topic); };
   }, [device, liveKey, boardKey, loadState]);
 
-  if (device === undefined) return null;
+  if (device === undefined) return <div className="flex h-full items-center justify-center text-2xl text-[#e5e4e2]/60">Uruchamianie ekranu…</div>;
 
   if (!device) {
     return (

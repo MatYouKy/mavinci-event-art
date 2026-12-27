@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarDays, Loader2, Lock, PartyPopper, PenTool, Plus, Search, Trash2, Tv, Users, X } from 'lucide-react';
+import { CalendarDays, Loader2, Lock, PartyPopper, PenTool, Plus, Search, Trash2, Users, X } from 'lucide-react';
 import type { WhiteboardSummary, WhiteboardVisibility } from '@/lib/whiteboards/whiteboardShared';
 import { createWhiteboard, formatWhen, listWhiteboards, whiteboardGet, whiteboardPost, type WhiteboardLinks } from './whiteboardApi';
 
@@ -57,9 +57,6 @@ export default function WhiteboardsList() {
           <p className="mt-1 text-sm text-[#e5e4e2]/60">Rysowanie, karteczki i schematy na spotkaniach — na żywo w CRM, na Macu i na tablecie.</p>
         </div>
         <div className="flex items-center gap-2">
-          <Link href="/crm/screens" className="inline-flex items-center gap-2 rounded-lg border border-[#d3bb73]/30 px-3 py-2 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/10">
-            <Tv className="h-4 w-4" />Ekrany TV
-          </Link>
           <button type="button" onClick={() => setCreating(true)} className="inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm text-[#1c1f33] hover:bg-[#d3bb73]/90">
             <Plus className="h-4 w-4" />Nowa tablica
           </button>

@@ -41,6 +41,7 @@ import {
   ShoppingCart,
   PenTool,
   Target,
+  Tv,
 } from 'lucide-react';
 
 /**
@@ -70,6 +71,7 @@ export const NavigationIcons = {
   presentations: Presentation,
   visualizations: Box,
   whiteboards: PenTool,
+  screens: Tv,
   weekly: Target,
   offers: FileText,
   contacts: UserRound,

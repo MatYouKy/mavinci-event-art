@@ -85,6 +85,21 @@ export const allNavigation: NavigationItemDTO[] = [
     name: 'Tablice',
     href: '/crm/whiteboards',
     iconKey: 'whiteboards',
+    children: [
+      {
+        key: 'whiteboards',
+        name: 'Wszystkie tablice',
+        href: '/crm/whiteboards',
+        iconKey: 'whiteboards',
+      },
+      {
+        // Ekrany TV (u564): parowanie telewizorów i co pokazują (tablica, weekly, zegar).
+        key: 'whiteboards',
+        name: 'Ekrany TV',
+        href: '/crm/screens',
+        iconKey: 'screens',
+      },
+    ],
   },
   {
     // Weekly (u563): cotygodniowe spotkanie — kierunek firmy, główne cele z krokami (zadania CRM), przegląd tygodnia, notatki.

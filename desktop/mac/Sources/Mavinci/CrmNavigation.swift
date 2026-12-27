@@ -17,6 +17,7 @@ struct NavItem: Codable, Identifiable, Hashable {
         case "calendar": return "calendar"
         case "meetings": return "person.2"
         case "whiteboards": return "pencil.and.scribble"
+        case "screens": return "tv"
         case "weekly": return "target"
         case "events": return "sparkles"
         case "materials": return "externaldrive"
