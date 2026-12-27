@@ -77,3 +77,12 @@ POST `create {title?, visibility?, meetingId?, eventId?, reuse?}`, `save {id, el
   Geometria: `src/lib/whiteboards/whiteboardShapes.ts`, testy `tests/whiteboard-shapes.test.mts`.
 - **Linie wyrównania**: przyciąganie do obiektów Excalidraw (`objectsSnapModeEnabled`) domyślnie włączone; przycisk
   z magnesem albo Alt+S.
+
+## Uprawnienia: edytuje administrator, reszta ogląda (u569)
+- Migracja `20261227170000_whiteboard_members.sql`: tabela `whiteboard_members`, `can_access_whiteboard` = administrator,
+  tablica „Wszyscy pracownicy” (`visibility = team`) albo osoba dodana; `can_edit_whiteboard` = administrator.
+  Zakładanie, zmiany, zapis sceny, obrazy, usuwanie — tylko administrator. Kanał na żywo: obecność dla oglądających,
+  wiadomości (zmiany, kursory) wysyła tylko edytujący.
+- Tablica spotkania: przy zakładaniu uczestnicy spotkania (i autor spotkania) trafiają do osób tablicy.
+- Edytor: `board.canEdit === false` → Excalidraw `viewModeEnabled`, bez wysyłania i zapisu, znaczek „Podgląd”;
+  administrator — przycisk „Osoby” (Wybrane osoby / Wszyscy pracownicy, dodawanie i usuwanie, `POST op=member`).

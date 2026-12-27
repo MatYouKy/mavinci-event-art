@@ -92,7 +92,7 @@ export async function whiteboardList(ctx: NativeContext, params: URLSearchParams
   if (q) query = query.ilike('title', `%${q}%`);
   const { data, error } = await query;
   dbFail(error, 'Nie udało się pobrać tablic.');
-  return { boards: await summaries(ctx, (data || []) as Row[]) };
+  return { boards: await summaries(ctx, (data || []) as Row[]), canCreate: ctx.employee.isAdmin };
 }
 
 /** Spotkania (od 14 dni wstecz do 60 dni naprzód) i eventy (od 30 dni wstecz) do podpięcia nowej tablicy. */
@@ -125,6 +125,9 @@ export async function whiteboardGet(ctx: NativeContext, params: URLSearchParams)
       scene: { elements: Array.isArray(data.elements) ? data.elements as WhiteboardElement[] : [], appState: (data.app_state || {}) as Record<string, unknown> },
       files: ((files || []) as Row[]).map((row) => String(row.file_id)),
       revision: Number(data.revision) || 0,
+      canEdit: await whiteboardCanEdit(ctx, id),
+      canManage: ctx.employee.isAdmin,
+      members: await whiteboardMemberList(ctx, id),
     },
     me: { id: ctx.employee.id, name: `${ctx.employee.name ?? ''} ${ctx.employee.surname ?? ''}`.trim() || 'Pracownik' },
   };
@@ -150,6 +153,9 @@ export async function whiteboardCreate(ctx: NativeContext, body: Row) {
     const { data } = await existing;
     if (data?.[0]?.id) return { id: String(data[0].id), reused: true };
   }
+  if (!ctx.employee.isAdmin) {
+    throw new WhiteboardError(meetingId || eventId ? 'Ta pozycja nie ma jeszcze tablicy — tablice zakłada administrator.' : 'Tablice zakłada administrator.', 403);
+  }
   let title = String(body.title || '').trim().slice(0, WHITEBOARD_LIMITS.title);
   if (!title && meetingId) {
     const { data } = await ctx.supabase.from('meetings').select('title').eq('id', meetingId).maybeSingle();
@@ -164,7 +170,23 @@ export async function whiteboardCreate(ctx: NativeContext, body: Row) {
     .insert({ title: title || 'Nowa tablica', visibility, meeting_id: meetingId, event_id: eventId, created_by: ctx.employee.id, updated_by: ctx.employee.id })
     .select('id').single();
   dbFail(error, 'Nie udało się utworzyć tablicy.');
-  return { id: String(data!.id), reused: false };
+  const boardId = String(data!.id);
+  // Tablica spotkania (u569): uczestnicy spotkania od razu widzą tablicę (podgląd); administrator może ich usunąć.
+  if (meetingId) {
+    const [{ data: people }, { data: meeting }] = await Promise.all([
+      ctx.supabase.from('meeting_participants').select('employee_id').eq('meeting_id', meetingId),
+      ctx.supabase.from('meetings').select('created_by').eq('id', meetingId).maybeSingle(),
+    ]);
+    const ids = new Set(((people || []) as Row[]).map((row) => row.employee_id).filter(Boolean).map(String));
+    if (meeting?.created_by) ids.add(String(meeting.created_by));
+    ids.delete(ctx.employee.id);
+    if (ids.size) {
+      const { error: membersError } = await ctx.supabase.from('whiteboard_members')
+        .insert(Array.from(ids).map((employee_id) => ({ board_id: boardId, employee_id, added_by: ctx.employee.id })));
+      if (membersError) console.error('[whiteboards] members', membersError);
+    }
+  }
+  return { id: boardId, reused: false };
 }
 
 /** Zapis sceny (scalanie po wersji elementu w bazie). `appState` — tylko tło i siatka. */
@@ -191,7 +213,10 @@ export async function whiteboardUpdate(ctx: NativeContext, body: Row) {
     if (!title) throw new WhiteboardError('Podaj nazwę tablicy.');
     patch.title = title;
   }
-  if (body.visibility !== undefined) patch.visibility = body.visibility === 'private' ? 'private' : 'team';
+  if (body.visibility !== undefined) {
+    if (!ctx.employee.isAdmin) throw new WhiteboardError('Widoczność tablicy zmienia administrator.', 403);
+    patch.visibility = body.visibility === 'private' ? 'private' : 'team';
+  }
   if (body.meetingId !== undefined) patch.meeting_id = optionalUuid(body.meetingId);
   if (body.eventId !== undefined) patch.event_id = optionalUuid(body.eventId);
   const { data, error } = await ctx.supabase.from('whiteboards').update(patch).eq('id', id).select('id');
@@ -202,11 +227,12 @@ export async function whiteboardUpdate(ctx: NativeContext, body: Row) {
 
 /** Archiwizacja (tablica znika z list; autor może ją przywrócić w bazie). Usuwa tylko autor. */
 export async function whiteboardArchive(ctx: NativeContext, body: Row) {
+  if (!ctx.employee.isAdmin) throw new WhiteboardError('Tablicę usuwa administrator.', 403);
   const id = uuid(body.id, 'tablica');
   const { data, error } = await ctx.supabase.from('whiteboards').update({ archived_at: new Date().toISOString(), updated_by: ctx.employee.id })
-    .eq('id', id).eq('created_by', ctx.employee.id).select('id');
+    .eq('id', id).select('id');
   dbFail(error, 'Nie udało się usunąć tablicy.');
-  if (!data?.length) throw new WhiteboardError('Tablicę usuwa jej autor.', 403);
+  if (!data?.length) throw new WhiteboardError('Tablicę usuwa administrator.', 403);
   return { ok: true };
 }
 
@@ -257,4 +283,41 @@ export async function whiteboardTasks(ctx: NativeContext, params: URLSearchParam
         .map((row) => ({ id: String(row.employee_id), name: names.get(String(row.employee_id)) || 'Pracownik' })),
     })),
   };
+}
+
+// ─── Osoby tablicy (u569): podgląd dla dodanych pracowników, zmienia administrator ─────────────────────────────────────
+
+/** Edycja tablicy (u571): administrator albo osoba tablicy z prawem edycji; baza bez migracji — administrator. */
+async function whiteboardCanEdit(ctx: NativeContext, boardId: string): Promise<boolean> {
+  if (ctx.employee.isAdmin) return true;
+  const { data, error } = await ctx.supabase.rpc('can_edit_whiteboard', { p_board: boardId });
+  return !error && data === true;
+}
+
+async function whiteboardMemberList(ctx: NativeContext, boardId: string): Promise<Array<{ id: string; name: string; canEdit: boolean }>> {
+  let result = await ctx.supabase.from('whiteboard_members').select('employee_id, created_at, can_edit').eq('board_id', boardId).order('created_at');
+  if (result.error?.code === '42703') result = await ctx.supabase.from('whiteboard_members').select('employee_id, created_at').eq('board_id', boardId).order('created_at') as typeof result;
+  const data = result.data as Row[] | null;
+  if (result.error || !data?.length) return [];
+  const ids = data.map((row) => String(row.employee_id));
+  const { data: people } = await ctx.supabase.from('employees').select('id, name, surname').in('id', ids);
+  const label = new Map(((people || []) as Row[]).map((row) => [String(row.id), `${row.name ?? ''} ${row.surname ?? ''}`.trim() || 'Pracownik']));
+  return data.map((row) => ({ id: String(row.employee_id), name: label.get(String(row.employee_id)) || 'Pracownik', canEdit: row.can_edit === true }));
+}
+
+export async function whiteboardMember(ctx: NativeContext, body: Row) {
+  if (!ctx.employee.isAdmin) throw new WhiteboardError('Osoby tablicy zmienia administrator.', 403);
+  const id = uuid(body.id, 'tablica');
+  const employeeId = uuid(body.employeeId, 'pracownik');
+  const canEdit = body.canEdit === true;
+  if (body.remove === true) {
+    const { error } = await ctx.supabase.from('whiteboard_members').delete().eq('board_id', id).eq('employee_id', employeeId);
+    dbFail(error, 'Nie udało się usunąć osoby z tablicy.');
+  } else {
+    // Dodanie albo zmiana prawa (podgląd / edycja) — jeden zapis.
+    const { error } = await ctx.supabase.from('whiteboard_members')
+      .upsert({ board_id: id, employee_id: employeeId, added_by: ctx.employee.id, can_edit: canEdit }, { onConflict: 'board_id,employee_id' });
+    dbFail(error, error?.code === '42703' ? 'Prawo edycji będzie dostępne po migracji 20261227190000.' : 'Nie udało się zapisać osoby — czy migracja osób tablicy jest wgrana?');
+  }
+  return { ok: true, members: await whiteboardMemberList(ctx, id) };
 }

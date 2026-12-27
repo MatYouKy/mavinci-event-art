@@ -10,6 +10,7 @@ import { isAdmin } from '@/lib/permissions';
 import FullScreenLoader from '@/components/UI/Loader/CustomModalLoader';
 import PurchaseFormModal from '@/components/crm/purchases/PurchaseFormModal';
 import PurchaseMonthView from '@/components/crm/purchases/PurchaseMonthView';
+import PurchaseReviewModal from '@/components/crm/purchases/PurchaseReviewModal';
 import {
   PurchaseErrorBox,
   PurchaseField,
@@ -70,6 +71,8 @@ function PurchasesScreen() {
   const [reviewing, setReviewing] = useState<PurchaseMonth | null>(null);
   const [decision, setDecision] = useState<Decision | null>(null);
   const [decisionNote, setDecisionNote] = useState('');
+  // Weryfikacja dokumentu zakupu (u570).
+  const [reviewDocument, setReviewDocument] = useState<PurchaseDocument | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -358,8 +361,18 @@ function PurchasesScreen() {
       {reviewing && (
         <PurchaseModal wide title={`Zakupy — ${reviewing.employee.name}`} subtitle={purchaseMonthLabel(reviewing.year, reviewing.month)} onClose={() => setReviewing(null)}>
           <PurchaseMonthView month={reviewing} futureMonth={false} onOpenFile={(document) => void openFile(document)}
+            onReview={(document) => setReviewDocument(document)}
             onDecide={(company, approve) => { setDecisionNote(''); setDecision({ month: reviewing, company, approve }); }} />
         </PurchaseModal>
+      )}
+
+      {reviewDocument && reviewing && (
+        <PurchaseReviewModal document={reviewDocument} onClose={() => setReviewDocument(null)}
+          onDone={(message) => {
+            setReviewDocument(null);
+            showSnackbar(message, 'success');
+            void openReview(reviewing.employee.id, reviewing.year, reviewing.month);
+          }} />
       )}
 
       {decision && (
@@ -375,6 +388,14 @@ function PurchasesScreen() {
             </>
           )}>
           <div className="space-y-3 text-sm text-[#e5e4e2]/80">
+            {decision.approve && (() => {
+              const waitingReview = decision.month.documents.filter((document) => document.company_id === decision.company.id && document.review === 'pending').length;
+              return waitingReview > 0 ? (
+                <p className="rounded-lg bg-amber-400/10 px-3 py-2 text-amber-100">
+                  {waitingReview} dok. czeka jeszcze na weryfikację — nie trafi do faktur spoza KSeF, dopóki go nie zaakceptujesz („Weryfikuj” przy dokumencie).
+                </p>
+              ) : null;
+            })()}
             <p>{decision.approve
               ? 'Koszty eventów z tych zakupów zostaną oznaczone jako zatwierdzone. Pracownik dostanie powiadomienie.'
               : 'Pracownik dostanie powiadomienie z uwagą i będzie mógł poprawić dokumenty, a potem wysłać rozliczenie ponownie.'}</p>

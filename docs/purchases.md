@@ -83,3 +83,21 @@ Blokady podwójnej edycji: zmiana dokumentów miesiąca i wysłanie rozliczenia 
 ## Na później
 
 - Osobna karta z subkontem dla pracownika — operacje tej karty z wyciągu jako „wydatki do udokumentowania” w „Moich wydatkach”.
+
+## Weryfikacja dokumentów (u570)
+
+- Migracja `20261227180000_purchase_review.sql`: kolumny `external_invoices.purchase_review` (`pending` / `accepted` /
+  `rejected` / `ksef`), `purchase_payment_status`, `purchase_ksef_declared`, `purchase_ksef_invoice_id`, `purchase_review_note`,
+  `purchase_reviewed_by/at`; wyzwalacz `external_invoice_purchase_review`; polityka RESTRICTIVE na odczyt.
+- Nowy zakup pracownika (nie administratora) jest „Do weryfikacji”: do akceptacji ma stan „anulowany” (zamierzony stan płatności
+  w `purchase_payment_status`), więc nie liczy się w kosztach, raportach, uzgodnieniu wyciągów ani w kandydatach kosztów eventów,
+  a zwykły odczyt tabeli (Faktury spoza KSeF, Finanse, aplikacje) go nie widzi. Akceptacja przywraca stan płatności.
+  Poprawka kwoty / pliku / sprzedawcy / numeru przez pracownika po akceptacji — znowu do weryfikacji. Zakupy sprzed zmiany — zaakceptowane.
+- Pracownik przy fakturze zaznacza „Faktura jest w KSeF” (`ksef_declared` w danych zapisu; serwer zapisuje po `purchase_save`).
+- Zatwierdzający działalność (administrator — wszędzie): Zakupy → Rozliczenia pracowników → dokument → **Weryfikuj**
+  (`src/components/crm/purchases/PurchaseReviewModal.tsx`): plik, dane pracownika obok odczytu AI (różnice, „Użyj”), faktury
+  otrzymane z KSeF z tym samym NIP-em / numerem / kwotą (±60 dni); decyzje: akceptacja (z poprawionymi polami), powiązanie
+  z fakturą z KSeF (koszt liczy się z niej), odrzucenie z uwagą, cofnięcie decyzji.
+- Serwer: `src/lib/purchases/purchaseReview.server.ts`; trasy: GET `op=reviewInfo&id=`, POST `op=analyze {id}`,
+  `op=reviewDecide {id, action: accept|ksef|reject|reopen, note?, ksefInvoiceId?, fields?}`. Mac i telefon: stan weryfikacji
+  przychodzi w dokumentach (`review`, `ksef_declared`, `review_note`, `ksef_invoice`); weryfikacja — w CRM.

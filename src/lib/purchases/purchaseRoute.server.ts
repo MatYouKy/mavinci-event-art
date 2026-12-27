@@ -1,4 +1,5 @@
 import 'server-only';
+import { purchaseReviewAnalyze, purchaseReviewDecide, purchaseReviewInfo } from './purchaseReview.server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   PurchaseError,
@@ -40,6 +41,8 @@ export async function purchasesGet(client: SupabaseClient, params: URLSearchPara
       return purchaseEventCosts(client, params.get('event'));
     case 'file':
       return purchaseFileUrl(client, params.get('id'), params.get('download') === '1');
+    case 'reviewInfo':
+      return purchaseReviewInfo(client, params.get('id'));
     default:
       throw new PurchaseError('Nieznana operacja.');
   }
@@ -93,6 +96,10 @@ export async function purchasesPost(client: SupabaseClient, request: Request) {
       return purchaseDiscard(client, body.path);
     case 'save':
       return purchaseSave(client, body.id, body.data);
+    case 'analyze':
+      return purchaseReviewAnalyze(client, body.id);
+    case 'reviewDecide':
+      return purchaseReviewDecide(client, body);
     case 'delete':
       return purchaseDelete(client, body.id);
     case 'submit':

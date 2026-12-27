@@ -33,7 +33,7 @@ export type WhiteboardLinks = {
   events: Array<{ id: string; name: string; date: string | null }>;
 };
 
-export const listWhiteboards = (params: Record<string, string> = {}) => whiteboardGet<{ boards: WhiteboardSummary[] }>('list', params);
+export const listWhiteboards = (params: Record<string, string> = {}) => whiteboardGet<{ boards: WhiteboardSummary[]; canCreate?: boolean }>('list', params);
 export const loadWhiteboard = (id: string) => whiteboardGet<{ board: WhiteboardDetail; me: { id: string; name: string } }>('board', { id });
 export const createWhiteboard = (body: { title?: string; visibility?: WhiteboardVisibility; meetingId?: string | null; eventId?: string | null; reuse?: boolean }) =>
   whiteboardPost<{ id: string; reused: boolean }>('create', body);

@@ -14,6 +14,7 @@ import { formatWhen, loadWhiteboard, whiteboardGet, whiteboardPost } from './whi
 import TaskFormModal, { type TaskFormValues } from '@/components/crm/tasks/TaskFormModal';
 import { tasksBridge } from '@/lib/CRM/tasks/tasksBridgeClient';
 import { WhiteboardShapeTasks } from './WhiteboardShapeTasks';
+import { WhiteboardMembers } from './WhiteboardMembers';
 import { BINDABLE_SHAPES, DECISION_PAIRS, cursorLabel, alignInGroup, orderDecisionArrows, arrowBetween, commonGroup, orderShapes, shapeTaskIds, taskListText, type ArrowMode, type GroupAlign, type ShapeTask } from '@/lib/whiteboards/whiteboardShapes';
 import { SCREEN_TOPIC } from '@/lib/screens/screenShared';
 import { screensForBoard } from '@/components/screens/screensApi';
@@ -91,6 +92,11 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
   const [selectedShapes, setSelectedShapes] = useState<string[]>([]);
   const [shapeTasksFor, setShapeTasksFor] = useState<{ shapeId: string; taskIds: string[] } | null>(null);
   const [snapping, setSnapping] = useState(true);
+  // Podgląd (u569): edytuje tylko administrator; dodani pracownicy oglądają tablicę na żywo, bez zmian.
+  const readOnly = board?.canEdit === false;
+  const readOnlyRef = useRef(false);
+  readOnlyRef.current = readOnly;
+  const [membersOpen, setMembersOpen] = useState(false);
   // Pasek przy zaznaczeniu (nad uchwytem obrotu): lista zadań / strzałki — pozycja w pikselach płótna.
   const [floating, setFloating] = useState<{ left: number; top: number } | null>(null);
   // Przycisk „Lista zadań” w lewym panelu właściwości Excalidraw (pod przezroczystością); gdy panelu nie ma
@@ -368,7 +374,7 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
 
   /** Zadania na tablicy (stan, osoby) → teksty list w kształtach; zapisuje jedna osoba (prowadząca), reszta tylko widzi. */
   const syncShapeTasks = async () => {
-    if (!api.current || !channel.current) return;
+    if (!api.current || !channel.current || readOnlyRef.current) return;
     const keys = Object.keys(channel.current.presenceState() || {});
     if ([myKey, ...keys].sort()[0] !== myKey) return;
     const shapes = (scene() as any[]).filter((element) => !element.isDeleted && shapeTaskIds(element).length);
@@ -636,6 +642,7 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
   }, [boardId]);
 
   const onChange = useCallback((elements: readonly WhiteboardElement[], appState: any, files: Record<string, any>) => {
+    if (readOnlyRef.current) return;
     let changed = false;
     for (const element of elements) {
       const version = Number(element.version) || 0;
@@ -698,7 +705,7 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
 
   const onPointerUpdate = useCallback((update: { pointer: { x: number; y: number; tool?: string }; button: string }) => {
     const now = Date.now();
-    if (now - lastPointer.current < 45 || !channel.current) return;
+    if (now - lastPointer.current < 45 || !channel.current || readOnlyRef.current) return;
     lastPointer.current = now;
     const selected = api.current?.getAppState?.().selectedElementIds || {};
     const payload = { from: myKey, name: cursorLabel(me?.name || '', client), x: update.pointer.x, y: update.pointer.y, tool: update.pointer.tool, button: update.button, selected };
@@ -754,9 +761,9 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
         {!embedded && (
           <Link href="/crm/whiteboards" className="rounded-lg p-1.5 text-[#e5e4e2]/70 hover:bg-white/5 hover:text-[#e5e4e2]" aria-label="Lista tablic"><ArrowLeft className="h-5 w-5" /></Link>
         )}
-        <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => void rename()} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+        <input value={title} readOnly={readOnly} onChange={(e) => setTitle(e.target.value)} onBlur={() => { if (!readOnly) void rename(); }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
           maxLength={160} className="min-w-[160px] flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-base text-[#e5e4e2] hover:border-[#d3bb73]/20 focus:border-[#d3bb73]/50 focus:outline-none sm:max-w-md" />
-        {board.visibility === 'private' && <span title="Tablica prywatna: autor, uczestnicy spotkania i osoby z dostępem do eventu" className="text-[#e5e4e2]/50"><Lock className="h-4 w-4" /></span>}
+        {board.visibility === 'private' && <span title="Tablica dla wybranych osób (podgląd); edytuje administrator" className="text-[#e5e4e2]/50"><Lock className="h-4 w-4" /></span>}
         {board.meeting && (
           <Chip href={embedded ? null : `/crm/calendar/meeting/${board.meeting.id}`}>
             <CalendarDays className="h-3.5 w-3.5" />{board.meeting.title}{board.meeting.start ? ` · ${formatWhen(board.meeting.start)}` : ''}
@@ -768,7 +775,14 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
           </Chip>
         )}
         <div className="ml-auto flex items-center gap-3">
-          {!embedded && (
+          {readOnly && <span className="rounded-full border border-[#d3bb73]/30 px-2.5 py-1 text-xs text-[#d3bb73]" title="Tablicę edytuje administrator — Ty widzisz zmiany na żywo">Podgląd</span>}
+          {board.canManage !== false && !readOnly && (
+            <button type="button" onClick={() => setMembersOpen(true)} title="Kto widzi i kto edytuje tę tablicę"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#d3bb73]/20 px-2.5 py-1.5 text-sm text-[#e5e4e2]/80 hover:bg-white/5 hover:text-[#d3bb73]">
+              <Users className="h-4 w-4" /><span className="hidden lg:inline">Osoby</span>{board.visibility === 'team' ? <span className="text-xs text-[#e5e4e2]/45">wszyscy</span> : <span className="text-xs text-[#e5e4e2]/45">{board.members?.length ?? 0}</span>}
+            </button>
+          )}
+          {!embedded && !readOnly && (
             <div onClickCapture={() => setTimeout(() => {
               void refreshScreens();
               void channel.current?.send({ type: 'broadcast', event: 'screens', payload: {} });
@@ -776,7 +790,7 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
               <ShowOnScreenButton mode="whiteboard" boardId={board.id} />
             </div>
           )}
-          <button type="button" onClick={() => {
+          {!readOnly && <button type="button" onClick={() => {
             const next = !snapping;
             setSnapping(next);
             api.current?.updateScene({ appState: { objectsSnapModeEnabled: next } });
@@ -784,20 +798,20 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
             aria-label="Linie wyrównania"
             className={`rounded-lg border p-1.5 ${snapping ? 'border-[#d3bb73]/50 bg-[#d3bb73]/15 text-[#d3bb73]' : 'border-[#d3bb73]/20 text-[#e5e4e2]/50 hover:bg-white/5'}`}>
             <Magnet className="h-4 w-4" />
-          </button>
-          <button type="button" onClick={insertLegend} title="Wstaw legendę Mavinci — znaczenie kształtów, linii i kolorów"
+          </button>}
+          {!readOnly && <button type="button" onClick={insertLegend} title="Wstaw legendę Mavinci — znaczenie kształtów, linii i kolorów"
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#d3bb73]/20 px-2.5 py-1.5 text-sm text-[#e5e4e2]/80 hover:bg-white/5 hover:text-[#d3bb73]">
             <BookOpen className="h-4 w-4" /><span className="hidden lg:inline">Legenda</span>
-          </button>
+          </button>}
           <button type="button" onClick={toggleTheme} title={theme === 'dark' ? 'Jasna tablica' : 'Ciemna tablica'} aria-label="Zmień motyw tablicy"
             className="rounded-lg border border-[#d3bb73]/20 p-1.5 text-[#e5e4e2]/70 hover:bg-white/5 hover:text-[#d3bb73]">
             {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
-          <button type="button" disabled={!selectionText} onClick={() => setTaskOpen(true)}
+          {!readOnly && <button type="button" disabled={!selectionText} onClick={() => setTaskOpen(true)}
             title={selectionText ? 'Utwórz zadanie z tekstu zaznaczonych karteczek' : 'Zaznacz karteczkę albo tekst na tablicy'}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#d3bb73]/30 bg-[#d3bb73]/10 px-2.5 py-1.5 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/20 disabled:opacity-40">
             <CheckSquare className="h-4 w-4" /><span className="hidden sm:inline">Zadanie z karteczki</span>
-          </button>
+          </button>}
           <div className="flex items-center -space-x-2" title={peers.length ? peers.map((peer) => `${peer.name} (${peer.client === 'tablet' ? 'tablet' : peer.client === 'mac' ? 'Mac' : 'przeglądarka'})`).join(', ') : 'Nikogo poza Tobą'}>
             <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1c1f33] text-[11px] font-medium text-[#1c1f33]" style={{ background: colorFor(myKey) }}>
               {me.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}
@@ -817,7 +831,7 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
         </div>
       </div>
       <div ref={canvasRef} className="relative min-h-0 flex-1">
-        {panelHost && (selectedShapes.length === 1 || selectedGroup) && createPortal(
+        {!readOnly && panelHost && (selectedShapes.length === 1 || selectedGroup) && createPortal(
           <>
             {selectedShapes.length === 1 && (scene() as any[]).find((element) => element.id === selectedShapes[0])?.type === 'diamond' && (
               <fieldset className="mt-2 border-t border-white/10 px-1 pt-2">
@@ -871,14 +885,14 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
           </>,
           panelHost,
         )}
-        {floating && !panelHost && selectedGroup && selectedShapes.length <= 1 && (
+        {!readOnly && floating && !panelHost && selectedGroup && selectedShapes.length <= 1 && (
           <div className="pointer-events-auto absolute z-[20] flex -translate-x-1/2 items-center gap-0.5 rounded-lg border border-[#d3bb73]/30 bg-[#1c1f33]/95 p-1 shadow-lg backdrop-blur"
             style={{ left: floating.left, top: floating.top - 44 }}>
             <button type="button" onClick={() => alignGroup('center')} title="Wyśrodkuj w kształcie" className="rounded-md p-1.5 text-[#d3bb73] hover:bg-[#d3bb73]/15"><Crosshair className="h-4 w-4" /></button>
             <button type="button" onClick={ungroupSelection} title="Rozgrupuj" className="rounded-md p-1.5 text-[#d3bb73] hover:bg-[#d3bb73]/15"><Ungroup className="h-4 w-4" /></button>
           </div>
         )}
-        {floating && (selectedShapes.length > 1 || (selectedShapes.length === 1 && !panelHost)) && (
+        {!readOnly && floating && (selectedShapes.length > 1 || (selectedShapes.length === 1 && !panelHost)) && (
           <div className="pointer-events-auto absolute z-[20] flex -translate-x-1/2 items-center gap-0.5 rounded-lg border border-[#d3bb73]/30 bg-[#1c1f33]/95 p-1 shadow-lg backdrop-blur"
             style={{ left: floating.left, top: floating.top }}>
             {selectedShapes.length === 1 ? (() => {
@@ -917,12 +931,17 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
           onChange={onChange as any}
           onPointerUpdate={onPointerUpdate as any}
           isCollaborating
+          viewModeEnabled={readOnly}
           langCode="pl-PL"
           theme={theme}
           name={board.title}
           UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } } }}
         />
       </div>
+      {membersOpen && (
+        <WhiteboardMembers boardId={board.id} visibility={board.visibility} members={board.members ?? []} onClose={() => setMembersOpen(false)}
+          onChanged={(patch) => setBoard((current) => (current ? { ...current, ...patch } : current))} />
+      )}
       {shapeTasksFor && (
         <WhiteboardShapeTasks
           taskIds={shapeTasksFor.taskIds}

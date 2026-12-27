@@ -258,6 +258,14 @@ export default function PurchaseFormModal({ companies, defaultCompany, document,
                   {PURCHASE_KINDS.map((kind) => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
                 </select>
               </PurchaseField>
+              {draft.kind === 'invoice' && (
+                <label className="flex items-start gap-2 rounded-lg border border-[#d3bb73]/15 bg-[#0f1119]/60 px-3 py-2 text-sm text-[#e5e4e2]/85 sm:col-span-2">
+                  <input type="checkbox" className="mt-0.5" checked={draft.ksef_declared === true} onChange={(event) => set('ksef_declared', event.target.checked)} />
+                  <span>Faktura jest w KSeF (wystawiona na NIP firmy)
+                    <span className="block text-xs text-[#e5e4e2]/50">Finanse potwierdzą ją w KSeF i powiążą — nie liczy się wtedy drugi raz jako dokument spoza KSeF. Paragon — zostaw puste.</span>
+                  </span>
+                </label>
+              )}
               <PurchaseField label="Sprzedawca">
                 <input className={purchaseInput} value={draft.seller_name} maxLength={200} onChange={(event) => set('seller_name', event.target.value)} placeholder="np. Leroy Merlin" />
               </PurchaseField>

@@ -2,7 +2,7 @@ import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/n
 import { DeviceSessionError } from '@/lib/native/deviceSession.server';
 import {
   WhiteboardError, whiteboardAddFile, whiteboardArchive, whiteboardCreate, whiteboardFile, whiteboardGet, whiteboardLinks, whiteboardList,
-  whiteboardSave, whiteboardSession, whiteboardUpdate, whiteboardTasks } from '@/lib/whiteboards/whiteboards.server';
+  whiteboardSave, whiteboardSession, whiteboardUpdate, whiteboardTasks, whiteboardMember } from '@/lib/whiteboards/whiteboards.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,6 +58,7 @@ export async function POST(request: Request) {
       case 'archive': return nativeJson(await whiteboardArchive(ctx, body));
       case 'file': return nativeJson(await whiteboardAddFile(ctx, body));
       case 'session': return nativeJson(await whiteboardSession(ctx));
+      case 'member': return nativeJson(await whiteboardMember(ctx, body));
       default: return failure('Nieznana operacja.');
     }
   } catch (error) {

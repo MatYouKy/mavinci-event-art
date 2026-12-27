@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
 import { scanPdf } from '@/lib/drive/drive.server';
 import { PurchaseScanError, readPurchaseDocument } from './purchaseScan.server';
+import { savePurchaseKsefFlag, withPurchaseReview } from './purchaseReview.server';
 import {
   PURCHASE_MAX_FILE_BYTES,
   PURCHASE_MAX_PAGE_BYTES,
@@ -90,6 +91,7 @@ export async function purchaseState(client: Client, params: { year: unknown; mon
   }
   const data = await rpc<PurchaseMonth>(client, 'purchase_month', { p_year: year, p_month: month, p_employee: self ? null : employee },
     'Nie udało się wczytać zakupów.');
+  if (data?.documents) data.documents = await withPurchaseReview(data.documents);
   return { access, month: data, categories: categories || { finance: [], event: [] } };
 }
 
@@ -209,6 +211,8 @@ export async function purchaseSave(client: Client, id: unknown, data: unknown) {
     p_id: id ? uuid(id, 'dokument') : null,
     p_data: data,
   }, 'Nie udało się zapisać zakupu.');
+  const ksef = (data as Record<string, unknown>).ksef_declared;
+  if (typeof ksef === 'boolean' && result?.document?.id) await savePurchaseKsefFlag(client, result.document.id, ksef);
   if (result?.replaced_file && result.replaced_file.startsWith('purchases/')) {
     const { error } = await createSupabaseAdminClient().storage.from(BUCKET).remove([result.replaced_file]);
     if (error) console.error('[purchases] replaced file', error.message);

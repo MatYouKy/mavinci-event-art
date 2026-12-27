@@ -29,6 +29,12 @@ export type WhiteboardDetail = WhiteboardSummary & {
   scene: { elements: WhiteboardElement[]; appState: Record<string, unknown> };
   files: string[];
   revision: number;
+  /** Edycja (u569/u571): administrator i osoby z prawem edycji; pozostali — podgląd. */
+  canEdit?: boolean;
+  /** Zarządzanie osobami i widocznością (administrator). */
+  canManage?: boolean;
+  /** Osoby dodane do tablicy: podgląd albo edycja (u571). */
+  members?: Array<{ id: string; name: string; canEdit?: boolean }>;
 };
 
 /** Element `remote` zastępuje `local`, gdy jest nowszy (wersja, potem mniejszy `versionNonce`). */

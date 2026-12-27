@@ -99,6 +99,42 @@ export interface PurchaseDocument {
   created_at: string;
   updated_at: string;
   event: PurchaseEventLink | null;
+  /** Weryfikacja (u570): do akceptacji nie liczy się w kosztach; `ksef` — powiązany z fakturą z KSeF. Brak — zaakceptowany. */
+  review?: PurchaseReviewState;
+  /** Pracownik zaznaczył, że to faktura w KSeF. */
+  ksef_declared?: boolean;
+  review_note?: string | null;
+  ksef_invoice?: { id: string; number: string; seller: string; gross: number | null; date: string | null } | null;
+}
+
+export type PurchaseReviewState = 'pending' | 'accepted' | 'rejected' | 'ksef';
+
+/** Faktura z KSeF, która może być zakupem (powód: NIP, numer, kwota). */
+export interface PurchaseKsefCandidate {
+  id: string;
+  number: string;
+  seller: string;
+  nip: string | null;
+  gross: number | null;
+  currency: string;
+  date: string | null;
+  reference: string | null;
+  reasons: string[];
+}
+
+/** Okno weryfikacji zakupu (zatwierdzający). */
+export interface PurchaseReviewInfo {
+  id: string;
+  review: PurchaseReviewState;
+  ksefDeclared: boolean;
+  note: string | null;
+  ksefInvoiceId: string | null;
+  fields: {
+    kind: string; seller_name: string; seller_nip: string; invoice_number: string; invoice_date: string; label: string;
+    amount_net: number | null; amount_gross: number | null; currency: string; payment_method: string | null;
+  };
+  file: { url: string; mime: string } | null;
+  ksefCandidates: PurchaseKsefCandidate[];
 }
 
 export interface PurchaseSettlement {
@@ -244,6 +280,8 @@ export interface PurchaseDraft {
   event_id: string;
   event_amount: string;
   event_category_id: string;
+  /** Faktura wystawiona w KSeF (u570) — finanse potwierdzą ją w KSeF zamiast dodawać jako dokument spoza KSeF. */
+  ksef_declared?: boolean;
 }
 
 /** Dzisiejsza data w Polsce (rrrr-mm-dd). */
@@ -365,6 +403,7 @@ export function purchaseDraftFrom(document: PurchaseDocument): PurchaseDraft {
     payment_method: method, category_id: document.category_id || '', notes: document.notes || '',
     event_id: document.event?.id || '', event_amount: purchaseAmountText(document.event?.amount ?? null),
     event_category_id: document.event?.category_id || '',
+    ksef_declared: document.ksef_declared === true,
   };
 }
 
@@ -412,6 +451,8 @@ export function purchasePayload(draft: PurchaseDraft, filePath?: string | null) 
     event_amount: eventId ? purchaseNumber(draft.event_amount) : null,
     event_category_id: eventId ? draft.event_category_id || null : null,
     ...(filePath ? { file_path: filePath } : {}),
+    // Zapisuje serwer CRM po `purchase_save` (u570).
+    ksef_declared: draft.kind === 'invoice' && draft.ksef_declared === true,
   };
 }
 

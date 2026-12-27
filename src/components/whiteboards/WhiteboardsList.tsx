@@ -15,6 +15,8 @@ export default function WhiteboardsList() {
   const router = useRouter();
   const params = useSearchParams();
   const [boards, setBoards] = useState<WhiteboardSummary[] | null>(null);
+  // Tablice zakłada i usuwa administrator (u569); pozostali widzą tablice, do których ich dodano (podgląd).
+  const [canCreate, setCanCreate] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
@@ -27,7 +29,9 @@ export default function WhiteboardsList() {
       const eventId = params.get('eventId');
       if (meetingId) filter.meetingId = meetingId;
       if (eventId) filter.eventId = eventId;
-      setBoards((await listWhiteboards(filter)).boards);
+      const result = await listWhiteboards(filter);
+      setBoards(result.boards);
+      setCanCreate(result.canCreate !== false);
       setError('');
     } catch (cause) {
       setError((cause as Error).message);
@@ -57,9 +61,9 @@ export default function WhiteboardsList() {
           <p className="mt-1 text-sm text-[#e5e4e2]/60">Rysowanie, karteczki i schematy na spotkaniach — na żywo w CRM, na Macu i na tablecie.</p>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => setCreating(true)} className="inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm text-[#1c1f33] hover:bg-[#d3bb73]/90">
+          {canCreate && <button type="button" onClick={() => setCreating(true)} className="inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm text-[#1c1f33] hover:bg-[#d3bb73]/90">
             <Plus className="h-4 w-4" />Nowa tablica
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -86,7 +90,7 @@ export default function WhiteboardsList() {
             <div className="pointer-events-none relative">
               <div className="mb-2 flex items-start justify-between gap-2">
                 <h3 className="text-base font-medium text-[#e5e4e2] group-hover:text-[#d3bb73]">{board.title}</h3>
-                <span className="shrink-0 text-[#e5e4e2]/40" title={board.visibility === 'private' ? 'Prywatna' : 'Zespołu'}>
+                <span className="shrink-0 text-[#e5e4e2]/40" title={board.visibility === 'private' ? 'Wybrane osoby' : 'Wszyscy pracownicy'}>
                   {board.visibility === 'private' ? <Lock className="h-4 w-4" /> : <Users className="h-4 w-4" />}
                 </span>
               </div>
@@ -98,7 +102,7 @@ export default function WhiteboardsList() {
                 {board.elements} {board.elements === 1 ? 'element' : 'elementów'} · zmiana {formatWhen(board.updatedAt)}{board.updatedBy ? ` · ${board.updatedBy}` : ''}
               </p>
             </div>
-            {board.mine && (
+            {canCreate && (
               <button type="button" onClick={() => void archive(board)} title="Usuń tablicę"
                 className="absolute bottom-4 right-4 rounded-lg p-1.5 text-[#e5e4e2]/30 opacity-0 transition-opacity hover:text-red-300 group-hover:opacity-100">
                 <Trash2 className="h-4 w-4" />
@@ -127,7 +131,7 @@ function NewWhiteboardModal({ initialMeetingId, initialEventId, onClose, onCreat
   onCreated: (id: string) => void;
 }) {
   const [title, setTitle] = useState('');
-  const [visibility, setVisibility] = useState<WhiteboardVisibility>('team');
+  const [visibility, setVisibility] = useState<WhiteboardVisibility>('private');
   const [meetingId, setMeetingId] = useState(initialMeetingId || '');
   const [eventId, setEventId] = useState(initialEventId || '');
   const [links, setLinks] = useState<WhiteboardLinks | null>(null);
@@ -175,7 +179,7 @@ function NewWhiteboardModal({ initialMeetingId, initialEventId, onClose, onCreat
             </select>
           </label>
           <div className="flex gap-2">
-            {([['team', 'Zespołu', 'Każdy pracownik może otworzyć i rysować'], ['private', 'Prywatna', 'Ty, uczestnicy spotkania i osoby z dostępem do eventu']] as const).map(([value, label, hint]) => (
+            {([['private', 'Wybrane osoby', 'Podgląd dla osób dodanych do tablicy (uczestnicy spotkania — od razu)'], ['team', 'Wszyscy pracownicy', 'Każdy pracownik ogląda; edytuje administrator']] as const).map(([value, label, hint]) => (
               <button key={value} type="button" onClick={() => setVisibility(value)}
                 className={`flex-1 rounded-xl border p-3 text-left ${visibility === value ? 'border-[#d3bb73] bg-[#d3bb73]/10' : 'border-[#d3bb73]/15'}`}>
                 <span className="block text-sm text-[#e5e4e2]">{label}</span>

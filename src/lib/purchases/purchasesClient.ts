@@ -5,6 +5,8 @@ import type {
   PurchaseEventCosts,
   PurchaseEventOption,
   PurchaseMonth,
+  PurchaseReading,
+  PurchaseReviewInfo,
   PurchaseReviewRow,
   PurchaseState,
   PurchaseUpload,
@@ -51,6 +53,10 @@ export const purchasesApi = {
   remove: (id: string) => post<{ ok: boolean }>({ op: 'delete', id }),
   submit: (companyId: string, year: number, month: number, note: string) =>
     post<PurchaseMonth>({ op: 'submit', companyId, year, month, note }),
+  reviewInfo: (id: string) => call<PurchaseReviewInfo>(`${BASE}?op=reviewInfo&id=${encodeURIComponent(id)}`),
+  analyze: (id: string) => post<{ reading: PurchaseReading | null; readingError: string | null }>({ op: 'analyze', id }),
+  reviewDecide: (body: { id: string; action: 'accept' | 'ksef' | 'reject' | 'reopen'; note?: string; ksefInvoiceId?: string; fields?: Record<string, unknown> }) =>
+    post<{ ok: boolean }>({ op: 'reviewDecide', ...body }),
   decide: (settlementId: string, approve: boolean, note: string) =>
     post<PurchaseMonth>({ op: 'decide', settlementId, approve, note }),
 };
