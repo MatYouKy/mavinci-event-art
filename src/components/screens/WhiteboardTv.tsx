@@ -104,7 +104,11 @@ export default function WhiteboardTv({ board, device, channel, theme = 'dark' }:
   }, [channel, device.screenId, board.id, fit, loadFile, scheduleView]);
 
   return (
-    <div className="h-full w-full">
+    <div className="relative h-full w-full">
+      {/* Nazwa tablicy w lewym górnym rogu ekranu. */}
+      <div className={`pointer-events-none absolute left-6 top-5 z-10 max-w-[45vw] truncate rounded-2xl px-5 py-2.5 text-3xl font-light shadow-lg backdrop-blur ${theme === 'light' ? 'bg-white/85 text-[#1c1f33]' : 'bg-[#1c1f33]/85 text-[#e5e4e2]'}`}>
+        {board.title}
+      </div>
       <style>{'.excalidraw .App-menu, .excalidraw .layer-ui__wrapper__footer, .excalidraw .welcome-screen-center { display: none !important; }'}</style>
       <Excalidraw
         excalidrawAPI={(instance: any) => {

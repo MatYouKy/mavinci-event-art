@@ -58,3 +58,11 @@ test('wyjścia decyzji: pierwsze w prawo', () => {
   const left = { id: 'left', x: 0, y: 0, points: [[0, 0], [-140, 10]] };
   assert.deepEqual(orderDecisionArrows([down, right, left]).map((a) => a.id), ['right', 'down']);
 });
+
+import { cursorLabel } from '../src/lib/whiteboards/whiteboardShapes.ts';
+
+test('podpis kursora', () => {
+  assert.equal(cursorLabel('Mateusz Kwiatkowski', 'web'), 'MK');
+  assert.equal(cursorLabel('Mateusz Kwiatkowski', 'mac'), 'MK (Mac)');
+  assert.equal(cursorLabel('Mateusz Kwiatkowski', 'tablet'), 'MK (iOS)');
+});

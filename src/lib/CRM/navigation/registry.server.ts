@@ -95,6 +95,14 @@ export const allNavigation: NavigationItemDTO[] = [
         iconKey: 'whiteboards',
       },
       {
+        // Weekly (u563/u567): kierunek firmy, cele z krokami, przegląd tygodnia — zarządzający i uczestnicy weekly.
+        key: 'whiteboards',
+        name: 'Weekly',
+        href: '/crm/weekly',
+        iconKey: 'weekly',
+        weeklyAccess: true,
+      },
+      {
         // Ekrany TV (u564): parowanie telewizorów i co pokazują (tablica, weekly, zegar).
         key: 'whiteboards',
         name: 'Ekrany TV',
@@ -102,14 +110,6 @@ export const allNavigation: NavigationItemDTO[] = [
         iconKey: 'screens',
       },
     ],
-  },
-  {
-    // Weekly (u563): cotygodniowe spotkanie — kierunek firmy, główne cele z krokami (zadania CRM), przegląd tygodnia, notatki.
-    key: 'weekly',
-    name: 'Weekly',
-    href: '/crm/weekly',
-    iconKey: 'weekly',
-    weeklyAccess: true,
   },
   {
     key: 'events',

@@ -14,7 +14,7 @@ import { formatWhen, loadWhiteboard, whiteboardGet, whiteboardPost } from './whi
 import TaskFormModal, { type TaskFormValues } from '@/components/crm/tasks/TaskFormModal';
 import { tasksBridge } from '@/lib/CRM/tasks/tasksBridgeClient';
 import { WhiteboardShapeTasks } from './WhiteboardShapeTasks';
-import { BINDABLE_SHAPES, DECISION_PAIRS, alignInGroup, orderDecisionArrows, arrowBetween, commonGroup, orderShapes, shapeTaskIds, taskListText, type ArrowMode, type GroupAlign, type ShapeTask } from '@/lib/whiteboards/whiteboardShapes';
+import { BINDABLE_SHAPES, DECISION_PAIRS, cursorLabel, alignInGroup, orderDecisionArrows, arrowBetween, commonGroup, orderShapes, shapeTaskIds, taskListText, type ArrowMode, type GroupAlign, type ShapeTask } from '@/lib/whiteboards/whiteboardShapes';
 import { SCREEN_TOPIC } from '@/lib/screens/screenShared';
 import { screensForBoard } from '@/components/screens/screensApi';
 import { ShowOnScreenButton } from '@/components/screens/ShowOnScreenButton';
@@ -701,7 +701,7 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
     if (now - lastPointer.current < 45 || !channel.current) return;
     lastPointer.current = now;
     const selected = api.current?.getAppState?.().selectedElementIds || {};
-    const payload = { from: myKey, name: me?.name, x: update.pointer.x, y: update.pointer.y, tool: update.pointer.tool, button: update.button, selected };
+    const payload = { from: myKey, name: cursorLabel(me?.name || '', client), x: update.pointer.x, y: update.pointer.y, tool: update.pointer.tool, button: update.button, selected };
     void channel.current.send({ type: 'broadcast', event: 'pointer', payload });
     if (screenChannels.current.size) toScreens('pointer', { ...payload, selected: undefined, color: colorFor(myKey) });
   }, [myKey, me]);

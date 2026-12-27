@@ -19,6 +19,13 @@ export function shapeTaskIds(element: { customData?: Record<string, any> | null 
 /** Inicjały osoby („Mateusz Kwiatkowski” → „MK”). */
 export const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((part) => part[0]).join('').slice(0, 2).toUpperCase();
 
+/** Podpis kursora na tablicy: inicjały i urządzenie — „MK (Mac)”, „MK (iOS)”, w CRM w przeglądarce same inicjały. */
+export const cursorLabel = (name: string, client: string) => {
+  const device = client === 'mac' ? 'Mac' : client === 'tablet' ? 'iOS' : '';
+  const who = initials(name) || '?';
+  return device ? `${who} (${device})` : who;
+};
+
 /** Tekst listy w kształcie: „☐ Zadanie · MK, JN” / „☑ Zadanie”, wolne zadania z dopiskiem. */
 export function taskListText(tasks: ShapeTask[]): string {
   if (!tasks.length) return '';
