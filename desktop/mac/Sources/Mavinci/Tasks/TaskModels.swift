@@ -69,6 +69,8 @@ struct BoardTask: Codable, Hashable, Identifiable {
     var priority: String
     var boardColumn: String
     var orderIndex: Int
+    /// Ręczna kolejność w kolumnie ustawiona przez administratora (u566); brak — wg priorytetu, na górze.
+    var boardOrder: Int? = nil
     var dueDate: String?
     var createdBy: String?
     var createdAt: String
@@ -94,9 +96,11 @@ struct BoardTask: Codable, Hashable, Identifiable {
     var dueTime: String? { dueDate.flatMap(TaskDates.time) }
 }
 
-/// Kolejność kart jak w CRM: priorytet (od pilnych), termin (najbliższy), kolejność na tablicy.
+/// Kolejność kart jak w CRM: ręczna kolejność administratora (u566; brak = na górze), priorytet (od pilnych), termin,
+/// kolejność na tablicy.
 func sortBoardTasks(_ tasks: [BoardTask]) -> [BoardTask] {
     tasks.sorted { a, b in
+        if (a.boardOrder ?? 0) != (b.boardOrder ?? 0) { return (a.boardOrder ?? 0) < (b.boardOrder ?? 0) }
         if a.priorityKind.rank != b.priorityKind.rank { return a.priorityKind.rank > b.priorityKind.rank }
         switch (a.due, b.due) {
         case let (x?, y?): if x != y { return x < y }

@@ -10,22 +10,51 @@ import { whiteboardBackground, whiteboardMerge, type WhiteboardElement } from '@
 /*
  * Tablica na ekranie TV (u564): Excalidraw tylko do oglądania (bez narzędzi), na żywo — zmiany i kursory przychodzą kanałem
  * ekranu od osób rysujących (edytor tablicy przekazuje je ekranom pokazującym tę tablicę). Po wejściu ekran prosi o bieżącą
- * scenę („hello”); widok sam dopasowuje się do zawartości po każdej zmianie.
+ * scenę („hello”). Widok: taki sam obszar płótna jak u osoby, która ostatnio przybliżyła lub przesunęła tablicę („view”);
+ * dopóki nikt nie ruszył widokiem — sam dopasowuje się do zawartości po każdej zmianie.
  */
-export default function WhiteboardTv({ board, device, channel }: {
+type View = { x: number; y: number; w: number; h: number };
+export default function WhiteboardTv({ board, device, channel, theme = 'dark' }: {
   board: { id: string; title: string; elements: any[]; appState: Record<string, unknown>; files: string[] };
   device: { screenId: string; secret: string };
   channel: RealtimeChannel | null;
+  /** Motyw ekranu z ustawień w „Ekrany TV”. */
+  theme?: 'dark' | 'light';
 }) {
   const api = useRef<any>(null);
   const lib = useRef<any>(null);
   const fitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const collaborators = useRef(new Map<string, any>());
   const loaded = useRef(new Set<string>());
+  const view = useRef<View | null>(null);
+  const frame = useRef<number | null>(null);
+
+  /** Ten sam obszar sceny co u piszącego, dopasowany do proporcji telewizora (cały widoczny, wyśrodkowany). */
+  const applyView = useCallback(() => {
+    frame.current = null;
+    const target = view.current;
+    if (!api.current || !target) return;
+    const state = api.current.getAppState();
+    const width = Number(state.width) || window.innerWidth;
+    const height = Number(state.height) || window.innerHeight;
+    const zoom = Math.min(30, Math.max(0.1, Math.min(width / target.w, height / target.h)));
+    const centerX = target.x + target.w / 2;
+    const centerY = target.y + target.h / 2;
+    api.current.updateScene({ appState: { zoom: { value: zoom }, scrollX: width / (2 * zoom) - centerX, scrollY: height / (2 * zoom) - centerY } });
+  }, []);
+  const scheduleView = useCallback(() => {
+    if (frame.current == null) frame.current = window.requestAnimationFrame(applyView);
+  }, [applyView]);
+
+  useEffect(() => {
+    window.addEventListener('resize', scheduleView);
+    return () => { window.removeEventListener('resize', scheduleView); if (frame.current != null) window.cancelAnimationFrame(frame.current); };
+  }, [scheduleView]);
 
   useEffect(() => { void import('@excalidraw/excalidraw').then((mod) => { lib.current = mod; }); }, []);
 
   const fit = useCallback(() => {
+    if (view.current) return;
     if (fitTimer.current) clearTimeout(fitTimer.current);
     fitTimer.current = setTimeout(() => {
       try { api.current?.scrollToContent(undefined, { fitToViewport: true, viewportZoomFactor: 0.9, animate: true }); } catch { /* */ }
@@ -52,6 +81,13 @@ export default function WhiteboardTv({ board, device, channel }: {
         const merged = whiteboardMerge(api.current.getSceneElementsIncludingDeleted() as WhiteboardElement[], payload.elements);
         if (merged.changed) { api.current.updateScene({ elements: merged.elements, ...quiet() }); fit(); }
       })
+      .on('broadcast', { event: 'view' }, ({ payload }) => {
+        const next = { x: Number(payload?.x), y: Number(payload?.y), w: Number(payload?.w), h: Number(payload?.h) };
+        if (![next.x, next.y, next.w, next.h].every(Number.isFinite) || next.w <= 0 || next.h <= 0) return;
+        if (fitTimer.current) clearTimeout(fitTimer.current);
+        view.current = next;
+        scheduleView();
+      })
       .on('broadcast', { event: 'file' }, ({ payload }) => { if (typeof payload?.fileId === 'string') void loadFile(payload.fileId); })
       .on('broadcast', { event: 'pointer' }, ({ payload }) => {
         if (!api.current || !payload?.from) return;
@@ -65,7 +101,7 @@ export default function WhiteboardTv({ board, device, channel }: {
     // Prośba o bieżącą scenę do osób rysujących (zapis w bazie może być o kilka sekund starszy).
     const hello = setTimeout(() => { void channel.send({ type: 'broadcast', event: 'hello', payload: { from: `tv-${device.screenId}`, boardId: board.id } }); }, 1500);
     return () => clearTimeout(hello);
-  }, [channel, device.screenId, board.id, fit, loadFile]);
+  }, [channel, device.screenId, board.id, fit, loadFile, scheduleView]);
 
   return (
     <div className="h-full w-full">
@@ -76,10 +112,10 @@ export default function WhiteboardTv({ board, device, channel }: {
           for (const fileId of board.files) void loadFile(fileId);
           fit();
         }}
-        initialData={{ elements: board.elements as any, appState: { viewBackgroundColor: whiteboardBackground(board.appState.viewBackgroundColor), theme: 'dark' }, scrollToContent: true }}
+        initialData={{ elements: board.elements as any, appState: { viewBackgroundColor: whiteboardBackground(board.appState.viewBackgroundColor), theme }, scrollToContent: true }}
         viewModeEnabled
         zenModeEnabled
-        theme="dark"
+        theme={theme}
         langCode="pl-PL"
         UIOptions={{ canvasActions: { changeViewBackgroundColor: false, clearCanvas: false, export: false, loadScene: false, saveAsImage: false, saveToActiveFile: false, toggleTheme: false } }}
       />

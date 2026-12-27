@@ -4,7 +4,7 @@ import type { NativeContext } from '@/lib/native/auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
 import { weeklyOverview } from '@/lib/weekly/weekly.server';
 import { weekStart } from '@/lib/weekly/weeklyShared';
-import { screenOnline, type ScreenMode, type ScreenSummary } from './screenShared';
+import { screenOnline, screenSettings, type ScreenMode, type ScreenSummary } from './screenShared';
 
 /*
  * Ekrany TV (u564). Telewizor otwiera `/ekran` (Sony Bravia — aplikacja Android TV `tv/android`, Samsung — przeglądarka)
@@ -15,7 +15,8 @@ import { screenOnline, type ScreenMode, type ScreenSummary } from './screenShare
 type Row = Record<string, any>;
 
 export class ScreenError extends Error {
-  constructor(message: string, readonly status = 400) {
+  /** `revoked` — ekran naprawdę odłączony w CRM (tylko wtedy ekran wraca do parowania). */
+  constructor(message: string, readonly status = 400, readonly code: 'revoked' | null = null) {
     super(message);
   }
 }
@@ -110,10 +111,20 @@ async function screenRow(body: Row, ip = ''): Promise<Row> {
   const secret = String(body.secret || '');
   if (!UUID.test(screenId) || secret.length < 32) throw new ScreenError('Ekran nie jest sparowany.', 401);
   const db = admin();
-  const { data } = await db.from('display_screens').select('id, name, secret_hash, live_key, mode, board_id, week, updated_at, last_seen_at, last_ip, revoked_at, paired_at')
+  // Błąd bazy (np. kolumna z niewgranej jeszcze migracji) to nie odłączenie — ekran ma ponawiać, a nie wracać do parowania.
+  let result = await db.from('display_screens').select('id, name, secret_hash, live_key, mode, board_id, week, updated_at, last_seen_at, last_ip, revoked_at, paired_at, settings')
     .eq('id', screenId).maybeSingle();
+  if (result.error?.code === '42703') {
+    result = await db.from('display_screens').select('id, name, secret_hash, live_key, mode, board_id, week, updated_at, last_seen_at, revoked_at, paired_at')
+      .eq('id', screenId).maybeSingle() as typeof result;
+  }
+  if (result.error) {
+    console.error('[screens] row', result.error);
+    throw new ScreenError('Chwilowy problem z połączeniem z CRM — ponawiam.', 503);
+  }
+  const data = result.data as Row | null;
   if (!data || data.revoked_at || !data.paired_at || !data.secret_hash || !same(String(data.secret_hash), sha(secret))) {
-    throw new ScreenError('Ekran został odłączony w CRM — sparuj go ponownie.', 401);
+    throw new ScreenError('Ekran został odłączony w CRM — sparuj go ponownie.', 401, 'revoked');
   }
   if (!data.last_seen_at || Date.now() - Date.parse(String(data.last_seen_at)) > 60_000 || (ip && ip !== data.last_ip)) {
     await db.from('display_screens').update({ last_seen_at: new Date().toISOString(), ...(ip ? { last_ip: ip } : {}) }).eq('id', screenId);
@@ -130,7 +141,7 @@ export async function screenPing(body: Row, ip = '') {
 /** Pełny stan: tablica (scena i lista obrazów) albo weekly tygodnia. */
 export async function screenState(body: Row) {
   const row = await screenRow(body);
-  const base = { name: String(row.name), mode: row.mode as ScreenMode, updatedAt: String(row.updated_at), liveKey: String(row.live_key) };
+  const base = { name: String(row.name), mode: row.mode as ScreenMode, updatedAt: String(row.updated_at), liveKey: String(row.live_key), settings: screenSettings(row.settings) };
   const db = admin();
   if (row.mode === 'whiteboard' && row.board_id) {
     const [{ data: board }, { data: files }] = await Promise.all([
@@ -176,15 +187,20 @@ function summary(row: Row, boards: Map<string, string>): ScreenSummary {
   return {
     id: String(row.id), name: String(row.name), mode: row.mode as ScreenMode, boardId: row.board_id ?? null,
     boardTitle: row.board_id ? boards.get(String(row.board_id)) || null : null, week: row.week ?? null, liveKey: String(row.live_key),
-    lastSeenAt: row.last_seen_at ?? null, online: screenOnline(row.last_seen_at ?? null), lastIp: row.last_ip ?? null,
+    lastSeenAt: row.last_seen_at ?? null, online: screenOnline(row.last_seen_at ?? null), lastIp: row.last_ip ?? null, settings: screenSettings(row.settings),
   };
 }
 
 export async function screensList(ctx: NativeContext) {
   await requireActive(ctx);
   const db = admin();
-  const { data, error } = await db.from('display_screens').select('id, name, mode, board_id, week, live_key, last_seen_at, last_ip')
+  let { data, error } = await db.from('display_screens').select('id, name, mode, board_id, week, live_key, last_seen_at, last_ip, settings')
     .not('paired_at', 'is', null).is('revoked_at', null).order('name');
+  if (error?.code === '42703') {
+    // Baza bez migracji ustawień / adresu ekranu — lista działa, bez tych pól.
+    ({ data, error } = await db.from('display_screens').select('id, name, mode, board_id, week, live_key, last_seen_at')
+      .not('paired_at', 'is', null).is('revoked_at', null).order('name') as any);
+  }
   check(error, 'Nie udało się pobrać ekranów.');
   const rows = (data || []) as Row[];
   const boardIds = Array.from(new Set(rows.map((row) => row.board_id).filter(Boolean)));
@@ -273,6 +289,18 @@ export async function screenRename(ctx: NativeContext, body: Row) {
   const { error } = await admin().from('display_screens').update({ name }).eq('id', id);
   check(error, 'Nie udało się zmienić nazwy ekranu.');
   return { ok: true };
+}
+
+/** Ustawienia ekranu (administrator): przewijanie list weekly; ekran wczytuje je od razu (zmiana znacznika). */
+export async function screenSaveSettings(ctx: NativeContext, body: Row) {
+  if (!ctx.employee.isAdmin) throw new ScreenError('Ustawienia ekranu zmienia administrator.', 403);
+  const id = String(body.id || '');
+  if (!UUID.test(id)) throw new ScreenError('Nieprawidłowy ekran.');
+  const settings = screenSettings(body.settings);
+  const { data, error } = await admin().from('display_screens')
+    .update({ settings, updated_by: ctx.employee.id, updated_at: new Date().toISOString() }).eq('id', id).select('live_key').maybeSingle();
+  check(error, 'Nie udało się zapisać ustawień ekranu.');
+  return { ok: true, settings, liveKey: data?.live_key ? String(data.live_key) : null };
 }
 
 /** Odłączenie ekranu: sekret i klucz kanału przestają działać (ekran wraca do parowania). */

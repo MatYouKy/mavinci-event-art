@@ -1,12 +1,12 @@
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
-import { ScreenError, requestIp, screenPair, screenPreview, screenRemove, screenRename, screenShow, screensForBoard, screensList } from '@/lib/screens/screens.server';
+import { ScreenError, requestIp, screenPair, screenPreview, screenRemove, screenRename, screenSaveSettings, screenShow, screensForBoard, screensList } from '@/lib/screens/screens.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /*
  * Ekrany TV (u564) w CRM i aplikacjach: GET op=list | forBoard&id; POST op=preview {code} | pair {code, name, otherNetwork?} | show {id, mode, boardId?, week?} |
- * rename {id, name} | remove {id}. Parowanie, nazwy i odłączanie — administrator; przełączanie — każdy pracownik.
+ * rename {id, name} | remove {id} | settings {id, settings}. Parowanie, nazwy i odłączanie — administrator; przełączanie — każdy pracownik.
  */
 
 const failure = (message: string, status = 400) => nativeJson({ error: message }, status);
@@ -43,6 +43,7 @@ export async function POST(request: Request) {
       case 'show': return nativeJson(await screenShow(ctx, body));
       case 'rename': return nativeJson(await screenRename(ctx, body));
       case 'remove': return nativeJson(await screenRemove(ctx, body));
+      case 'settings': return nativeJson(await screenSaveSettings(ctx, body));
       default: return failure('Nieznana operacja.');
     }
   } catch (error) {

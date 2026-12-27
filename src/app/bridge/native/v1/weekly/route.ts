@@ -1,6 +1,6 @@
 import { nativeContext, nativeJson, nativeUnauthorized, readJson } from '@/lib/native/auth';
 import {
-  WeeklyError, weeklyDirectionSave, weeklyGoalArchive, weeklyGoalOrder, weeklyGoalSave, weeklyNotesSave, weeklyOverview, weeklyStepLink,
+  WeeklyError, weeklyDirectionSave, weeklyGoalArchive, weeklyGoalOrder, weeklyGoalSave, weeklyMemberSave, weeklyNotesSave, weeklyOverview, weeklyStepLink,
   weeklyStepUnlink,
 } from '@/lib/weekly/weekly.server';
 
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 /*
  * Weekly i cele firmy (u563): GET op=overview[&week=YYYY-MM-DD] (kierunek, cele z krokami, notatki, przegląd tygodnia);
  * POST op=direction {vision, mission, values} | goalSave {id?, title, description, serves, ownerId, targetDate, status, color} |
- * goalArchive {id} | goalOrder {ids} | stepLink {goalId, taskId} | stepUnlink {goalId, taskId} | notes {week, notes, decisions}.
+ * goalArchive {id} | goalOrder {ids} | stepLink {goalId, taskId} | stepUnlink {goalId, taskId} | notes {week, notes, decisions} | member {employeeId, remove?} (uczestnicy weekly, u567).
  */
 
 const failure = (message: string, status = 400) => nativeJson({ error: message }, status);
@@ -50,6 +50,7 @@ export async function POST(request: Request) {
       case 'stepLink': return nativeJson(await weeklyStepLink(ctx, body));
       case 'stepUnlink': return nativeJson(await weeklyStepUnlink(ctx, body));
       case 'notes': return nativeJson(await weeklyNotesSave(ctx, body));
+      case 'member': return nativeJson(await weeklyMemberSave(ctx, body));
       default: return failure('Nieznana operacja.');
     }
   } catch (error) {

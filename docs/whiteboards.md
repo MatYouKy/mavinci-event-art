@@ -52,7 +52,8 @@ POST `create {title?, visibility?, meetingId?, eventId?, reuse?}`, `save {id, el
   ekran odbiera swój sekret (w bazie skrót) i klucz kanału. Odłączenie w CRM unieważnia sekret i klucz.
 - Ekran nie ma konta: dane czyta serwer kluczem serwisowym (`/bridge/screen`: pairStart, pairStatus, ping, state, file) —
   tylko wybraną tablicę albo weekly (bez prywatnych spotkań i zadań).
-- Tryby: tablica (Excalidraw tylko do oglądania, sam dopasowuje widok), weekly (`WeeklyTvView`), zegar.
+- Tryby: tablica (Excalidraw tylko do oglądania; pokazuje ten sam obszar płótna co osoba, która ostatnio przybliżyła lub
+  przesunęła tablicę — zdarzenie „view” z edytora; zanim ktoś ruszy widokiem, sam dopasowuje się do zawartości), weekly (`WeeklyTvView`), zegar.
 - Na żywo: kanał `screen-live:<klucz>` (polityki dla `anon` i `authenticated`, tylko znany klucz sparowanego ekranu).
   Edytor tablicy przekazuje tam zmiany, obrazy i kursory, jeśli tablica jest na jakimś ekranie (`screensForBoard`, co 30 s
   i na sygnał „screens”), i odpowiada na „hello” ekranu pełną sceną; CRM wysyła „control” (przełączenie) i „weekly”
@@ -63,3 +64,16 @@ POST `create {title?, visibility?, meetingId?, eventId?, reuse?}`, `save {id, el
   (podsunięty kod) — chyba że administrator potwierdzi. Limit 3 oczekujących kodów na adres. Opcjonalnie `SCREEN_ALLOWED_IPS`
   (np. `83.12.34.56, 10.0.0.*`) — strona ekranu działa wtedy tylko z sieci biura. Ostatni adres ekranu widać na liście.
 - Migracja `20261226240000_display_screens.sql` (po migracjach tablic i weekly).
+
+## Kształty: lista zadań, strzałki, wyrównanie (u565)
+- **Lista zadań w kształcie**: zaznacz jeden kształt (prostokąt, elipsa, romb) → „Lista zadań”. Każdy wiersz to zadanie
+  firmowe (bez przypisania — każdy może kliknąć „Biorę”); w oknie: odhaczanie, zapis/rezygnacja, otwarcie w CRM, odpięcie.
+  Kształt trzyma identyfikatory w `customData.mavinciTasks`, tekst listy (☐/☑ i inicjały) to osobny element w grupie
+  z kształtem (`customData.mavinciTaskListFor`), wewnątrz kształtu (kształt rośnie) albo pod nim, gdy kształt ma podpis.
+  Stan zadań: `GET op=tasks&ids=` (dostęp jak w zadaniach); odświeżany po wejściu i co 45 s — zapisuje tylko osoba
+  prowadząca (najmniejszy klucz obecności), żeby kilka osób nie nadpisywało tekstu.
+- **Połącz**: 2+ zaznaczone kształty → strzałki →, ←, ↔ między kolejnymi (od lewej do prawej albo z góry na dół),
+  przyklejone do kształtów (`startBinding`/`endBinding` + `boundElements`) — idą za kształtami przy przesuwaniu.
+  Geometria: `src/lib/whiteboards/whiteboardShapes.ts`, testy `tests/whiteboard-shapes.test.mts`.
+- **Linie wyrównania**: przyciąganie do obiektów Excalidraw (`objectsSnapModeEnabled`) domyślnie włączone; przycisk
+  z magnesem albo Alt+S.

@@ -23,7 +23,7 @@ const CHUNK = 150;
 type Row = Record<string, any>;
 type Item = { id: string; item: Record<string, unknown> };
 
-const FIELDS = 'id,title,description,priority,status,board_column,order_index,due_date,created_by,created_at,updated_at,currently_working_by,inquiry_id,event_id,is_private,owner_id';
+const FIELDS = 'id,title,description,priority,status,board_column,order_index,board_order,due_date,created_by,created_at,updated_at,currently_working_by,inquiry_id,event_id,is_private,owner_id';
 
 async function pages(build: () => any): Promise<Row[]> {
   const rows: Row[] = [];
@@ -122,6 +122,7 @@ async function loadBoard(ctx: NativeContext, board: TaskBoard, eventId?: string 
         priority: String(t.priority || 'medium'),
         boardColumn: String(t.board_column || t.status || 'todo'),
         orderIndex: Number(t.order_index || 0),
+        boardOrder: t.board_order == null ? null : Number(t.board_order),
         dueDate: t.due_date ?? null,
         createdBy: t.created_by ?? null,
         createdAt: t.created_at,

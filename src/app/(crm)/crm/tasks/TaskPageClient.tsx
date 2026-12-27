@@ -13,7 +13,6 @@ import {
   GripVertical,
   Play,
   Clock,
-  FileText,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 import { shouldAutomateTaskTimer } from '@/lib/CRM/tasks/taskTimerPreference';
@@ -23,10 +22,9 @@ import { useCurrentEmployee } from '@/hooks/useCurrentEmployee';
 import { useMobile } from '@/hooks/useMobile';
 import TaskCard from '@/components/crm/TaskCard';
 import TaskSearchInput, { useTaskSearch } from '@/components/crm/TaskSearchInput';
-import TaskDueField from '@/components/crm/tasks/TaskDueField';
-import TaskAttachmentDropzone from '@/components/crm/tasks/TaskAttachmentDropzone';
-import { ChecklistDraftEditor, useChecklistDraft } from '@/components/crm/tasks/TaskChecklist';
-import { taskDueIso, taskDueParts } from '@/lib/CRM/tasks/taskDue';
+import TaskFormModal, { taskFormDue, type TaskFormValues } from '@/components/crm/tasks/TaskFormModal';
+import { reorderedIds } from '@/lib/CRM/tasks/taskOrder';
+import { tasksBridge } from '@/lib/CRM/tasks/tasksBridgeClient';
 import {
   useGetTasksListQuery,
   useCreateTaskMutation,
@@ -42,19 +40,6 @@ export const revalidate = 0;
 type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
 type TaskStatus = 'todo' | 'in_progress' | 'review' | 'completed' | 'cancelled';
 type TaskBoardColumn = 'todo' | 'in_progress' | 'review' | 'completed';
-
-function TaskAttachmentPreview({ file }: { file: File }) {
-  const [preview, setPreview] = useState<string | null>(null);
-  useEffect(() => {
-    if (!file.type.startsWith('image/')) { setPreview(null); return; }
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-  return preview
-    ? <img src={preview} alt={file.name} className="h-12 w-12 shrink-0 rounded object-cover" />
-    : <FileText className="h-12 w-12 shrink-0 p-2 text-[#d3bb73]" />;
-}
 
 interface TaskColumnProps {
   column: { id: string; label: string; color: string };
@@ -74,6 +59,10 @@ interface TaskColumnProps {
   onEdit: (task?: any, defaultColumn?: string) => void;
   onDelete: (taskId: string) => void;
   onStartTimer: (task: any) => void;
+  /** Ręczna kolejność (u566, administrator): miejsce upuszczenia w tej kolumnie. */
+  canReorder?: boolean;
+  dropIndex?: number | null;
+  onCardDragOver?: (columnId: string, index: number) => void;
 }
 
 const TaskColumn = memo(function TaskColumn({
@@ -94,7 +83,12 @@ const TaskColumn = memo(function TaskColumn({
   onEdit,
   onDelete,
   onStartTimer,
+  canReorder = false,
+  dropIndex = null,
+  onCardDragOver,
 }: TaskColumnProps) {
+  const marker = <div className="pointer-events-none h-0.5 rounded-full bg-[#d3bb73] shadow-[0_0_8px_#d3bb73]" />;
+  const reorderHere = canReorder && draggedTask?.board_column === column.id;
   return (
     <div
       onDragOver={(e) => onDragOver(e, column.id)}
@@ -129,13 +123,18 @@ const TaskColumn = memo(function TaskColumn({
       <div
         className={`flex-1 overflow-y-auto ${isMobile ? '-mr-1 space-y-2 pr-1' : '-mr-2 space-y-3 pr-2'}`}
       >
-        {tasks.map((task) => {
+        {tasks.map((task, index) => {
           return (
+            <div key={task.id}>
+            {reorderHere && dropIndex === index && marker}
             <div
-              key={task.id}
               draggable={canMove}
               onDragStart={() => onDragStart(task)}
               onDragEnd={onDragEnd}
+              onDragOver={reorderHere ? (e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                onCardDragOver?.(column.id, e.clientY < rect.top + rect.height / 2 ? index : index + 1);
+              } : undefined}
               className="cursor-move"
             >
               <TaskCard
@@ -173,6 +172,8 @@ const TaskColumn = memo(function TaskColumn({
                 ) : undefined}
               />
             </div>
+            {reorderHere && dropIndex === tasks.length && index === tasks.length - 1 && marker}
+            </div>
           );
         })}
       </div>
@@ -208,13 +209,6 @@ interface Task {
   }[];
 }
 
-interface Employee {
-  id: string;
-  name: string;
-  surname: string;
-  email: string;
-}
-
 export function TasksPageClient({ initialTasks, inquiryId, employeeId, canManageInquiry, openCreateModal = false, onCreateModalHandled }: {
   initialTasks: Task[];
   inquiryId?: string;
@@ -238,35 +232,15 @@ export function TasksPageClient({ initialTasks, inquiryId, employeeId, canManage
   const [updateTask] = useUpdateTaskMutation();
   const [deleteTask] = useDeleteTaskMutation();
 
-  const [employees, setEmployees] = useState<Employee[]>([] as Employee[]);
-  const [showModal, setShowModal] = useState(false);
-  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  // Formularz zadania (wspólny komponent `TaskFormModal`): edytowane zadanie albo nowe w kolumnie.
+  const [taskForm, setTaskForm] = useState<{ task: Task | null; column: TaskBoardColumn } | null>(null);
   const [draggedTask, setDraggedTask] = useState<Task | null>(null);
+  // Ręczna kolejność kart (u566): tylko administrator, na tablicy zadań firmowych, bez aktywnego wyszukiwania.
+  const [dropTarget, setDropTarget] = useState<{ columnId: string; index: number } | null>(null);
   const [showTimerModal, setShowTimerModal] = useState(false);
   const [taskToStart, setTaskToStart] = useState<Task | null>(null);
   const [activeTimer, setActiveTimer] = useState<any>(null);
 
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    priority: 'medium' as TaskPriority,
-    board_column: 'todo' as TaskBoardColumn,
-    due_date: '',
-    /** Godzina terminu (`HH:MM`, czas polski); pusta — cały dzień. */
-    due_time: '',
-    assigned_employees: [] as string[],
-  });
-
-  const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
-  const [dueDateValid, setDueDateValid] = useState(true);
-  const [employeeSearch, setEmployeeSearch] = useState('');
-  const [filteredEmployees, setFilteredEmployees] = useState<Employee[]>([]);
-  const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
-  const [savedTaskId, setSavedTaskId] = useState<string | null>(null);
-  const savedTaskIdRef = useRef<string | null>(null);
-  // Lista do odhaczenia (u536) — zapis razem z zadaniem, przed załącznikami.
-  const checklist = useChecklistDraft(editingTask?.id ?? null, showModal);
   const [dragOverColumn, setDragOverColumn] = useState<TaskBoardColumn | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const autoScrollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -299,29 +273,11 @@ export function TasksPageClient({ initialTasks, inquiryId, employeeId, canManage
   };
 
   useEffect(() => {
-    fetchEmployees();
-  }, []);
-
-  useEffect(() => {
     if (currentEmployee) {
       checkActiveTimer();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentEmployee]);
-
-  const fetchEmployees = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('employees')
-        .select('id, name, surname, email')
-        .order('name');
-
-      if (error) throw error;
-      setEmployees(data || []);
-    } catch (error) {
-      console.error('Error fetching employees:', error);
-    }
-  };
 
   const checkActiveTimer = async () => {
     if (!currentEmployee) return;
@@ -395,45 +351,7 @@ export function TasksPageClient({ initialTasks, inquiryId, employeeId, canManage
 
   const handleOpenModal = (task?: Task, defaultColumn?: string) => {
     if (task ? !canManageTasks : !canCreateTasks) return;
-    setDueDateValid(true);
-    if (task) {
-      setEditingTask(task);
-      setFormData({
-        title: task.title,
-        description: task.description || '',
-        priority: task.priority,
-        board_column: task.board_column,
-        due_date: taskDueParts(task.due_date)?.day ?? '',
-        due_time: taskDueParts(task.due_date)?.time ?? '',
-        assigned_employees: task.task_assignees.map((a) => a.employee_id),
-      });
-    } else {
-      setEditingTask(null);
-      setFormData({
-        title: '',
-        description: '',
-        priority: 'medium',
-        board_column: (defaultColumn || 'todo') as TaskBoardColumn,
-        due_date: '',
-        due_time: '',
-        assigned_employees: currentEmployee?.id ? [currentEmployee.id] : [],
-      });
-    }
-    setAttachmentFiles([]);
-    setSavedTaskId(null);
-    savedTaskIdRef.current = null;
-    setShowModal(true);
-  };
-
-  const handleCloseModal = () => {
-    if (savingRef.current) return;
-    setShowModal(false);
-    setEditingTask(null);
-    setEmployeeSearch('');
-    setFilteredEmployees([]);
-    setAttachmentFiles([]);
-    setSavedTaskId(null);
-    savedTaskIdRef.current = null;
+    setTaskForm({ task: task ?? null, column: (defaultColumn || 'todo') as TaskBoardColumn });
   };
 
   useEffect(() => {
@@ -444,147 +362,34 @@ export function TasksPageClient({ initialTasks, inquiryId, employeeId, canManage
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openCreateModal, canCreateTasks]);
 
-  /** Pliki z „Dodaj pliki” i przeciągnięte na strefę załączników — bez powtórzeń. */
-  const addAttachmentFiles = (selected: File[]) => {
-    setAttachmentFiles((previous) => [...previous, ...selected.filter((file) =>
-      !previous.some((existing) => existing.name === file.name && existing.size === file.size && existing.lastModified === file.lastModified),
-    )]);
-  };
-
-  /** Wklejenie obrazu (np. zrzutu ekranu) w formularzu dodaje go do załączników; zwykły tekst wkleja się jak dotąd. */
-  const handleAttachmentPaste = (e: React.ClipboardEvent) => {
-    if (saving || savedTaskId) return;
-    const pasted = Array.from(e.clipboardData?.files || []);
-    if (!pasted.length) return;
-    if (!e.clipboardData.getData('text/plain')) e.preventDefault();
-    const now = new Date();
-    const pad = (value: number) => String(value).padStart(2, '0');
-    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    const named = pasted.map((file, index) => (file.name && file.name !== 'image.png'
-      ? file
-      : new File([file], `obraz-ze-schowka-${stamp}${index ? `-${index + 1}` : ''}.${(file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png'}`,
-        { type: file.type || 'image/png', lastModified: now.getTime() })));
-    setAttachmentFiles((previous) => [...previous, ...named.filter((file) =>
-      !previous.some((existing) => existing.name === file.name && existing.size === file.size && existing.lastModified === file.lastModified),
-    )]);
-  };
-
-  const uploadTaskAttachments = async (taskId: string) => {
-    if (!currentEmployee) throw new Error('Brak zalogowanego pracownika');
-    for (const file of attachmentFiles) {
-      const extension = file.name.includes('.') ? file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') : '';
-      const filePath = `task-attachments/${taskId}/${crypto.randomUUID()}${extension ? `.${extension}` : ''}`;
-      const { error: uploadError } = await supabase.storage.from('event-files').upload(filePath, file);
-      if (uploadError) throw new Error(`Nie udało się przesłać pliku „${file.name}”.`);
-      const { data: { publicUrl } } = supabase.storage.from('event-files').getPublicUrl(filePath);
-      const { error } = await supabase.from('task_attachments').insert({
-        task_id: taskId,
-        file_name: file.name,
-        file_url: publicUrl,
-        file_type: file.type || 'application/octet-stream',
-        file_size: file.size,
-        uploaded_by: currentEmployee.id,
-      });
-      if (error) {
-        await supabase.storage.from('event-files').remove([filePath]);
-        throw new Error(`Nie udało się zapisać załącznika „${file.name}”.`);
-      }
-      // Remove completed uploads so retrying never duplicates them.
-      setAttachmentFiles((previous) => previous.filter((pending) => pending !== file));
+  /** Zapis z formularza: edycja albo nowe zadanie (z zapytaniem, gdy lista zapytania). */
+  const saveTaskForm = async (values: TaskFormValues, editingId: string | null): Promise<string> => {
+    if (editingId) {
+      await updateTask({
+        id: editingId,
+        title: values.title,
+        description: values.description || null,
+        priority: values.priority,
+        board_column: values.board_column,
+        due_date: taskFormDue(values),
+        assigned_employees: values.assigned_employees,
+        assigned_by: currentEmployee?.id,
+      }).unwrap();
+      return editingId;
     }
-  };
-
-  const handleEmployeeSearch = (value: string) => {
-    setEmployeeSearch(value);
-    if (value.trim()) {
-      const filtered = employees.filter(
-        (emp) =>
-          !formData.assigned_employees.includes(emp.id) &&
-          (`${emp.name} ${emp.surname}`.toLowerCase().includes(value.toLowerCase()) ||
-            (emp.email || '').toLowerCase().includes(value.toLowerCase())),
-      );
-      setFilteredEmployees(filtered.slice(0, 5));
-    } else {
-      setFilteredEmployees([]);
-    }
-  };
-
-  const handleAddEmployee = (employeeId: string) => {
-    setFormData({
-      ...formData,
-      assigned_employees: [...new Set([...formData.assigned_employees, employeeId])],
-    });
-    setEmployeeSearch('');
-    setFilteredEmployees([]);
-  };
-
-  const handleRemoveEmployee = (employeeId: string) => {
-    setFormData({
-      ...formData,
-      assigned_employees: formData.assigned_employees.filter((id) => id !== employeeId),
-    });
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (savingRef.current || (editingTask ? !canManageTasks : !canCreateTasks)) return;
-    if (!dueDateValid) { showSnackbar('Podaj poprawną datę w formacie DD.MM.RRRR.', 'warning'); return; }
-
-    if (!formData.title.trim()) {
-      showSnackbar('Tytuł zadania jest wymagany', 'warning');
-      return;
-    }
-
-    if (!currentEmployee) { showSnackbar('Poczekaj na załadowanie danych pracownika.', 'warning'); return; }
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      if (!savedTaskIdRef.current && editingTask) {
-        await updateTask({
-          id: editingTask.id,
-          title: formData.title,
-          description: formData.description || null,
-          priority: formData.priority,
-          board_column: formData.board_column,
-          due_date: formData.due_date ? taskDueIso(formData.due_date, formData.due_time || null) : null,
-          assigned_employees: formData.assigned_employees,
-          assigned_by: currentEmployee?.id,
-        }).unwrap();
-
-        savedTaskIdRef.current = editingTask.id;
-        setSavedTaskId(editingTask.id);
-      } else if (!savedTaskIdRef.current) {
-        const created = await createTask({
-          title: formData.title,
-          description: formData.description || null,
-          priority: formData.priority,
-          board_column: formData.board_column,
-          due_date: formData.due_date ? taskDueIso(formData.due_date, formData.due_time || null) : null,
-          assigned_employees: formData.assigned_employees,
-          created_by: currentEmployee?.id || undefined,
-          owner_id: currentEmployee?.id || null,
-          is_private: false,
-          inquiry_id: inquiryId,
-        }).unwrap();
-
-        savedTaskIdRef.current = created.id;
-        setSavedTaskId(created.id);
-      }
-
-      if (savedTaskIdRef.current) await checklist.persist(savedTaskIdRef.current);
-      if (savedTaskIdRef.current) await uploadTaskAttachments(savedTaskIdRef.current);
-      showSnackbar(editingTask ? 'Zadanie zostało zaktualizowane' : 'Zadanie zostało utworzone', 'success');
-      savingRef.current = false;
-      handleCloseModal();
-    } catch (error) {
-      console.error('Error saving task:', error);
-      showSnackbar(savedTaskIdRef.current
-        ? `Zadanie zapisane. ${error instanceof Error ? error.message : 'Nie udało się przesłać załączników.'} Ponów przesyłanie pozostałych plików.`
-        : 'Błąd podczas zapisywania zadania', 'error');
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
+    const created = await createTask({
+      title: values.title,
+      description: values.description || null,
+      priority: values.priority,
+      board_column: values.board_column,
+      due_date: taskFormDue(values),
+      assigned_employees: values.assigned_employees,
+      created_by: currentEmployee?.id || undefined,
+      owner_id: currentEmployee?.id || null,
+      is_private: false,
+      inquiry_id: inquiryId,
+    }).unwrap();
+    return created.id;
   };
 
   const handleDeleteTask = useCallback(
@@ -658,10 +463,37 @@ export function TasksPageClient({ initialTasks, inquiryId, employeeId, canManage
     setDragOverColumn(null);
   }, []);
 
+  const canReorderTasks = isAdmin && !inquiryId && !employeeId && !searchQuery.trim();
+
+  /** Upuszczenie w tej samej kolumnie: nowa kolejność całej kolumny → serwer (widzą ją wszyscy). */
+  const reorderColumn = async (columnId: string, task: Task, index: number) => {
+    const ids = getTasksByColumn(columnId).map((item) => item.id);
+    const from = ids.indexOf(task.id);
+    const next = reorderedIds(ids, task.id, from >= 0 && from < index ? index - 1 : index);
+    if (next.join(',') === ids.join(',')) return;
+    try {
+      await tasksBridge('POST', '', { op: 'reorder', board: 'company', column: columnId, ids: next });
+      await refetch();
+    } catch (error) {
+      showSnackbar(error instanceof Error ? error.message : 'Nie udało się zapisać kolejności.', 'error');
+    }
+  };
+
   const handleDrop = async (columnId: string) => {
     if (!canMoveTasks) return;
+    if (draggedTask && draggedTask.board_column === columnId && canReorderTasks && dropTarget?.columnId === columnId) {
+      const task = draggedTask;
+      const index = dropTarget.index;
+      setDraggedTask(null);
+      setDropTarget(null);
+      setDragOverColumn(null);
+      stopAutoScroll();
+      await reorderColumn(columnId, task, index);
+      return;
+    }
     if (!draggedTask || draggedTask.board_column === columnId) {
       setDraggedTask(null);
+      setDropTarget(null);
       return;
     }
 
@@ -868,11 +700,15 @@ export function TasksPageClient({ initialTasks, inquiryId, employeeId, canManage
               onDragStart={handleDragStart}
               onDragEnd={() => {
                 setDraggedTask(null);
+                setDropTarget(null);
                 stopAutoScroll();
               }}
               onEdit={handleOpenModal}
               onDelete={handleDeleteTask}
               onStartTimer={handleStartTimer}
+              canReorder={canReorderTasks}
+              dropIndex={dropTarget?.columnId === column.id ? dropTarget.index : null}
+              onCardDragOver={(columnId, index) => setDropTarget((current) => (current?.columnId === columnId && current.index === index ? current : { columnId, index }))}
             />
           ))}
         </div>
@@ -901,195 +737,17 @@ export function TasksPageClient({ initialTasks, inquiryId, employeeId, canManage
         </div>
       )}
 
-      {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-[#d3bb73]/20 bg-[#1c1f33]">
-            <div className="border-b border-[#d3bb73]/10 p-6">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xl font-light text-[#e5e4e2]">
-                  {editingTask ? 'Edytuj zadanie' : 'Nowe zadanie'}
-                </h3>
-                <button
-                  onClick={handleCloseModal}
-                  className="text-[#e5e4e2]/60 transition-colors hover:text-[#e5e4e2]"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-            </div>
-
-            <form onSubmit={handleSubmit} onPaste={handleAttachmentPaste} className="space-y-4 p-6">
-              <fieldset disabled={saving || Boolean(savedTaskId)} className="space-y-4">
-              <div>
-                <label className="mb-2 block text-sm text-[#e5e4e2]/60">Tytuł *</label>
-                <input
-                  type="text"
-                  value={formData.title}
-                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  className="w-full rounded-lg border border-[#d3bb73]/10 bg-[#0f1119] px-4 py-2 text-[#e5e4e2] focus:border-[#d3bb73]/30 focus:outline-none"
-                  placeholder="Wprowadź tytuł zadania"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm text-[#e5e4e2]/60">Opis</label>
-                <textarea
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  rows={4}
-                  className="w-full rounded-lg border border-[#d3bb73]/10 bg-[#0f1119] px-4 py-2 text-[#e5e4e2] focus:border-[#d3bb73]/30 focus:outline-none"
-                  placeholder="Wprowadź opis zadania"
-                />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm text-[#e5e4e2]/60">Do odhaczenia</label>
-                <ChecklistDraftEditor value={checklist.rows} onChange={checklist.setRows} loaded={checklist.loaded} disabled={saving} />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm text-[#e5e4e2]/60">Załączniki</label>
-                <TaskAttachmentDropzone disabled={saving || Boolean(savedTaskId)} onFiles={addAttachmentFiles} />
-                <div className="mt-3 space-y-2">
-                  {attachmentFiles.map((file, index) => (
-                    <div key={`${file.name}-${file.lastModified}-${index}`} className="flex items-center gap-3 rounded-lg bg-[#e5e4e2]/5 p-2">
-                      <TaskAttachmentPreview file={file} />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm text-[#e5e4e2]" title={file.name}>{file.name}</p>
-                        <p className="text-xs text-[#e5e4e2]/60">{(file.size / 1024).toLocaleString('pl-PL', { maximumFractionDigits: 1 })} KB</p>
-                      </div>
-                      <button type="button" disabled={saving || Boolean(savedTaskId)} onClick={() => setAttachmentFiles((previous) => previous.filter((_, i) => i !== index))} aria-label={`Usuń załącznik ${file.name}`} className="rounded p-2 text-red-400 hover:bg-red-500/10 disabled:opacity-50">
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="mb-2 block text-sm text-[#e5e4e2]/60">Priorytet</label>
-                  <select
-                    value={formData.priority}
-                    onChange={(e) => setFormData({ ...formData, priority: e.target.value as any })}
-                    className="w-full rounded-lg border border-[#d3bb73]/10 bg-[#0f1119] px-4 py-2 text-[#e5e4e2] focus:border-[#d3bb73]/30 focus:outline-none"
-                  >
-                    <option value="low">Niski</option>
-                    <option value="medium">Średni</option>
-                    <option value="high">Wysoki</option>
-                    <option value="urgent">Pilne</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm text-[#e5e4e2]/60">Kolumna</label>
-                  <select
-                    value={formData.board_column}
-                    onChange={(e) =>
-                      setFormData({ ...formData, board_column: e.target.value as TaskBoardColumn })
-                    }
-                    className="w-full rounded-lg border border-[#d3bb73]/10 bg-[#0f1119] px-4 py-2 text-[#e5e4e2] focus:border-[#d3bb73]/30 focus:outline-none"
-                  >
-                    {columns.map((col) => (
-                      <option key={col.id} value={col.id}>
-                        {col.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <TaskDueField
-                  day={formData.due_date}
-                  time={formData.due_time}
-                  onChange={(due_date, due_time) => setFormData((previous) => ({ ...previous, due_date, due_time }))}
-                  onValidityChange={setDueDateValid}
-                />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm text-[#e5e4e2]/60">
-                  Przypisani pracownicy
-                </label>
-
-                {formData.assigned_employees.length > 0 && (
-                  <div className="mb-2 flex flex-wrap gap-2">
-                    {formData.assigned_employees.map((empId) => {
-                      const employee = employees.find((e) => e.id === empId);
-                      if (!employee) return null;
-                      return (
-                        <div
-                          key={empId}
-                          className="flex items-center gap-2 rounded-full bg-[#d3bb73]/20 px-3 py-1 text-sm text-[#d3bb73]"
-                        >
-                          <span>
-                            {employee.name} {employee.surname}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveEmployee(empId)}
-                            className="transition-colors hover:text-[#d3bb73]/70"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={employeeSearch}
-                    onChange={(e) => handleEmployeeSearch(e.target.value)}
-                    placeholder="Wpisz imię, nazwisko lub email..."
-                    className="w-full rounded-lg border border-[#d3bb73]/10 bg-[#0f1119] px-4 py-2 text-[#e5e4e2] focus:border-[#d3bb73]/30 focus:outline-none"
-                  />
-
-                  {filteredEmployees.length > 0 && (
-                    <div className="absolute z-10 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-[#d3bb73]/20 bg-[#1c1f33] shadow-lg">
-                      {filteredEmployees.map((employee) => (
-                        <button
-                          key={employee.id}
-                          type="button"
-                          onClick={() => handleAddEmployee(employee.id)}
-                          className="flex w-full items-center justify-between px-4 py-2 text-left text-sm text-[#e5e4e2] transition-colors hover:bg-[#d3bb73]/10"
-                        >
-                          <span>
-                            {employee.name} {employee.surname}
-                          </span>
-                          <span className="text-xs text-[#e5e4e2]/60">{employee.email}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              </fieldset>
-              {savedTaskId && !saving && <p role="status" className="text-sm text-amber-300">Zadanie jest zapisane. Pozostałe pliki oczekują na ponowne przesłanie.</p>}
-              <div className="flex gap-3 pt-4">
-                <button
-                  type="button"
-                  onClick={handleCloseModal}
-                  className="flex-1 rounded-lg bg-[#e5e4e2]/10 px-4 py-2 text-[#e5e4e2] transition-colors hover:bg-[#e5e4e2]/20"
-                >
-                  {savedTaskId ? 'Zamknij' : 'Anuluj'}
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving || !dueDateValid}
-                  className="flex-1 rounded-lg bg-[#d3bb73] px-4 py-2 text-[#1c1f33] transition-colors hover:bg-[#d3bb73]/90 disabled:opacity-50"
-                >
-                  {saving ? 'Zapisywanie…' : savedTaskId ? 'Ponów przesyłanie' : editingTask ? 'Zapisz' : 'Utwórz'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {taskForm && (
+        <TaskFormModal
+          task={taskForm.task}
+          defaultColumn={taskForm.column}
+          defaultAssignees={currentEmployee?.id ? [currentEmployee.id] : []}
+          employeeId={currentEmployee?.id ?? null}
+          canSave={taskForm.task ? canManageTasks : canCreateTasks}
+          notify={showSnackbar}
+          save={saveTaskForm}
+          onClose={() => setTaskForm(null)}
+        />
       )}
 
       {showTimerModal && activeTimer && taskToStart && (

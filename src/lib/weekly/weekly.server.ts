@@ -1,8 +1,9 @@
 import 'server-only';
+import { compareTaskOrder, taskOrderOf } from '@/lib/CRM/tasks/taskOrder';
 import type { NativeContext } from '@/lib/native/auth';
 import { taskDueIso } from '@/lib/CRM/tasks/taskDue';
 import {
-  addDays, todayWarsaw, weekLabel, weekStart, type WeeklyDirection, type WeeklyGoal, type WeeklyItem, type WeeklyPayload,
+  addDays, todayWarsaw, weekLabel, weekStart, type WeeklyDirection, type WeeklyGoal, type WeeklyItem, type WeeklyPayload, type WeeklyScreenTask,
 } from './weeklyShared';
 
 /*
@@ -37,7 +38,60 @@ function dbFail(error: { message?: string; code?: string } | null, fallback: str
 const person = (row: Row | null | undefined) => (row ? `${row.name ?? ''} ${row.surname ?? ''}`.trim() : '');
 
 /** `forScreen` — ekran TV (u564, klient serwisowy): bez prywatnych spotkań i bez listy pracowników. */
+/** Eventy pokazywane na ekranie TV — potwierdzone i dalej (zapytania i oferty w toku to zakres sprzedaży). */
+const SCREEN_EVENT_STATUSES = ['offer_accepted', 'in_preparation', 'invoiced', 'settled'];
+
+async function screenTodo(ctx: NativeContext): Promise<WeeklyScreenTask[]> {
+  const { data } = await ctx.supabase.from('tasks').select('id, title, priority, due_date, board_order, order_index')
+    .eq('board_column', 'todo').eq('is_private', false).eq('is_inquiry', false).is('event_id', null)
+    .is('deleted_at', null).is('archived_at', null).limit(200);
+  const rows = ((data || []) as Row[]).sort((a, b) => compareTaskOrder(taskOrderOf(a), taskOrderOf(b))).slice(0, 40);
+  if (!rows.length) return [];
+  const { data: links } = await ctx.supabase.from('task_assignees').select('task_id, employee_id').in('task_id', rows.map((row) => row.id));
+  const people = Array.from(new Set(((links || []) as Row[]).map((row) => String(row.employee_id))));
+  const names = new Map<string, string>();
+  if (people.length) {
+    const { data: employees } = await ctx.supabase.from('employees').select('id, name, surname').in('id', people);
+    for (const person of (employees || []) as Row[]) names.set(String(person.id), `${person.name ?? ''} ${String(person.surname ?? '').slice(0, 1)}${person.surname ? '.' : ''}`.trim());
+  }
+  // Listy do odhaczenia (punkty i podpunkty w kolejności z zadania); baza bez tabeli list — bez punktów.
+  const { data: checkRows } = await ctx.supabase.from('task_checklist_items').select('id, task_id, parent_id, content, is_done, position')
+    .in('task_id', rows.map((row) => row.id));
+  const checklist = new Map<string, Array<{ content: string; done: boolean; depth: number }>>();
+  const byTask = new Map<string, Row[]>();
+  for (const item of (checkRows || []) as Row[]) byTask.set(String(item.task_id), [...(byTask.get(String(item.task_id)) || []), item]);
+  for (const [taskId, list] of Array.from(byTask.entries())) {
+    const order = (a: Row, b: Row) => Number(a.position || 0) - Number(b.position || 0) || String(a.id).localeCompare(String(b.id));
+    const out: Array<{ content: string; done: boolean; depth: number }> = [];
+    for (const root of list.filter((item) => !item.parent_id).sort(order)) {
+      out.push({ content: String(root.content || ''), done: root.is_done === true, depth: 0 });
+      for (const child of list.filter((item) => String(item.parent_id) === String(root.id)).sort(order)) {
+        out.push({ content: String(child.content || ''), done: child.is_done === true, depth: 1 });
+      }
+    }
+    checklist.set(taskId, out.filter((item) => item.content.trim()));
+  }
+  return rows.map((row) => ({
+    checklist: checklist.get(String(row.id)) || [],
+    id: String(row.id), title: String(row.title || 'Zadanie'), priority: String(row.priority || 'medium'), dueDate: row.due_date ?? null,
+    assignees: ((links || []) as Row[]).filter((link) => String(link.task_id) === String(row.id)).map((link) => names.get(String(link.employee_id)) || '').filter(Boolean),
+  }));
+}
+
+/**
+ * Dostęp do weekly (u567): zarządzający (administrator / zarządzanie zadaniami) i dodani uczestnicy. Baza bez migracji
+ * 20261227160000 — jak dotąd każdy aktywny pracownik.
+ */
+export async function weeklyCanView(ctx: NativeContext): Promise<boolean> {
+  const { data, error } = await ctx.supabase.rpc('can_view_weekly');
+  if (error) return error.code === 'PGRST202' || error.code === '42883' || /can_view_weekly/.test(error.message || '');
+  return data === true;
+}
+
 export async function weeklyOverview(ctx: NativeContext, params: URLSearchParams, options: { forScreen?: boolean } = {}): Promise<WeeklyPayload> {
+  if (!options.forScreen && !(await weeklyCanView(ctx))) {
+    throw new WeeklyError('Weekly widzą osoby dodane przez administratora — poproś o dodanie do uczestników weekly.', 403);
+  }
   const requested = String(params.get('week') || '');
   const start = weekStart(DAY_RE.test(requested) ? requested : todayWarsaw());
   const next = addDays(start, 7);
@@ -45,6 +99,17 @@ export async function weeklyOverview(ctx: NativeContext, params: URLSearchParams
   const to = taskDueIso(next, '00:00') as string;
   const lastWeekFrom = taskDueIso(addDays(start, -7), '00:00') as string;
   const nowIso = new Date().toISOString();
+
+  // Ekran TV: eventy od dziś na 14 dni, tylko potwierdzone (bez zapytań i ofert w toku).
+  const screenFrom = todayWarsaw();
+  const screenTo = addDays(screenFrom, 14);
+  const screenEvents = options.forScreen
+    ? await ctx.supabase.from('events').select('id, name, event_date, location, status')
+      .gte('event_date', taskDueIso(screenFrom, '00:00') as string).lt('event_date', taskDueIso(screenTo, '00:00') as string)
+      .in('status', SCREEN_EVENT_STATUSES).order('event_date').limit(80)
+    : null;
+  // Ekran TV: zadania firmowe „Do zrobienia” w kolejności tablicy (ręczna kolejność administratora, priorytet, termin).
+  const screenTasks = options.forScreen ? await screenTodo(ctx) : null;
 
   const [direction, goals, notes, events, meetings, tasksDue, overdue, inquiries, completed, employees, manage, admin] = await Promise.all([
     ctx.supabase.from('company_direction').select('vision, mission, company_values, updated_at').eq('id', 1).maybeSingle(),
@@ -92,7 +157,7 @@ export async function weeklyOverview(ctx: NativeContext, params: URLSearchParams
     direction: directionOut,
     goals: (Array.isArray(goals.data) ? goals.data : []) as WeeklyGoal[],
     notes: { notes: String(notes.data?.notes || ''), decisions: String(notes.data?.decisions || ''), updatedAt: notes.data?.updated_at ?? null, updatedBy },
-    overview: {
+    overview: options.forScreen ? { events: [], meetings: [], tasksDue: [], overdue: [], inquiries: [], completedLastWeek: completed.count || 0 } : {
       events: items(events.data as Row[] | null, (row) => ({
         id: String(row.id), title: String(row.name || 'Event'), when: row.event_date ?? null, extra: row.location ? String(row.location) : null, href: `/crm/events/${row.id}`,
       })),
@@ -111,6 +176,16 @@ export async function weeklyOverview(ctx: NativeContext, params: URLSearchParams
     canManageGoals: manage.data === true,
     canEditDirection: admin.data === true,
     employees: options.forScreen ? [] : ((employees.data || []) as Row[]).map((row) => ({ id: String(row.id), name: person(row) })),
+    members: options.forScreen ? [] : await weeklyMemberList(ctx),
+    ...(screenEvents ? {
+      screen: {
+        from: screenFrom, to: screenTo,
+        tasks: screenTasks ?? [],
+        events: items(screenEvents.data as Row[] | null, (row) => ({
+          id: String(row.id), title: String(row.name || 'Event'), when: row.event_date ?? null, extra: row.location ? String(row.location) : null, href: `/crm/events/${row.id}`,
+        })),
+      },
+    } : {}),
   };
 }
 
@@ -133,6 +208,7 @@ export async function weeklyGoalSave(ctx: NativeContext, body: Row) {
   const fields = {
     title, description: text(body.description, 4000), serves: text(body.serves, 1000), owner_id: uuidOrNull(body.ownerId),
     target_date: targetDate, status, color, updated_at: new Date().toISOString(),
+    ...(typeof body.showOnScreen === 'boolean' ? { show_on_screen: body.showOnScreen } : {}),
   };
   const id = uuidOrNull(body.id);
   if (id) {
@@ -198,4 +274,29 @@ export async function weeklyNotesSave(ctx: NativeContext, body: Row) {
   }, { onConflict: 'week_start' });
   dbFail(error, 'Nie udało się zapisać notatek tygodnia.');
   return { ok: true };
+}
+
+// ─── Uczestnicy weekly (u567) ─────────────────────────────────────────────────────────────────────────────────────────
+
+async function weeklyMemberList(ctx: NativeContext): Promise<Array<{ id: string; name: string }>> {
+  const { data, error } = await ctx.supabase.from('weekly_members').select('employee_id, created_at').order('created_at');
+  if (error || !data?.length) return [];
+  const ids = (data as Row[]).map((row) => String(row.employee_id));
+  const { data: people } = await ctx.supabase.from('employees').select('id, name, surname').in('id', ids);
+  const names = new Map(((people || []) as Row[]).map((row) => [String(row.id), person(row)]));
+  return ids.map((id) => ({ id, name: names.get(id) || 'Pracownik' }));
+}
+
+/** Dodanie / usunięcie uczestnika weekly — zarządzający (baza pilnuje uprawnień). */
+export async function weeklyMemberSave(ctx: NativeContext, body: Row) {
+  const employeeId = uuidOrNull(body.employeeId);
+  if (!employeeId) throw new WeeklyError('Wybierz pracownika.');
+  if (body.remove === true) {
+    const { error } = await ctx.supabase.from('weekly_members').delete().eq('employee_id', employeeId);
+    dbFail(error, 'Nie udało się usunąć uczestnika.');
+  } else {
+    const { error } = await ctx.supabase.from('weekly_members').insert({ employee_id: employeeId, added_by: ctx.employee.id });
+    if (error?.code !== '23505') dbFail(error, 'Nie udało się dodać uczestnika — czy migracja uczestników weekly jest wgrana?');
+  }
+  return { ok: true, members: await weeklyMemberList(ctx) };
 }

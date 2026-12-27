@@ -1,4 +1,5 @@
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query/react';
+import { compareTaskOrder, taskOrderOf } from '@/lib/CRM/tasks/taskOrder';
 import { supabase } from '@/lib/supabase/browser';
 import { sendTaskAssignmentPush } from '@/lib/CRM/tasks/sendTaskAssignmentPush';
 import { watchTaskChanges } from '@/lib/CRM/tasks/watchTaskChanges';
@@ -12,6 +13,8 @@ export interface TaskListItem {
   status: string;
   board_column: string;
   order_index: number;
+  /** Ręczna kolejność w kolumnie (u566); null — wg priorytetu, na górze. */
+  board_order?: number | null;
   due_date: string | null;
   created_by: string | null;
   created_at: string;
@@ -103,6 +106,7 @@ export const tasksApi = createApi({
               status,
               board_column,
               order_index,
+              board_order,
               due_date,
               created_by,
               created_at,
@@ -177,19 +181,8 @@ export const tasksApi = createApi({
             task.checklist_total = checklists.get(String(task.id))?.total ?? 0;
           });
 
-          const priorityOrder = { urgent: 4, high: 3, medium: 2, low: 1 };
-          const sortedTasks = tasksWithDetails.sort((a, b) => {
-            const priorityDiff = priorityOrder[b.priority] - priorityOrder[a.priority];
-            if (priorityDiff !== 0) return priorityDiff;
-
-            if (a.due_date && b.due_date) {
-              return new Date(a.due_date).getTime() - new Date(b.due_date).getTime();
-            }
-            if (a.due_date) return -1;
-            if (b.due_date) return 1;
-
-            return a.order_index - b.order_index;
-          });
+          // Kolejność kart (u566): ręczna kolejność administratora, potem priorytet i termin — jak na Macu i w aplikacji.
+          const sortedTasks = tasksWithDetails.sort((a: any, b: any) => compareTaskOrder(taskOrderOf(a), taskOrderOf(b)));
 
           return { data: sortedTasks as unknown as TaskListItem[] };
         } catch (error: any) {

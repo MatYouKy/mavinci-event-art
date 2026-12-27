@@ -24,11 +24,20 @@ export type WeeklyGoal = {
   status: 'active' | 'paused' | 'done';
   color: string;
   position: number;
+  /** Pokazywany na ekranie TV (u566; starsza baza — brak = tak). */
+  showOnScreen?: boolean;
   canEdit: boolean;
   steps: WeeklyStep[];
 };
 
 export type WeeklyDirection = { vision: string; mission: string; values: string; updatedAt: string | null };
+
+/** Zadanie firmowe „Do zrobienia” na ekranie TV (u566) — w kolejności tablicy zadań. */
+export type WeeklyScreenTask = {
+  id: string; title: string; priority: string; dueDate: string | null; assignees: string[];
+  /** Lista do odhaczenia zadania (punkty i podpunkty — `depth` 1). */
+  checklist?: Array<{ content: string; done: boolean; depth: number }>;
+};
 
 export type WeeklyItem = { id: string; title: string; when: string | null; extra?: string | null; href: string };
 
@@ -50,6 +59,10 @@ export type WeeklyPayload = {
   canManageGoals: boolean;
   canEditDirection: boolean;
   employees: Array<{ id: string; name: string }>;
+  /** Uczestnicy weekly (u567): widzą weekly, bez zmian. */
+  members?: Array<{ id: string; name: string }>;
+  /** Tylko ekran TV: potwierdzone eventy na 14 dni od dziś (bez spotkań, zapytań i zadań po terminie — to zakres sprzedaży). */
+  screen?: { events: WeeklyItem[]; from: string; to: string; tasks?: WeeklyScreenTask[] };
 };
 
 const DAY = 86_400_000;

@@ -5,9 +5,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase/browser';
-import { SCREEN_STORAGE_KEY, SCREEN_TOPIC, type ScreenMode } from '@/lib/screens/screenShared';
+import { SCREEN_STORAGE_KEY, SCREEN_TOPIC, type ScreenMode, type ScreenSettings } from '@/lib/screens/screenShared';
 import type { WeeklyPayload } from '@/lib/weekly/weeklyShared';
-import { WeeklyTvView } from './WeeklyTvView';
+import { BRAND_LOGO, WeeklyTvView } from './WeeklyTvView';
 
 /*
  * Ekran TV (u564) — strona `/ekran` na telewizorze (aplikacja Android TV na Sony, przeglądarka na Samsungu).
@@ -22,7 +22,7 @@ const WhiteboardTv = dynamic(() => import('./WhiteboardTv'), { ssr: false });
 type Pairing = { screenId: string; token: string; code: string; expiresAt: string };
 type Device = { screenId: string; secret: string };
 type State = {
-  name: string; mode: ScreenMode; updatedAt: string; liveKey: string;
+  name: string; mode: ScreenMode; updatedAt: string; liveKey: string; settings?: ScreenSettings;
   board?: { id: string; title: string; elements: any[]; appState: Record<string, unknown>; files: string[] };
   weekly?: WeeklyPayload;
 };
@@ -30,7 +30,7 @@ type State = {
 async function call<T>(body: Record<string, unknown>): Promise<T> {
   const response = await fetch('/bridge/screen', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(payload?.error || 'Brak połączenia z CRM.'), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(payload?.error || 'Brak połączenia z CRM.'), { status: response.status, code: payload?.code ?? null });
   return payload as T;
 }
 
@@ -47,7 +47,7 @@ function Clock({ name }: { name: string }) {
   useEffect(() => { const timer = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(timer); }, []);
   return (
     <div className="flex h-full flex-col items-center justify-center gap-6 text-center">
-      <img src="/logo-white.png" alt="Mavinci" className="h-16 w-auto opacity-90" />
+      <img src={BRAND_LOGO} alt="Mavinci" className="h-32 w-auto" />
       <p className="text-[12vw] font-extralight leading-none tabular-nums text-[#e5e4e2]">{now.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}</p>
       <p className="text-3xl font-light capitalize text-[#e5e4e2]/60">{now.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
       <p className="mt-8 text-lg text-[#d3bb73]/70">{name}</p>
@@ -147,7 +147,9 @@ export default function ScreenApp() {
         }
         setError('');
       } catch (cause) {
-        if ((cause as { status?: number }).status === 401) { unpair(); return; }
+        // Do parowania wraca tylko ekran odłączony w CRM (serwer odpowiada `code: 'revoked'`) — każdy inny błąd
+        // (sieć, wdrożenie, problem bazy) tylko pokazuje komunikat i ekran ponawia, zachowując parowanie.
+        if ((cause as { code?: string | null }).code === 'revoked') { unpair(); return; }
         setError((cause as Error).message);
       }
       if (!cancelled) timer = setTimeout(() => void tick(), 10_000);
@@ -188,7 +190,7 @@ export default function ScreenApp() {
     return (
       <div className="flex h-full items-center justify-center gap-16 p-10">
         <div className="max-w-xl space-y-6">
-          <img src="/logo-white.png" alt="Mavinci" className="h-12 w-auto opacity-90" />
+          <img src={BRAND_LOGO} alt="Mavinci" className="h-28 w-auto" />
           <h1 className="text-5xl font-light text-[#e5e4e2]">Ekran Mavinci</h1>
           <p className="text-2xl leading-relaxed text-[#e5e4e2]/70">W CRM otwórz <span className="text-[#d3bb73]">Tablice → Ekrany TV</span> i wpisz kod albo zeskanuj QR telefonem.</p>
           <p className="text-[7rem] font-light leading-none tracking-[0.2em] tabular-nums text-[#d3bb73]">{pairing ? `${pairing.code.slice(0, 3)} ${pairing.code.slice(3)}` : '··· ···'}</p>
@@ -205,11 +207,16 @@ export default function ScreenApp() {
   }
 
   return (
-    <div className="relative h-full">
+    <div className={`relative h-full ${state.mode !== 'whiteboard' && state.settings?.theme === 'light' ? 'screen-light' : ''}`}>
+      {/* Jasny motyw (ustawienie ekranu w „Ekrany TV”): weekly i zegar odwrócone jak jasny motyw tablicy — kolory marki
+          zostają (obrót barwy), zdjęcia i logo nie są odwracane. Tablica ma własny jasny motyw Excalidraw. */}
+      {state.mode !== 'whiteboard' && state.settings?.theme === 'light' && (
+        <style>{'.screen-light { filter: invert(0.93) hue-rotate(180deg); background: #100207; } .screen-light img { filter: invert(1) hue-rotate(180deg); }'}</style>
+      )}
       {state.mode === 'whiteboard' && state.board ? (
-        <WhiteboardTv key={state.board.id} board={state.board} device={device} channel={liveChannel} />
+        <WhiteboardTv key={state.board.id} board={state.board} device={device} channel={liveChannel} theme={state.settings?.theme ?? 'dark'} />
       ) : state.mode === 'weekly' && state.weekly ? (
-        <WeeklyTvView data={state.weekly} />
+        <WeeklyTvView data={state.weekly} settings={state.settings} />
       ) : (
         <Clock name={state.name} />
       )}

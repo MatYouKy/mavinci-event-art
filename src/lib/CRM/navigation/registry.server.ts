@@ -52,6 +52,8 @@ export type NavigationItemDTO = {
   financeCompanyAccess?: boolean;
   /** Zakupy: uprawnienie „Zakupy — własne wydatki” albo „Finanse — zarządzanie” w którejś działalności (zatwierdzanie). */
   purchasesAccess?: boolean;
+  /** Weekly (u567): zarządzający i uczestnicy weekly (`can_view_weekly`). */
+  weeklyAccess?: boolean;
   children?: NavigationItemDTO[]; // submenu
 };
 
@@ -107,6 +109,7 @@ export const allNavigation: NavigationItemDTO[] = [
     name: 'Weekly',
     href: '/crm/weekly',
     iconKey: 'weekly',
+    weeklyAccess: true,
   },
   {
     key: 'events',

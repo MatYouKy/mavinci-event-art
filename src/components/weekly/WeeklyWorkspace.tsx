@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle, CalendarDays, Check, ChevronLeft, ChevronRight, Compass, ExternalLink, Flag, Inbox, ListChecks, Loader2, Maximize2,
-  Minimize2, Pencil, Plus, Sparkles, Target, Trash2, Unlink, X,
+  Minimize2, Pencil, Plus, Sparkles, Target, Trash2, Unlink, UserPlus, Users, X,
 } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { createCrmTask, tasksBridge } from '@/lib/CRM/tasks/tasksBridgeClient';
@@ -55,6 +55,19 @@ export default function WeeklyWorkspace() {
 
   useEffect(() => { setData(null); void reload(); }, [reload]);
 
+  // `?goal=new` (np. z „Ekrany TV”): od razu okno nowego celu — dla zarządzających.
+  const openNewGoal = params.get('goal') === 'new';
+  useEffect(() => {
+    if (openNewGoal && data?.canManageGoals) setGoalForm((current) => current ?? { status: 'active', color: COLORS[0] });
+  }, [openNewGoal, data?.canManageGoals]);
+
+  const saveMember = async (employeeId: string, remove: boolean) => {
+    try {
+      const result = await weeklyPost<{ members: Array<{ id: string; name: string }> }>('member', { employeeId, remove });
+      setData((current) => (current ? { ...current, members: result.members } : current));
+    } catch (cause) { fail(cause); }
+  };
+
   /** Po zmianie: odświeżenie widoku i ekranów TV z weekly (u564). */
   const changed = useCallback(async () => { await reload(); void pingWeeklyScreens(); }, [reload]);
 
@@ -85,6 +98,7 @@ export default function WeeklyWorkspace() {
   if (!data) return <main className="flex items-center gap-2 text-sm text-[#e5e4e2]/60"><Loader2 className="h-4 w-4 animate-spin" />Ładowanie weekly…</main>;
 
   const thisWeek = weekStart(todayWarsaw());
+  const readOnly = !data.canManageGoals;
   const active = data.goals.filter((goal) => goal.status !== 'done');
   const done = data.goals.filter((goal) => goal.status === 'done');
 
@@ -99,12 +113,19 @@ export default function WeeklyWorkspace() {
           <button type="button" onClick={() => goWeek(addDays(week, 7))} className="rounded-lg p-1.5 text-[#e5e4e2]/70 hover:bg-white/5" aria-label="Następny tydzień"><ChevronRight className="h-4 w-4" /></button>
         </div>
         {week !== thisWeek && <button type="button" onClick={() => goWeek(thisWeek)} className="text-sm text-[#d3bb73] hover:underline">Ten tydzień</button>}
-        <div className="ml-auto"><ShowOnScreenButton mode="weekly" week={week} /></div>
+        <div className="ml-auto">{!readOnly && <ShowOnScreenButton mode="weekly" week={week} />}</div>
         <button type="button" onClick={() => setMeeting((value) => !value)}
           className="inline-flex items-center gap-2 rounded-lg border border-[#d3bb73]/30 bg-[#d3bb73]/10 px-3 py-1.5 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/20">
           {meeting ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}{meeting ? 'Zamknij tryb spotkania' : 'Tryb spotkania'}
         </button>
       </div>
+
+      {readOnly && (
+        <p className="rounded-xl border border-[#d3bb73]/20 bg-[#d3bb73]/5 px-4 py-2.5 text-sm text-[#e5e4e2]/75">
+          Jesteś uczestnikiem weekly — widzisz cele, kroki i decyzje. Zmiany wprowadza administrator.
+        </p>
+      )}
+      {!readOnly && <WeeklyMembers members={data.members ?? []} employees={data.employees} onSave={saveMember} />}
 
       {/* Kierunek firmy */}
       <section className={`${card} p-5`}>
@@ -136,17 +157,25 @@ export default function WeeklyWorkspace() {
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-lg text-[#e5e4e2]"><Flag className="h-5 w-5 text-[#d3bb73]" />Główne cele</h2>
-          <button type="button" onClick={() => setGoalForm({ status: 'active', color: COLORS[active.length % COLORS.length] })}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-3 py-1.5 text-sm text-[#1c1f33] hover:bg-[#d3bb73]/90"><Plus className="h-4 w-4" />Nowy cel</button>
+          {!readOnly && (
+            <button type="button" onClick={() => setGoalForm({ status: 'active', color: COLORS[active.length % COLORS.length] })}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-3 py-1.5 text-sm text-[#1c1f33] hover:bg-[#d3bb73]/90"><Plus className="h-4 w-4" />Nowy cel</button>
+          )}
         </div>
         {!data.goals.length && (
           <div className={`${card} border-dashed p-8 text-center text-sm text-[#e5e4e2]/60`}>
-            Nie ma jeszcze celów. Dodaj 3–5 głównych celów na najbliższe miesiące, a do każdego kroki — każdy krok to zadanie w CRM z osobą i terminem.
+            {readOnly ? 'Nie ma jeszcze celów.' : 'Nie ma jeszcze celów. Dodaj 3–5 głównych celów na najbliższe miesiące, a do każdego kroki — każdy krok to zadanie w CRM z osobą i terminem.'}
+            {!readOnly && (
+              <div className="mt-4">
+                <button type="button" onClick={() => setGoalForm({ status: 'active', color: COLORS[0] })}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm text-[#1c1f33] hover:bg-[#d3bb73]/90"><Plus className="h-4 w-4" />Dodaj pierwszy cel</button>
+              </div>
+            )}
           </div>
         )}
         <div className="grid gap-4 xl:grid-cols-2">
           {active.map((goal) => (
-            <GoalCard key={goal.id} goal={goal} onToggle={toggleStep} onUnlink={(taskId) => void unlinkStep(goal, taskId)}
+            <GoalCard key={goal.id} goal={goal} readOnly={readOnly} onToggle={toggleStep} onUnlink={(taskId) => void unlinkStep(goal, taskId)}
               onEdit={() => setGoalForm(goal)} onArchive={() => void archiveGoal(goal)} onAddStep={() => setStepFor(goal)} />
           ))}
         </div>
@@ -155,7 +184,7 @@ export default function WeeklyWorkspace() {
             <summary className="cursor-pointer text-sm text-[#e5e4e2]/70">Osiągnięte cele ({done.length})</summary>
             <div className="mt-3 grid gap-4 xl:grid-cols-2">
               {done.map((goal) => (
-                <GoalCard key={goal.id} goal={goal} onToggle={toggleStep} onUnlink={(taskId) => void unlinkStep(goal, taskId)}
+                <GoalCard key={goal.id} goal={goal} readOnly={readOnly} onToggle={toggleStep} onUnlink={(taskId) => void unlinkStep(goal, taskId)}
                   onEdit={() => setGoalForm(goal)} onArchive={() => void archiveGoal(goal)} onAddStep={() => setStepFor(goal)} />
               ))}
             </div>
@@ -179,7 +208,7 @@ export default function WeeklyWorkspace() {
       </section>
 
       {/* Notatki i decyzje */}
-      <WeekNotes key={data.week.start} week={data.week.start} initial={data.notes} onError={fail} />
+      <WeekNotes key={data.week.start} week={data.week.start} initial={data.notes} onError={fail} readOnly={readOnly} />
     </div>
   );
 
@@ -198,8 +227,47 @@ export default function WeeklyWorkspace() {
   );
 }
 
-function GoalCard({ goal, onToggle, onUnlink, onEdit, onArchive, onAddStep }: {
+/** Uczestnicy weekly (u567): widzą weekly w swoim CRM (menu „Weekly”), bez zmian. Dodaje i usuwa zarządzający. */
+function WeeklyMembers({ members, employees, onSave }: {
+  members: Array<{ id: string; name: string }>; employees: WeeklyPayload['employees']; onSave: (employeeId: string, remove: boolean) => Promise<void>;
+}) {
+  const [adding, setAdding] = useState('');
+  const [busy, setBusy] = useState(false);
+  const available = employees.filter((employee) => !members.some((member) => member.id === employee.id));
+  const run = async (employeeId: string, remove: boolean) => { setBusy(true); try { await onSave(employeeId, remove); setAdding(''); } finally { setBusy(false); } };
+  return (
+    <section className={`${card} p-5`}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-lg text-[#e5e4e2]"><Users className="h-5 w-5 text-[#d3bb73]" />Uczestnicy weekly</h2>
+        <span className="text-xs text-[#e5e4e2]/45">Widzą weekly w swoim CRM, bez możliwości zmian. Administrator i zarządzający zadaniami widzą zawsze.</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {members.map((member) => (
+          <span key={member.id} className="inline-flex items-center gap-1.5 rounded-full border border-[#d3bb73]/25 bg-[#d3bb73]/10 py-1 pl-3 pr-1.5 text-sm text-[#e5e4e2]">
+            {member.name}
+            <button type="button" disabled={busy} onClick={() => void run(member.id, true)} className="rounded-full p-0.5 text-[#e5e4e2]/50 hover:bg-white/10 hover:text-red-300" aria-label={`Usuń ${member.name}`}><X className="h-3.5 w-3.5" /></button>
+          </span>
+        ))}
+        {!members.length && <span className="text-sm text-[#e5e4e2]/45">Nikt poza zarządzającymi — dodaj pracowników, którzy mają widzieć weekly.</span>}
+        <span className="ml-auto inline-flex items-center gap-2">
+          <select value={adding} onChange={(e) => setAdding(e.target.value)} disabled={busy || !available.length} className={`${field} w-56 py-1.5`}>
+            <option value="">Dodaj pracownika…</option>
+            {available.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
+          </select>
+          <button type="button" disabled={busy || !adding} onClick={() => void run(adding, false)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#d3bb73]/40 px-3 py-1.5 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/10 disabled:opacity-40">
+            <UserPlus className="h-4 w-4" />Dodaj
+          </button>
+        </span>
+      </div>
+    </section>
+  );
+}
+
+function GoalCard({ goal, readOnly = false, onToggle, onUnlink, onEdit, onArchive, onAddStep }: {
   goal: WeeklyGoal;
+  /** Uczestnik weekly (u567): tylko podgląd. */
+  readOnly?: boolean;
   onToggle: (step: WeeklyGoal['steps'][number]) => void;
   onUnlink: (taskId: string) => void;
   onEdit: () => void;
@@ -218,6 +286,7 @@ function GoalCard({ goal, onToggle, onUnlink, onEdit, onArchive, onAddStep }: {
             <h3 className="text-base font-medium text-[#e5e4e2]">{goal.title}</h3>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#e5e4e2]/55">
               <span className={`rounded-full px-2 py-0.5 ${STATUS[goal.status][1]}`}>{STATUS[goal.status][0]}</span>
+              {goal.showOnScreen !== false && goal.status !== 'done' && <span className="rounded-full border border-[#d3bb73]/30 px-2 py-0.5 text-[#d3bb73]/80" title="Widoczny na ekranie TV">na TV</span>}
               {goal.ownerName && <span>Odpowiada: {goal.ownerName}</span>}
               {goal.targetDate && <span className={goal.targetDate < today && goal.status !== 'done' ? 'text-red-300' : ''}>Do {formatDay(goal.targetDate)}</span>}
             </div>
@@ -241,8 +310,8 @@ function GoalCard({ goal, onToggle, onUnlink, onEdit, onArchive, onAddStep }: {
             const late = !step.done && due && due < today;
             return (
               <li key={step.taskId} className="group flex items-center gap-2 rounded-lg px-1 py-1 hover:bg-white/[0.03]">
-                <button type="button" onClick={() => onToggle(step)} aria-label={step.done ? 'Oznacz jako niezrobione' : 'Oznacz jako zrobione'}
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${step.done ? 'border-[#d3bb73] bg-[#d3bb73] text-[#1c1f33]' : 'border-[#d3bb73]/40 text-transparent hover:border-[#d3bb73]'}`}>
+                <button type="button" disabled={readOnly} onClick={() => onToggle(step)} aria-label={step.done ? 'Oznacz jako niezrobione' : 'Oznacz jako zrobione'}
+                  className={`flex h-5 w-5 shrink-0 disabled:cursor-default items-center justify-center rounded-md border ${step.done ? 'border-[#d3bb73] bg-[#d3bb73] text-[#1c1f33]' : 'border-[#d3bb73]/40 text-transparent hover:border-[#d3bb73]'}`}>
                   <Check className="h-3.5 w-3.5" />
                 </button>
                 <span className={`min-w-0 flex-1 truncate text-sm ${step.done ? 'text-[#e5e4e2]/40 line-through' : 'text-[#e5e4e2]'}`}>{step.title}</span>
@@ -290,7 +359,7 @@ function OverviewList({ title, icon: Icon, items, empty, withTime, danger = fals
   );
 }
 
-function WeekNotes({ week, initial, onError }: { week: string; initial: WeeklyPayload['notes']; onError: (cause: unknown) => void }) {
+function WeekNotes({ week, initial, onError, readOnly = false }: { week: string; initial: WeeklyPayload['notes']; onError: (cause: unknown) => void; readOnly?: boolean }) {
   const [notes, setNotes] = useState(initial.notes);
   const [decisions, setDecisions] = useState(initial.decisions);
   const [state, setState] = useState<'saved' | 'dirty' | 'saving'>('saved');
@@ -329,10 +398,10 @@ function WeekNotes({ week, initial, onError }: { week: string; initial: WeeklyPa
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         <label className="block text-sm text-[#e5e4e2]/70">Notatki ze spotkania
-          <textarea value={notes} onChange={(e) => change({ notes: e.target.value })} rows={8} className={`mt-1 ${field}`} placeholder="Co omówiliśmy, co poszło dobrze, co poprawić…" />
+          <textarea value={notes} readOnly={readOnly} onChange={(e) => change({ notes: e.target.value })} rows={8} className={`mt-1 ${field}`} placeholder="Co omówiliśmy, co poszło dobrze, co poprawić…" />
         </label>
         <label className="block text-sm text-[#e5e4e2]/70">Decyzje i ustalenia
-          <textarea value={decisions} onChange={(e) => change({ decisions: e.target.value })} rows={8} className={`mt-1 ${field}`} placeholder="Np. kupujemy 4 ruchome głowy do końca stycznia — odpowiada Mateusz" />
+          <textarea value={decisions} readOnly={readOnly} onChange={(e) => change({ decisions: e.target.value })} rows={8} className={`mt-1 ${field}`} placeholder="Np. kupujemy 4 ruchome głowy do końca stycznia — odpowiada Mateusz" />
         </label>
       </div>
     </section>
@@ -386,6 +455,7 @@ function GoalModal({ initial, employees, onClose, onSaved, onError }: {
   const [form, setForm] = useState({
     title: initial.title || '', description: initial.description || '', serves: initial.serves || '', ownerId: initial.ownerId || '',
     targetDate: initial.targetDate || '', status: initial.status || 'active', color: initial.color || COLORS[0],
+    showOnScreen: initial.showOnScreen !== false,
   });
   const [busy, setBusy] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((current) => ({ ...current, ...patch }));
@@ -412,6 +482,10 @@ function GoalModal({ initial, employees, onClose, onSaved, onError }: {
         </label>
         <label className="block text-sm text-[#e5e4e2]/70">Termin<input type="date" value={form.targetDate} onChange={(e) => set({ targetDate: e.target.value })} className={`mt-1 ${field}`} /></label>
       </div>
+      <label className="flex items-center gap-2 text-sm text-[#e5e4e2]/80">
+        <input type="checkbox" checked={form.showOnScreen} onChange={(e) => set({ showOnScreen: e.target.checked })} />
+        Pokazuj na ekranie TV (weekly w biurze) — gdy cel jest aktywny albo wstrzymany
+      </label>
       <div className="flex flex-wrap items-center gap-2">
         {(['active', 'paused', 'done'] as const).map((status) => (
           <button key={status} type="button" onClick={() => set({ status })}

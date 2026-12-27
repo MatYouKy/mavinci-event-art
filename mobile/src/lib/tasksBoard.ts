@@ -30,6 +30,8 @@ export type BoardTask = {
   priority: TaskPriorityId;
   boardColumn: TaskColumnId;
   orderIndex: number;
+  /** Ręczna kolejność w kolumnie ustawiona przez administratora (u566); brak — wg priorytetu, na górze. */
+  boardOrder?: number | null;
   dueDate: string | null;
   createdBy: string | null;
   createdAt: string | null;
@@ -115,13 +117,15 @@ export function taskDueBadge(value: string | null | undefined, done: boolean, no
   return { label, state: 'later' };
 }
 
-/** Kolejność kart jak w CRM i na Macu: priorytet (od pilnych), termin (najbliższy, bez terminu na końcu), kolejność na tablicy. */
-export function sortBoardTasks<T extends Pick<BoardTask, 'priority' | 'dueDate' | 'orderIndex'>>(tasks: T[]): T[] {
+/** Kolejność kart jak w CRM i na Macu: ręczna kolejność administratora (u566), priorytet (od pilnych), termin (najbliższy, bez terminu na końcu), kolejność na tablicy. */
+export function sortBoardTasks<T extends Pick<BoardTask, 'priority' | 'dueDate' | 'orderIndex'> & { boardOrder?: number | null }>(tasks: T[]): T[] {
   const due = (task: T) => {
     const time = task.dueDate ? Date.parse(task.dueDate) : NaN;
     return Number.isNaN(time) ? null : time;
   };
   return [...tasks].sort((a, b) => {
+    const manual = (a.boardOrder ?? 0) - (b.boardOrder ?? 0);
+    if (manual) return manual;
     const rank = taskPriority(b.priority).rank - taskPriority(a.priority).rank;
     if (rank) return rank;
     const x = due(a);
@@ -208,6 +212,7 @@ function normalizeTask(raw: Record<string, unknown>): BoardTask | null {
     priority: isPriority(raw.priority) ? raw.priority : 'medium',
     boardColumn: isColumn(raw.boardColumn) ? raw.boardColumn : 'todo',
     orderIndex: Number(raw.orderIndex) || 0,
+    boardOrder: raw.boardOrder == null ? null : Number(raw.boardOrder),
     dueDate: textOrNull(raw.dueDate),
     createdBy: textOrNull(raw.createdBy),
     createdAt: textOrNull(raw.createdAt),

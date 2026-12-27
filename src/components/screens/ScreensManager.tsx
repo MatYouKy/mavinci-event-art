@@ -3,18 +3,79 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, Link2, Loader2, PenTool, Target, Trash2, Tv } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Link2, Loader2, Moon, PenTool, Sun, Target, Trash2, Tv } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
-import type { ScreenSummary } from '@/lib/screens/screenShared';
+import type { ScreenSettings, ScreenSummary } from '@/lib/screens/screenShared';
 import type { WhiteboardSummary } from '@/lib/whiteboards/whiteboardShared';
 import { todayWarsaw, weekStart } from '@/lib/weekly/weeklyShared';
 import { listWhiteboards } from '@/components/whiteboards/whiteboardApi';
-import { listScreens, screensPost, showOnScreen } from './screensApi';
+import { listScreens, pingScreen, screensPost, showOnScreen } from './screensApi';
 
 /*
  * Ekrany TV (u564): parowanie (administrator wpisuje kod z telewizora — kod i QR pokazuje strona `/ekran`), nazwy,
  * odłączanie; przełączanie co pokazuje ekran — każdy pracownik (tablica, weekly bieżącego tygodnia, wygaszacz z zegarem).
  */
+/** Ustawienia przewijania list na weekly (administrator): czas płynnego przesunięcia i postoju między pozycjami. */
+function ScreenScrollSettings({ screen, onSaved }: { screen: ScreenSummary; onSaved: () => void }) {
+  const { showSnackbar } = useSnackbar();
+  const [transition, setTransition] = useState(String(screen.settings?.scrollTransition ?? 0.6));
+  const [pause, setPause] = useState(String(screen.settings?.scrollPause ?? 1.5));
+  const [busy, setBusy] = useState(false);
+  const [theme, setTheme] = useState<ScreenSettings['theme']>(screen.settings?.theme ?? 'dark');
+  const changed = Number(transition) !== (screen.settings?.scrollTransition ?? 0.6) || Number(pause) !== (screen.settings?.scrollPause ?? 1.5);
+  const save = async (nextTheme: ScreenSettings['theme'] = theme) => {
+    setBusy(true);
+    try {
+      const result = await screensPost<{ ok: true; settings: ScreenSettings; liveKey: string | null }>('settings', {
+        id: screen.id, settings: { scrollTransition: Number(transition.replace(',', '.')), scrollPause: Number(pause.replace(',', '.')), theme: nextTheme },
+      });
+      setTheme(result.settings.theme);
+      setTransition(String(result.settings.scrollTransition));
+      setPause(String(result.settings.scrollPause));
+      if (result.liveKey) await pingScreen(result.liveKey, 'control').catch(() => undefined);
+      showSnackbar('Zapisano — ekran od razu przełącza się na nowe ustawienia.', 'success');
+      onSaved();
+    } catch (cause) {
+      showSnackbar((cause as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const input = 'w-20 rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] px-2 py-1.5 text-sm text-[#e5e4e2] focus:border-[#d3bb73] focus:outline-none';
+  return (
+    <div className="space-y-4 border-t border-[#d3bb73]/10 pt-3">
+      <div>
+        <p className="mb-2 text-xs uppercase tracking-wider text-[#e5e4e2]/45">Motyw ekranu</p>
+        <div className="inline-flex overflow-hidden rounded-lg border border-[#d3bb73]/25">
+          {([['dark', 'Ciemny', Moon], ['light', 'Jasny', Sun]] as const).map(([value, label, Icon]) => (
+            <button key={value} type="button" disabled={busy} onClick={() => { setTheme(value); void save(value); }}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm ${theme === value ? 'bg-[#d3bb73]/20 text-[#d3bb73]' : 'text-[#e5e4e2]/70 hover:bg-white/5'}`}>
+              <Icon className="h-4 w-4" />{label}
+            </button>
+          ))}
+        </div>
+        <span className="ml-3 text-xs text-[#e5e4e2]/40">Tablica, weekly i zegar na tym ekranie</span>
+      </div>
+      <div>
+      <p className="mb-2 text-xs uppercase tracking-wider text-[#e5e4e2]/45">Przewijanie list na weekly</p>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-xs text-[#e5e4e2]/60">Przejście (s)<br />
+          <input value={transition} onChange={(e) => setTransition(e.target.value)} inputMode="decimal" className={`mt-1 ${input}`} title="Jak długo trwa płynne przesunięcie o jedną pozycję (0,1–5 s)" />
+        </label>
+        <label className="text-xs text-[#e5e4e2]/60">Postój (s)<br />
+          <input value={pause} onChange={(e) => setPause(e.target.value)} inputMode="decimal" className={`mt-1 ${input}`} title="Jak długo pozycja stoi przed kolejnym przesunięciem (0–60 s)" />
+        </label>
+        <button type="button" disabled={busy || !changed} onClick={() => void save()}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#d3bb73]/40 px-3 py-1.5 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/10 disabled:opacity-40">
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}Zapisz
+        </button>
+        <span className="text-xs text-[#e5e4e2]/40">Jedna pozycja co {(Number(transition.replace(',', '.')) + Number(pause.replace(',', '.')) || 0).toLocaleString('pl-PL')} s</span>
+      </div>
+      </div>
+    </div>
+  );
+}
+
 export default function ScreensManager() {
   const params = useSearchParams();
   const { showSnackbar } = useSnackbar();
@@ -79,10 +140,19 @@ export default function ScreensManager() {
   return (
     <main className="space-y-6">
       <div>
-        <h1 className="flex items-center gap-2 text-2xl font-light text-[#e5e4e2]"><Tv className="h-6 w-6 text-[#d3bb73]" />Ekrany TV</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="flex items-center gap-2 text-2xl font-light text-[#e5e4e2]"><Tv className="h-6 w-6 text-[#d3bb73]" />Ekrany TV</h1>
+          <Link href="/crm/weekly?goal=new" className="ml-auto inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm text-[#1c1f33] hover:bg-[#d3bb73]/90">
+            <Target className="h-4 w-4" />Dodaj cel na weekly
+          </Link>
+          <Link href="/crm/weekly" className="inline-flex items-center gap-2 rounded-lg border border-[#d3bb73]/30 px-4 py-2 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/10">
+            Cele i uczestnicy weekly
+          </Link>
+        </div>
         <p className="mt-1 max-w-3xl text-sm text-[#e5e4e2]/60">
           Telewizor w sali pokazuje tablicę na żywo, weekly albo zegar. Na Sony Bravia — aplikacja „Ekran Mavinci”, na Samsungu — przeglądarka
-          z adresem <span className="text-[#d3bb73]">mavinci.pl/ekran</span>. Przełączać możesz też przyciskiem „Pokaż na TV” w tablicy i w weekly.
+          z adresem <span className="text-[#d3bb73]">mavinci.pl/ekran</span>. Przełączać możesz też przyciskiem „Pokaż na TV” w tablicy i w weekly. Cele, kierunek firmy i decyzje na ekranie weekly
+          ustawiasz w <Link href="/crm/weekly" className="text-[#d3bb73] hover:underline">Weekly</Link> (przy celu: „Pokazuj na ekranie TV”).
         </p>
       </div>
 
@@ -152,25 +222,27 @@ export default function ScreensManager() {
                   </div>
                 )}
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-3">
                 <button type="button" disabled={busy !== null} onClick={() => void run(`idle-${screen.id}`, () => showOnScreen(screen.id, 'idle'))}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm ${screen.mode === 'idle' ? 'border-[#d3bb73] bg-[#d3bb73]/15 text-[#d3bb73]' : 'border-[#d3bb73]/20 text-[#e5e4e2]/80'}`}>
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-4 py-2 text-sm ${screen.mode === 'idle' ? 'border-[#d3bb73] bg-[#d3bb73]/15 text-[#d3bb73]' : 'border-[#d3bb73]/20 text-[#e5e4e2]/80'}`}>
                   <Clock className="h-4 w-4" />Zegar
                 </button>
                 <button type="button" disabled={busy !== null} onClick={() => void run(`weekly-${screen.id}`, () => showOnScreen(screen.id, 'weekly', { week: weekStart(todayWarsaw()) }))}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm ${screen.mode === 'weekly' ? 'border-[#d3bb73] bg-[#d3bb73]/15 text-[#d3bb73]' : 'border-[#d3bb73]/20 text-[#e5e4e2]/80'}`}>
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-4 py-2 text-sm ${screen.mode === 'weekly' ? 'border-[#d3bb73] bg-[#d3bb73]/15 text-[#d3bb73]' : 'border-[#d3bb73]/20 text-[#e5e4e2]/80'}`}>
                   <Target className="h-4 w-4" />Weekly
                 </button>
-                <label className="inline-flex items-center gap-1.5 text-sm text-[#e5e4e2]/80">
-                  <PenTool className="h-4 w-4" />
+                <label className={`flex min-w-[16rem] max-w-[26rem] flex-1 items-center gap-2 rounded-lg border px-3 py-1 text-sm ${screen.mode === 'whiteboard' ? 'border-[#d3bb73] bg-[#d3bb73]/15 text-[#d3bb73]' : 'border-[#d3bb73]/20 text-[#e5e4e2]/80'}`}>
+                  <PenTool className="h-4 w-4 shrink-0" />
                   <select value={screen.mode === 'whiteboard' ? screen.boardId || '' : ''} disabled={busy !== null}
                     onChange={(e) => { if (e.target.value) void run(`board-${screen.id}`, () => showOnScreen(screen.id, 'whiteboard', { boardId: e.target.value })); }}
-                    className={`${field} py-1.5`}>
-                    <option value="">Tablica…</option>
+                    title={screen.mode === 'whiteboard' ? screen.boardTitle || undefined : undefined}
+                    className="min-w-0 flex-1 truncate bg-transparent py-1 text-sm text-inherit focus:outline-none">
+                    <option value="">Wybierz tablicę…</option>
                     {boards.map((board) => <option key={board.id} value={board.id}>{board.title}</option>)}
                   </select>
                 </label>
               </div>
+              {canManage && <ScreenScrollSettings key={`${screen.id}-${screen.settings?.scrollTransition}-${screen.settings?.scrollPause}-${screen.settings?.theme}`} screen={screen} onSaved={() => void load()} />}
             </div>
           ))}
         </div>

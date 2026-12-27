@@ -230,3 +230,31 @@ export async function whiteboardSession(ctx: NativeContext) {
   if (ctx.client === 'web') throw new WhiteboardError('W przeglądarce tablica działa w zalogowanym CRM.');
   return createDeviceSession(ctx, { purpose: 'whiteboard' });
 }
+
+/**
+ * Zadania przypięte do kształtów tablicy (u565): stan, tytuły i osoby (odczyt jak w zadaniach — zgodnie z dostępem pracownika).
+ * Zadania usunięte albo niewidoczne nie wracają — edytor zdejmuje je z listy w kształcie.
+ */
+export async function whiteboardTasks(ctx: NativeContext, params: URLSearchParams) {
+  const ids = Array.from(new Set(String(params.get('ids') || '').split(',').map((id) => id.trim())
+    .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))).slice(0, 200);
+  if (!ids.length) return { tasks: [] };
+  const { data: tasks, error } = await ctx.supabase.from('tasks').select('id, title, status, board_column').in('id', ids);
+  dbFail(error, 'Nie udało się pobrać zadań tablicy.');
+  const { data: links } = await ctx.supabase.from('task_assignees').select('task_id, employee_id').in('task_id', ids);
+  const people = Array.from(new Set(((links || []) as Row[]).map((row) => String(row.employee_id))));
+  const names = new Map<string, string>();
+  if (people.length) {
+    const { data: employees } = await ctx.supabase.from('employees').select('id, name, surname').in('id', people);
+    for (const person of (employees || []) as Row[]) names.set(String(person.id), `${person.name ?? ''} ${person.surname ?? ''}`.trim() || 'Pracownik');
+  }
+  return {
+    tasks: ((tasks || []) as Row[]).map((task) => ({
+      id: String(task.id),
+      title: String(task.title || 'Zadanie'),
+      done: task.board_column === 'completed' || task.status === 'completed',
+      assignees: ((links || []) as Row[]).filter((row) => String(row.task_id) === String(task.id))
+        .map((row) => ({ id: String(row.employee_id), name: names.get(String(row.employee_id)) || 'Pracownik' })),
+    })),
+  };
+}

@@ -4359,3 +4359,14 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Strona `/ekran` (parowanie kodem, tablica na żywo, weekly, zegar), CRM „Ekrany TV” (`/crm/screens`), „Pokaż na TV”
   w tablicy i weekly, aplikacja Android TV `tv/android` (Sony Bravia). Szczegóły: `docs/whiteboards.md` → „Ekrany TV”.
 - Mac i telefon: bez zmian (przełączanie z CRM; w aplikacjach — później).
+
+## u566 — Ręczna kolejność zadań firmowych + zadania na ekranie TV
+
+- Kolumna `tasks.board_order` (migracja `20261227130000_tasks_board_order.sql`; trigger zeruje ją przy zmianie kolumny).
+  Kolejność kart wszędzie: `board_order` (brak = na górze), priorytet, termin, `order_index` — `src/lib/CRM/tasks/taskOrder.ts`,
+  `desktop/mac/.../TaskModels.swift` (`sortBoardTasks`), `mobile/src/lib/tasksBoard.ts` (`sortBoardTasks`).
+- Ustawianie: CRM `/crm/tasks` — administrator przeciąga kartę w obrębie kolumny (złota linia = miejsce), API
+  `POST /bridge/native/v1/tasks op=reorder {board:'company', column, ids}` (tylko administrator). Mac i telefon: tylko
+  wyświetlają kolejność (przeciąganie w aplikacjach — później).
+- Ekran TV (weekly): kolumna „Do zrobienia” — zadania firmowe z kolumny „Do zrobienia” w tej kolejności (pierwsze 5 większe),
+  przewijane jak napisy końcowe.

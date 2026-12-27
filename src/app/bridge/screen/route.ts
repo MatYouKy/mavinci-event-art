@@ -33,7 +33,7 @@ export async function POST(request: Request) {
       default: return json({ error: 'Nieznana operacja.' }, 400);
     }
   } catch (error) {
-    if (error instanceof ScreenError) return json({ error: error.message }, error.status);
+    if (error instanceof ScreenError) return json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, error.status);
     console.error('[screen]', error);
     return json({ error: 'Ekran nie może teraz pobrać danych.' }, 500);
   }

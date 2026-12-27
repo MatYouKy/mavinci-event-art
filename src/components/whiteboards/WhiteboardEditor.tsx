@@ -3,14 +3,18 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CalendarDays, CheckSquare, Cloud, CloudOff, Loader2, Lock, Moon, PartyPopper, Sun, Users } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowLeft, ArrowLeftRight, ArrowRight, BookOpen, Crosshair, GitFork, Ungroup, CalendarDays, CheckSquare, Cloud, CloudOff, ListChecks, Loader2, Lock, Magnet, Moon, PartyPopper, Sun, Users } from 'lucide-react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import '@excalidraw/excalidraw/index.css';
 import { supabase } from '@/lib/supabase/browser';
 import {
   WHITEBOARD_TOPIC, whiteboardMerge, whiteboardSelectionText, type WhiteboardDetail, type WhiteboardElement, WHITEBOARD_THEME_KEY, whiteboardBackground, type WhiteboardTheme } from '@/lib/whiteboards/whiteboardShared';
 import { formatWhen, loadWhiteboard, whiteboardGet, whiteboardPost } from './whiteboardApi';
-import { WhiteboardTaskModal } from './WhiteboardTaskModal';
+import TaskFormModal, { type TaskFormValues } from '@/components/crm/tasks/TaskFormModal';
+import { tasksBridge } from '@/lib/CRM/tasks/tasksBridgeClient';
+import { WhiteboardShapeTasks } from './WhiteboardShapeTasks';
+import { BINDABLE_SHAPES, DECISION_PAIRS, alignInGroup, orderDecisionArrows, arrowBetween, commonGroup, orderShapes, shapeTaskIds, taskListText, type ArrowMode, type GroupAlign, type ShapeTask } from '@/lib/whiteboards/whiteboardShapes';
 import { SCREEN_TOPIC } from '@/lib/screens/screenShared';
 import { screensForBoard } from '@/components/screens/screensApi';
 import { ShowOnScreenButton } from '@/components/screens/ShowOnScreenButton';
@@ -83,6 +87,18 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
   const [live, setLive] = useState(false);
   const [selectionText, setSelectionText] = useState('');
   const [taskOpen, setTaskOpen] = useState(false);
+  // Zaznaczone kształty (u565): lista zadań w kształcie (1 kształt) i strzałki między nimi (2+).
+  const [selectedShapes, setSelectedShapes] = useState<string[]>([]);
+  const [shapeTasksFor, setShapeTasksFor] = useState<{ shapeId: string; taskIds: string[] } | null>(null);
+  const [snapping, setSnapping] = useState(true);
+  // Pasek przy zaznaczeniu (nad uchwytem obrotu): lista zadań / strzałki — pozycja w pikselach płótna.
+  const [floating, setFloating] = useState<{ left: number; top: number } | null>(null);
+  // Przycisk „Lista zadań” w lewym panelu właściwości Excalidraw (pod przezroczystością); gdy panelu nie ma
+  // (np. układ tabletu) — w pasku przy zaznaczeniu.
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const [panelHost, setPanelHost] = useState<HTMLElement | null>(null);
+  // Zaznaczona grupa (wspólna grupa wszystkich zaznaczonych elementów): rozgrupowanie i wyrównanie elementów w grupie.
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const refreshScreensRef = useRef<() => Promise<void>>(async () => undefined);
 
@@ -124,6 +140,254 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
     const action = excalidrawLib.current?.CaptureUpdateAction;
     return action ? { captureUpdate: action.NEVER } : { commitToHistory: false };
   };
+
+  /** Nowa wersja elementu (scalanie po wersji u innych osób i w bazie). */
+  const bump = (element: any, patch: Record<string, unknown>) => ({
+    ...element, ...patch, version: (Number(element.version) || 0) + 1, versionNonce: Math.floor(Math.random() * 2 ** 31), updated: Date.now(),
+  });
+
+  /*
+   * Lista zadań w kształcie (u565): kształt trzyma identyfikatory zadań (`customData.mavinciTasks`) i element tekstu listy
+   * (`mavinciTaskText`) — tekst jest w grupie z kształtem (przesuwają się razem), wewnątrz kształtu albo pod nim, gdy kształt
+   * ma już swój podpis. Kształt rośnie, gdy lista się nie mieści.
+   */
+  const writeShapeTasks = (shapeId: string, tasks: ShapeTask[], silent = false) => {
+    const lib = excalidrawLib.current;
+    if (!api.current || !lib?.convertToExcalidrawElements) return;
+    const elements = scene() as any[];
+    const shape = elements.find((element) => element.id === shapeId && !element.isDeleted);
+    if (!shape) return;
+    const textId = typeof shape.customData?.mavinciTaskText === 'string' ? shape.customData.mavinciTaskText : null;
+    const current = textId ? elements.find((element) => element.id === textId && !element.isDeleted) : null;
+    const text = taskListText(tasks);
+    const changes = new Map<string, any>();
+    let added: any = null;
+    let groups: string[] = Array.isArray(shape.groupIds) ? shape.groupIds : [];
+    const customData = { ...(shape.customData || {}), mavinciTasks: tasks.map((task) => task.id) };
+    if (!text) {
+      if (current) changes.set(current.id, bump(current, { isDeleted: true }));
+      delete customData.mavinciTaskText;
+      changes.set(shape.id, bump(shape, { customData }));
+    } else {
+      if (!current) groups = [`tasks-${Math.random().toString(36).slice(2, 10)}`, ...groups];
+      const labelled = Array.isArray(shape.boundElements) && shape.boundElements.some((bound: any) => bound?.type === 'text');
+      const [fresh] = lib.convertToExcalidrawElements([{
+        type: 'text', text, x: 0, y: 0, fontSize: 16, fontFamily: lib.FONT_FAMILY?.Nunito ?? 2,
+        strokeColor: shape.strokeColor || '#1e1e1e', textAlign: 'left', verticalAlign: 'top',
+      }]);
+      const x = current ? current.x : labelled ? shape.x : shape.x + 14;
+      const y = current ? current.y : labelled ? shape.y + shape.height + 12 : shape.y + 14;
+      const textElement = {
+        ...fresh, id: current?.id ?? fresh.id, x, y, groupIds: current?.groupIds ?? groups,
+        version: current ? (Number(current.version) || 0) + 1 : fresh.version, customData: { mavinciTaskListFor: shape.id },
+      };
+      customData.mavinciTaskText = textElement.id;
+      const patch: Record<string, unknown> = { customData, groupIds: current ? shape.groupIds : groups };
+      if (!labelled) {
+        patch.width = Math.max(shape.width, textElement.x - shape.x + textElement.width + 14);
+        patch.height = Math.max(shape.height, textElement.y - shape.y + textElement.height + 14);
+      }
+      changes.set(shape.id, bump(shape, patch));
+      if (current) changes.set(current.id, textElement); else added = textElement;
+    }
+    const next = elements.map((element) => changes.get(element.id) ?? element);
+    if (added) next.push(added);
+    api.current.updateScene({ elements: next, ...(silent ? quiet() : {}) });
+  };
+
+  /*
+   * Decyzja (u568): podpisy wyjść z rombu — „Tak / Nie”, „Prawda / Fałsz”… Istniejące wyjścia (strzałki zaczynające się
+   * w rombie) dostają podpisy (pierwszy: strzałka najbardziej w prawo); brakujące tworzymy: w prawo i w dół.
+   */
+  const labelDecision = (diamondId: string, [yes, no]: [string, string]) => {
+    const lib = excalidrawLib.current;
+    if (!api.current || !lib?.convertToExcalidrawElements) return;
+    const elements = scene() as any[];
+    const diamond = elements.find((element) => element.id === diamondId && !element.isDeleted);
+    if (!diamond) return;
+    const appState = api.current.getAppState();
+    const font = lib.FONT_FAMILY?.Nunito ?? 2;
+    const changes = new Map<string, any>();
+    const added: any[] = [];
+    const outgoing = orderDecisionArrows(elements.filter((element) => element.type === 'arrow' && !element.isDeleted && element.startBinding?.elementId === diamond.id));
+    // Brakujące wyjścia: „tak” w prawo z prawego wierzchołka, „nie” w dół z dolnego.
+    const make = (kind: 'yes' | 'no') => {
+      const start = kind === 'yes' ? { x: diamond.x + diamond.width + 8, y: diamond.y + diamond.height / 2 } : { x: diamond.x + diamond.width / 2, y: diamond.y + diamond.height + 8 };
+      const [dx, dy] = kind === 'yes' ? [150, 0] : [0, 120];
+      const [fresh] = lib.convertToExcalidrawElements([{ type: 'arrow', x: start.x, y: start.y, width: Math.abs(dx), height: Math.abs(dy),
+        strokeColor: appState.currentItemStrokeColor, strokeWidth: appState.currentItemStrokeWidth, roughness: appState.currentItemRoughness }]);
+      const arrow = { ...fresh, points: [[0, 0], [dx, dy]], width: Math.abs(dx), height: Math.abs(dy), startArrowhead: null, endArrowhead: 'arrow',
+        startBinding: { elementId: diamond.id, focus: 0, gap: 8 }, endBinding: null };
+      added.push(arrow);
+      return arrow;
+    };
+    const arrows = [outgoing[0] ?? make('yes'), outgoing[1] ?? make('no')];
+    if (added.length) {
+      changes.set(diamond.id, bump(diamond, { boundElements: [...(Array.isArray(diamond.boundElements) ? diamond.boundElements : []), ...added.map((arrow) => ({ id: arrow.id, type: 'arrow' }))] }));
+    }
+    arrows.forEach((arrow, index) => {
+      const text = index === 0 ? yes : no;
+      const points = arrow.points?.length ? arrow.points : [[0, 0], [0, 0]];
+      const last = points[points.length - 1];
+      const mid = { x: arrow.x + (points[0][0] + last[0]) / 2, y: arrow.y + (points[0][1] + last[1]) / 2 };
+      const boundTextId = (Array.isArray(arrow.boundElements) ? arrow.boundElements : []).find((bound: any) => bound?.type === 'text')?.id;
+      const current = boundTextId ? elements.find((element) => element.id === boundTextId && !element.isDeleted) : null;
+      const [fresh] = lib.convertToExcalidrawElements([{ type: 'text', text, x: 0, y: 0, fontSize: 16, fontFamily: font,
+        strokeColor: arrow.strokeColor || '#1e1e1e', textAlign: 'center', verticalAlign: 'middle' }]);
+      const label = {
+        ...fresh, id: current?.id ?? fresh.id, containerId: arrow.id, x: mid.x - fresh.width / 2, y: mid.y - fresh.height / 2,
+        version: current ? (Number(current.version) || 0) + 1 : fresh.version, originalText: text,
+      };
+      if (current) changes.set(current.id, label); else {
+        added.push(label);
+        const base = changes.get(arrow.id) ?? added.find((item) => item.id === arrow.id) ?? arrow;
+        const withLabel = { ...base, boundElements: [...(Array.isArray(base.boundElements) ? base.boundElements : []), { id: label.id, type: 'text' }] };
+        const addedIndex = added.findIndex((item) => item.id === arrow.id);
+        if (addedIndex >= 0) added[addedIndex] = withLabel; else changes.set(arrow.id, bump(arrow, { boundElements: withLabel.boundElements }));
+      }
+    });
+    api.current.updateScene({ elements: [...elements.map((element) => changes.get(element.id) ?? element), ...added] });
+  };
+
+  /**
+   * Legenda Mavinci (u568): ramka w lewym górnym rogu widoku — znaczenie kształtów, linii i kolorów (zasady schematów
+   * w firmie). Elementy w jednej grupie; gdy legenda już jest na tablicy — widok przesuwa się do niej.
+   */
+  const insertLegend = () => {
+    const lib = excalidrawLib.current;
+    if (!api.current || !lib?.convertToExcalidrawElements) return;
+    const elements = scene() as any[];
+    const existing = elements.filter((element) => !element.isDeleted && element.customData?.mavinciLegend);
+    if (existing.length) {
+      api.current.scrollToContent(existing, { fitToViewport: true, viewportZoomFactor: 0.6, animate: true });
+      return;
+    }
+    const appState = api.current.getAppState();
+    const zoom = Number(appState.zoom?.value) || 1;
+    const x0 = -Number(appState.scrollX || 0) + 40 / zoom;
+    const y0 = -Number(appState.scrollY || 0) + 40 / zoom;
+    const font = lib.FONT_FAMILY?.Nunito ?? 2;
+    const ink = '#1e1e1e';
+    const text = (value: string, x: number, y: number, size = 16) => ({ type: 'text', text: value, x, y, fontSize: size, fontFamily: font, strokeColor: ink });
+    const rows: any[] = [
+      { type: 'rectangle', x: x0, y: y0, width: 460, height: 520, strokeColor: '#868e96', backgroundColor: 'transparent', strokeStyle: 'dashed', roundness: { type: 3 } },
+      text('Legenda Mavinci', x0 + 20, y0 + 16, 24),
+      { type: 'ellipse', x: x0 + 20, y: y0 + 66, width: 80, height: 44, strokeColor: ink },
+      text('Start / koniec procesu', x0 + 120, y0 + 78),
+      { type: 'rectangle', x: x0 + 20, y: y0 + 126, width: 80, height: 44, strokeColor: ink, roundness: { type: 3 } },
+      text('Krok — czasownik: „Wyślij ofertę”', x0 + 120, y0 + 138),
+      { type: 'diamond', x: x0 + 20, y: y0 + 184, width: 80, height: 60, strokeColor: ink },
+      text('Decyzja — pytanie? Wyjścia: Tak / Nie', x0 + 120, y0 + 204),
+      { type: 'arrow', x: x0 + 20, y: y0 + 280, width: 80, height: 0, points: [[0, 0], [80, 0]], strokeColor: ink, endArrowhead: 'arrow' },
+      text('Kolejność kroków', x0 + 120, y0 + 270),
+      { type: 'arrow', x: x0 + 20, y: y0 + 322, width: 80, height: 0, points: [[0, 0], [80, 0]], strokeColor: ink, strokeStyle: 'dashed', endArrowhead: 'arrow' },
+      text('Informacja / zależność (nie krok)', x0 + 120, y0 + 312),
+      text('Kolory', x0 + 20, y0 + 358, 18),
+      ...([['#d3bb73', 'Klient'], ['#868e96', 'Nasze kroki'], ['#ff8787', 'Ryzyko / problem'], ['#69db7c', 'Zrobione']] as const).flatMap(([color, label], index) => {
+        const col = index % 2;
+        const row = Math.floor(index / 2);
+        const x = x0 + 20 + col * 210;
+        const y = y0 + 392 + row * 44;
+        return [
+          { type: 'rectangle', x, y, width: 34, height: 26, strokeColor: color, backgroundColor: color, fillStyle: 'solid', roundness: { type: 3 } },
+          text(label, x + 46, y + 2),
+        ];
+      }),
+      text('Kierunek: od lewej do prawej · tory = role', x0 + 20, y0 + 484, 14),
+    ];
+    const group = `legend-${Math.random().toString(36).slice(2, 10)}`;
+    const created = (lib.convertToExcalidrawElements(rows) as any[]).map((element) => ({
+      ...element, groupIds: [group], customData: { ...(element.customData || {}), mavinciLegend: true },
+    }));
+    api.current.updateScene({ elements: [...elements, ...created] });
+  };
+
+  /** Strzałki między zaznaczonymi kształtami (od lewej do prawej albo z góry na dół), przyklejone do kształtów. */
+  const connectShapes = (mode: ArrowMode) => {
+    const lib = excalidrawLib.current;
+    if (!api.current || !lib?.convertToExcalidrawElements) return;
+    const elements = scene() as any[];
+    const appState = api.current.getAppState();
+    const chosen = orderShapes(elements.filter((element) => selectedShapes.includes(element.id) && !element.isDeleted));
+    if (chosen.length < 2) return;
+    const changes = new Map<string, any>();
+    const arrows: any[] = [];
+    for (let index = 0; index < chosen.length - 1; index += 1) {
+      const from = changes.get(chosen[index].id) ?? chosen[index];
+      const to = changes.get(chosen[index + 1].id) ?? chosen[index + 1];
+      const line = arrowBetween(from, to, mode);
+      const [fresh] = lib.convertToExcalidrawElements([{
+        type: 'arrow', x: line.x, y: line.y, width: Math.abs(line.dx), height: Math.abs(line.dy),
+        strokeColor: appState.currentItemStrokeColor, strokeWidth: appState.currentItemStrokeWidth, roughness: appState.currentItemRoughness,
+      }]);
+      const arrow = {
+        ...fresh, points: [[0, 0], [line.dx, line.dy]], width: Math.abs(line.dx), height: Math.abs(line.dy),
+        startArrowhead: line.startArrowhead, endArrowhead: line.endArrowhead,
+        startBinding: { elementId: from.id, focus: 0, gap: 8 }, endBinding: { elementId: to.id, focus: 0, gap: 8 },
+      };
+      arrows.push(arrow);
+      for (const shape of [from, to]) {
+        changes.set(shape.id, bump(shape, { boundElements: [...(Array.isArray(shape.boundElements) ? shape.boundElements : []), { id: arrow.id, type: 'arrow' }] }));
+      }
+    }
+    api.current.updateScene({ elements: [...elements.map((element) => changes.get(element.id) ?? element), ...arrows] });
+  };
+
+  /** Elementy zaznaczonej grupy (bez usuniętych). */
+  const groupMembers = (groupId: string) => (scene() as any[]).filter((element) => !element.isDeleted && Array.isArray(element.groupIds) && element.groupIds.includes(groupId));
+
+  /** Wyrównanie elementów w grupie do największego kształtu (napis do karo itd.); tekst w kształcie idzie za kształtem. */
+  const alignGroup = (mode: GroupAlign) => {
+    if (!api.current || !selectedGroup) return;
+    const members = groupMembers(selectedGroup);
+    const moves = alignInGroup(members, mode);
+    if (!moves.size) return;
+    const elements = scene() as any[];
+    const shift = (element: any) => moves.get(element.id) ?? (element.containerId ? moves.get(element.containerId) : undefined);
+    api.current.updateScene({
+      elements: elements.map((element) => {
+        const move = shift(element);
+        return move ? bump(element, { x: element.x + move.dx, y: element.y + move.dy }) : element;
+      }),
+    });
+  };
+
+  /** Rozgrupowanie (jak Ctrl/Cmd+Shift+G): zdejmuje zaznaczoną grupę z elementów, zaznaczenie zostaje na elementach. */
+  const ungroupSelection = () => {
+    if (!api.current || !selectedGroup) return;
+    const groupId = selectedGroup;
+    const elements = scene() as any[];
+    const members = new Set(groupMembers(groupId).map((element) => element.id));
+    api.current.updateScene({
+      elements: elements.map((element) => (members.has(element.id)
+        ? bump(element, { groupIds: element.groupIds.filter((id: string) => id !== groupId) })
+        : element)),
+      appState: { selectedGroupIds: {}, selectedElementIds: Object.fromEntries(Array.from(members).map((id) => [id, true])) },
+    });
+  };
+
+  /** Zadania na tablicy (stan, osoby) → teksty list w kształtach; zapisuje jedna osoba (prowadząca), reszta tylko widzi. */
+  const syncShapeTasks = async () => {
+    if (!api.current || !channel.current) return;
+    const keys = Object.keys(channel.current.presenceState() || {});
+    if ([myKey, ...keys].sort()[0] !== myKey) return;
+    const shapes = (scene() as any[]).filter((element) => !element.isDeleted && shapeTaskIds(element).length);
+    if (!shapes.length) return;
+    const ids = Array.from(new Set(shapes.flatMap((shape) => shapeTaskIds(shape))));
+    try {
+      const { tasks } = await whiteboardGet<{ tasks: ShapeTask[] }>('tasks', { ids: ids.join(',') });
+      const byId = new Map(tasks.map((task) => [task.id, task]));
+      for (const shape of shapes) {
+        const list = shapeTaskIds(shape).map((id) => byId.get(id)).filter((task): task is ShapeTask => Boolean(task));
+        const latest = (scene() as any[]).find((element) => element.id === shape.id);
+        const textEl = (scene() as any[]).find((element) => element.id === latest?.customData?.mavinciTaskText && !element.isDeleted);
+        const text = taskListText(list);
+        if ((textEl?.text ?? '') !== text || list.length !== shapeTaskIds(latest).length) writeShapeTasks(shape.id, list, true);
+      }
+    } catch { /* następna próba za chwilę */ }
+  };
+  const syncRef = useRef(syncShapeTasks);
+  syncRef.current = syncShapeTasks;
 
   /** Zdalne elementy → scena (bez historii cofania i bez odsyłania z powrotem). */
   const applyRemote = useCallback((remote: WhiteboardElement[]) => {
@@ -175,6 +439,29 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
 
   const toScreens = (event: string, payload: Record<string, unknown>) => {
     for (const screenChannel of screenChannels.current.values()) void screenChannel.send({ type: 'broadcast', event, payload });
+  };
+
+  /*
+   * Widok dla ekranów TV: obszar płótna widoczny u tej osoby (współrzędne sceny). Ekran pokazuje ten sam obszar —
+   * przybliżenie i przesunięcie u piszącego przenosi się na telewizor; prowadzi osoba, która ostatnio ruszyła widokiem.
+   */
+  const lastView = useRef('');
+  const viewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentView = (appState: any) => {
+    const zoom = Number(appState?.zoom?.value) || 1;
+    const width = Number(appState?.width) || 0;
+    const height = Number(appState?.height) || 0;
+    if (!width || !height) return null;
+    return { x: -Number(appState.scrollX || 0), y: -Number(appState.scrollY || 0), w: width / zoom, h: height / zoom };
+  };
+  const sendView = (force = false) => {
+    if (!api.current || !screenChannels.current.size) return;
+    const view = currentView(api.current.getAppState());
+    if (!view) return;
+    const key = [view.x, view.y, view.w, view.h].map((value) => Math.round(value)).join(':');
+    if (!force && key === lastView.current) return;
+    lastView.current = key;
+    toScreens('view', { from: myKey, ...view });
   };
 
   /** Czy ta osoba odpowiada na prośbę o scenę (najmniejszy klucz obecności na tablicy). */
@@ -274,6 +561,8 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
       screenChannel.on('broadcast', { event: 'hello' }, () => {
         if (!api.current || !leader()) return;
         for (const part of chunks(scene())) void screenChannel.send({ type: 'broadcast', event: 'elements', payload: { from: myKey, elements: part } });
+        const view = currentView(api.current.getAppState());
+        if (view) void screenChannel.send({ type: 'broadcast', event: 'view', payload: { from: myKey, ...view } });
       }).subscribe();
       screenChannels.current.set(key, screenChannel);
     }
@@ -292,6 +581,37 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
       channels.clear();
     };
   }, [loadedId, refreshScreens]);
+
+  // Listy zadań w kształtach: odświeżenie stanu zadań (ktoś się zapisał, odhaczył w CRM) — po wejściu i co 45 s.
+  useEffect(() => {
+    if (!loadedId) return undefined;
+    const first = setTimeout(() => void syncRef.current(), 4000);
+    const timer = setInterval(() => void syncRef.current(), 45_000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [loadedId]);
+
+  // Miejsce na przycisk w panelu właściwości: Excalidraw tworzy panel przy zaznaczeniu i usuwa po odznaczeniu.
+  useEffect(() => {
+    const root = canvasRef.current;
+    if (!root || typeof MutationObserver === 'undefined') return undefined;
+    let frame: number | null = null;
+    const locate = () => {
+      frame = null;
+      const island = root.querySelector('.selected-shape-actions .Island') as HTMLElement | null;
+      if (!island) { setPanelHost((current) => (current ? null : current)); return; }
+      let host = island.querySelector(':scope > .mavinci-shape-panel') as HTMLElement | null;
+      if (!host) {
+        host = document.createElement('div');
+        host.className = 'mavinci-shape-panel';
+        island.appendChild(host);
+      }
+      setPanelHost((current) => (current === host ? current : host));
+    };
+    const observer = new MutationObserver(() => { if (frame == null) frame = window.requestAnimationFrame(locate); });
+    observer.observe(root, { childList: true, subtree: true });
+    locate();
+    return () => { observer.disconnect(); if (frame != null) window.cancelAnimationFrame(frame); };
+  }, [board?.id]);
 
   // Obrazy z zapisu tablicy.
   const onApi = useCallback((instance: any) => {
@@ -338,9 +658,42 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
         .then(() => { void channel.current?.send({ type: 'broadcast', event: 'file', payload: { fileId } }); toScreens('file', { fileId }); })
         .catch((cause: Error) => { knownFiles.current.delete(fileId); window.alert(cause.message); });
     }
+    // Zmiana widoku (przybliżenie, przesunięcie) → ekrany TV, najwyżej ~8 razy na sekundę.
+    if (screenChannels.current.size && !viewTimer.current) {
+      viewTimer.current = setTimeout(() => { viewTimer.current = null; sendView(); }, 120);
+    }
     const selected = Object.keys(appState?.selectedElementIds || {}).filter((key) => appState.selectedElementIds[key]);
     const text = selected.length ? whiteboardSelectionText(elements, selected) : '';
     setSelectionText((current) => (current === text ? current : text));
+    const picked = new Set(selected);
+    const shapes = (elements as any[]).filter((element) => picked.has(element.id) && !element.isDeleted && BINDABLE_SHAPES.has(element.type)).map((element) => element.id);
+    setSelectedShapes((current) => (current.join(',') === shapes.join(',') ? current : shapes));
+    const group = commonGroup((elements as any[]).filter((element) => picked.has(element.id) && !element.isDeleted));
+    setSelectedGroup((current) => (current === group ? current : group));
+    // Pasek przy zaznaczeniu: nad ramką zaznaczenia (powyżej kropki obrotu), a gdy brak miejsca u góry — pod ramką.
+    // Znika przy przeciąganiu, zmianie rozmiaru, obracaniu i pisaniu tekstu.
+    const busy = appState?.selectedElementsAreBeingDragged || appState?.isResizing || appState?.isRotating || appState?.editingTextElement || appState?.newElement;
+    let place: { left: number; top: number } | null = null;
+    if (shapes.length && !busy) {
+      let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+      for (const element of elements as any[]) {
+        if (!picked.has(element.id) || element.isDeleted) continue;
+        const xs = Array.isArray(element.points) && element.points.length ? element.points.map((point: number[]) => element.x + point[0]) : [element.x, element.x + element.width];
+        const ys = Array.isArray(element.points) && element.points.length ? element.points.map((point: number[]) => element.y + point[1]) : [element.y, element.y + element.height];
+        minX = Math.min(minX, ...xs); maxX = Math.max(maxX, ...xs); minY = Math.min(minY, ...ys); maxY = Math.max(maxY, ...ys);
+      }
+      if (Number.isFinite(minX)) {
+        const zoom = Number(appState?.zoom?.value) || 1;
+        const sx = Number(appState?.scrollX) || 0;
+        const sy = Number(appState?.scrollY) || 0;
+        const left = ((minX + maxX) / 2 + sx) * zoom;
+        const above = (minY + sy) * zoom - 78;
+        const top = above > 8 ? above : (maxY + sy) * zoom + 20;
+        place = { left: Math.round(left), top: Math.round(top) };
+      }
+    }
+    setFloating((current) => (current?.left === place?.left && current?.top === place?.top ? current : place));
+    if (typeof appState?.objectsSnapModeEnabled === 'boolean') setSnapping((current) => (current === appState.objectsSnapModeEnabled ? current : appState.objectsSnapModeEnabled));
   }, [boardId, flush, scheduleSave]);
 
   const onPointerUpdate = useCallback((update: { pointer: { x: number; y: number; tool?: string }; button: string }) => {
@@ -423,6 +776,19 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
               <ShowOnScreenButton mode="whiteboard" boardId={board.id} />
             </div>
           )}
+          <button type="button" onClick={() => {
+            const next = !snapping;
+            setSnapping(next);
+            api.current?.updateScene({ appState: { objectsSnapModeEnabled: next } });
+          }} title={snapping ? 'Linie wyrównania włączone (Alt+S) — kliknij, aby wyłączyć' : 'Włącz linie wyrównania i przyciąganie (Alt+S)'}
+            aria-label="Linie wyrównania"
+            className={`rounded-lg border p-1.5 ${snapping ? 'border-[#d3bb73]/50 bg-[#d3bb73]/15 text-[#d3bb73]' : 'border-[#d3bb73]/20 text-[#e5e4e2]/50 hover:bg-white/5'}`}>
+            <Magnet className="h-4 w-4" />
+          </button>
+          <button type="button" onClick={insertLegend} title="Wstaw legendę Mavinci — znaczenie kształtów, linii i kolorów"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#d3bb73]/20 px-2.5 py-1.5 text-sm text-[#e5e4e2]/80 hover:bg-white/5 hover:text-[#d3bb73]">
+            <BookOpen className="h-4 w-4" /><span className="hidden lg:inline">Legenda</span>
+          </button>
           <button type="button" onClick={toggleTheme} title={theme === 'dark' ? 'Jasna tablica' : 'Ciemna tablica'} aria-label="Zmień motyw tablicy"
             className="rounded-lg border border-[#d3bb73]/20 p-1.5 text-[#e5e4e2]/70 hover:bg-white/5 hover:text-[#d3bb73]">
             {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -450,12 +816,102 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
           </span>
         </div>
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div ref={canvasRef} className="relative min-h-0 flex-1">
+        {panelHost && (selectedShapes.length === 1 || selectedGroup) && createPortal(
+          <>
+            {selectedShapes.length === 1 && (scene() as any[]).find((element) => element.id === selectedShapes[0])?.type === 'diamond' && (
+              <fieldset className="mt-2 border-t border-white/10 px-1 pt-2">
+                <legend className="mb-1 flex items-center gap-1 text-[0.75rem] text-[var(--color-on-surface,#e5e4e2)] opacity-80"><GitFork className="h-3.5 w-3.5" />Decyzja — podpisz wyjścia</legend>
+                <div className="flex flex-wrap gap-1">
+                  {DECISION_PAIRS.map((pair) => (
+                    <button key={pair.join('/')} type="button" onClick={() => labelDecision(selectedShapes[0], pair)}
+                      title={`Wyjścia z rombu: „${pair[0]}” (w prawo) i „${pair[1]}” (w dół) — dorysuje brakujące strzałki`}
+                      className="rounded-lg bg-white/5 px-2 py-1 text-xs text-[#e5e4e2]/85 hover:bg-[#d3bb73]/20 hover:text-[#d3bb73]">
+                      {pair[0]} / {pair[1]}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+            {selectedGroup && (
+              <fieldset className="mt-2 border-t border-white/10 px-1 pt-2">
+                <legend className="mb-1 text-[0.75rem] text-[var(--color-on-surface,#e5e4e2)] opacity-80">Grupa — wyrównaj do kształtu</legend>
+                <div className="flex flex-wrap gap-1">
+                  {([
+                    ['left', AlignStartVertical, 'Do lewej krawędzi kształtu'], ['centerX', AlignCenterVertical, 'Wyśrodkuj w poziomie'], ['right', AlignEndVertical, 'Do prawej krawędzi kształtu'],
+                    ['top', AlignStartHorizontal, 'Do górnej krawędzi kształtu'], ['centerY', AlignCenterHorizontal, 'Wyśrodkuj w pionie'], ['bottom', AlignEndHorizontal, 'Do dolnej krawędzi kształtu'],
+                    ['center', Crosshair, 'Wyśrodkuj w kształcie (pion i poziom)'],
+                  ] as Array<[GroupAlign, typeof Crosshair, string]>).map(([mode, Icon, label]) => (
+                    <button key={mode} type="button" onClick={() => alignGroup(mode)} title={label} aria-label={label}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/5 text-[#e5e4e2]/80 hover:bg-[#d3bb73]/20 hover:text-[#d3bb73]">
+                      <Icon className="h-4 w-4" />
+                    </button>
+                  ))}
+                </div>
+                <button type="button" onClick={ungroupSelection} title="Rozgrupuj (Ctrl/Cmd+Shift+G)"
+                  className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/15 px-2.5 py-1.5 text-sm text-[#e5e4e2]/80 hover:bg-white/5">
+                  <Ungroup className="h-4 w-4" />Rozgrupuj
+                </button>
+              </fieldset>
+            )}
+            {selectedShapes.length === 1 && (() => {
+          const shape = (scene() as any[]).find((element) => element.id === selectedShapes[0]);
+          const count = shapeTaskIds(shape).length;
+          return (
+            <fieldset className="mt-2 border-t border-white/10 px-1 pt-2">
+              <legend className="mb-1 text-[0.75rem] text-[var(--color-on-surface,#e5e4e2)] opacity-80">Zadania</legend>
+              <button type="button" onClick={() => setShapeTasksFor({ shapeId: selectedShapes[0], taskIds: shapeTaskIds(shape) })}
+                title="Lista zadań w kształcie — trafia do zadań firmowych"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#d3bb73]/40 bg-[#d3bb73]/10 px-2.5 py-1.5 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/20">
+                <ListChecks className="h-4 w-4" />{count ? `Zadania (${count})` : 'Lista zadań'}
+              </button>
+            </fieldset>
+          );
+            })()}
+          </>,
+          panelHost,
+        )}
+        {floating && !panelHost && selectedGroup && selectedShapes.length <= 1 && (
+          <div className="pointer-events-auto absolute z-[20] flex -translate-x-1/2 items-center gap-0.5 rounded-lg border border-[#d3bb73]/30 bg-[#1c1f33]/95 p-1 shadow-lg backdrop-blur"
+            style={{ left: floating.left, top: floating.top - 44 }}>
+            <button type="button" onClick={() => alignGroup('center')} title="Wyśrodkuj w kształcie" className="rounded-md p-1.5 text-[#d3bb73] hover:bg-[#d3bb73]/15"><Crosshair className="h-4 w-4" /></button>
+            <button type="button" onClick={ungroupSelection} title="Rozgrupuj" className="rounded-md p-1.5 text-[#d3bb73] hover:bg-[#d3bb73]/15"><Ungroup className="h-4 w-4" /></button>
+          </div>
+        )}
+        {floating && (selectedShapes.length > 1 || (selectedShapes.length === 1 && !panelHost)) && (
+          <div className="pointer-events-auto absolute z-[20] flex -translate-x-1/2 items-center gap-0.5 rounded-lg border border-[#d3bb73]/30 bg-[#1c1f33]/95 p-1 shadow-lg backdrop-blur"
+            style={{ left: floating.left, top: floating.top }}>
+            {selectedShapes.length === 1 ? (() => {
+              const shape = (scene() as any[]).find((element) => element.id === selectedShapes[0]);
+              const count = shapeTaskIds(shape).length;
+              return (
+                <>
+                {shape?.type === 'diamond' && DECISION_PAIRS.slice(0, 3).map((pair) => (
+                  <button key={pair.join('/')} type="button" onClick={() => labelDecision(selectedShapes[0], pair)} title="Podpisz wyjścia decyzji"
+                    className="rounded-md px-2 py-1 text-xs text-[#e5e4e2]/85 hover:bg-[#d3bb73]/15 hover:text-[#d3bb73]">{pair[0]} / {pair[1]}</button>
+                ))}
+                <button type="button" onClick={() => setShapeTasksFor({ shapeId: selectedShapes[0], taskIds: shapeTaskIds(shape) })}
+                  title="Lista zadań w kształcie — trafia do zadań firmowych, każdy może się zapisać"
+                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/15">
+                  <ListChecks className="h-4 w-4" />{count ? `Zadania (${count})` : 'Lista zadań'}
+                </button>
+                </>
+              );
+            })() : (
+              <>
+                <span className="px-1.5 text-xs text-[#e5e4e2]/50">Połącz</span>
+                <button type="button" onClick={() => connectShapes('forward')} title="Strzałki w prawo (w dół)" className="rounded-md p-1.5 text-[#d3bb73] hover:bg-[#d3bb73]/15"><ArrowRight className="h-4 w-4" /></button>
+                <button type="button" onClick={() => connectShapes('backward')} title="Strzałki w lewo (w górę)" className="rounded-md p-1.5 text-[#d3bb73] hover:bg-[#d3bb73]/15"><ArrowRight className="h-4 w-4 rotate-180" /></button>
+                <button type="button" onClick={() => connectShapes('both')} title="Strzałki w obie strony" className="rounded-md p-1.5 text-[#d3bb73] hover:bg-[#d3bb73]/15"><ArrowLeftRight className="h-4 w-4" /></button>
+              </>
+            )}
+          </div>
+        )}
         <Excalidraw
           excalidrawAPI={onApi}
           initialData={{
             elements: board.scene.elements as any,
-            appState: { viewBackgroundColor: whiteboardBackground(board.scene.appState.viewBackgroundColor), gridSize: (board.scene.appState.gridSize as number | null) ?? null, theme },
+            appState: { viewBackgroundColor: whiteboardBackground(board.scene.appState.viewBackgroundColor), gridSize: (board.scene.appState.gridSize as number | null) ?? null, theme, objectsSnapModeEnabled: true },
             scrollToContent: true,
           }}
           onChange={onChange as any}
@@ -467,18 +923,45 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
           UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } } }}
         />
       </div>
-      {taskOpen && (
-        <WhiteboardTaskModal
-          text={selectionText}
+      {shapeTasksFor && (
+        <WhiteboardShapeTasks
+          taskIds={shapeTasksFor.taskIds}
+          boardId={board.id}
           boardTitle={board.title}
-          eventId={board.event?.id ?? null}
-          onClose={() => setTaskOpen(false)}
-          onCreated={(taskId) => {
-            setTaskOpen(false);
-            linkSelection(`${window.location.origin}/crm/tasks/${taskId}`);
-          }}
+          meId={me.id}
+          embedded={embedded}
+          onClose={() => setShapeTasksFor(null)}
+          onChange={(tasks) => writeShapeTasks(shapeTasksFor.shapeId, tasks)}
         />
       )}
+      {taskOpen && (() => {
+        // Zadanie z karteczki: ten sam formularz co w Zadaniach, tytuł i opis z zaznaczonego tekstu, bez automatycznego
+        // przypisania. Tablica eventu — zadanie eventu (osoby trafiają do zespołu), inaczej — firmowe.
+        const lines = selectionText.split('\n').map((line) => line.trim()).filter(Boolean);
+        const eventId = board.event?.id ?? null;
+        const saveNoteTask = async (values: TaskFormValues) => (await tasksBridge<{ id: string }>('POST', '', {
+          op: 'save', board: eventId ? 'event' : 'company', ...(eventId ? { eventId } : {}),
+          data: {
+            title: values.title.trim().slice(0, 200), description: values.description, dueDate: values.due_date || null, dueTime: values.due_time || '',
+            boardColumn: values.board_column, priority: values.priority,
+          },
+          assignees: values.assigned_employees,
+        })).id;
+        return (
+          <TaskFormModal
+            task={null}
+            defaultAssignees={[]}
+            initialTitle={(lines[0] || '').slice(0, 200)}
+            initialDescription={[...lines.slice(1), '', `Z tablicy: ${board.title}`].join('\n').trim()}
+            employeeId={me.id}
+            overlayClassName="z-[200]"
+            notify={(message, kind) => { if (kind !== 'success') window.alert(message); }}
+            save={(values) => saveNoteTask(values)}
+            onClose={() => setTaskOpen(false)}
+            onSaved={(taskId) => linkSelection(`${window.location.origin}/crm/tasks/${taskId}`)}
+          />
+        );
+      })()}
     </div>
   );
 }

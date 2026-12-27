@@ -330,6 +330,23 @@ export async function POST(request: Request) {
         return done({ id: taskId });
       }
 
+      case 'reorder': {
+        // Ręczna kolejność kolumny zadań firmowych (u566) — tylko administrator; kolejność widzą wszyscy (zmiana w bazie
+        // odświeża listy przez Realtime). `ids` — cała kolumna w nowej kolejności; zapis 10, 20, 30…
+        if (!ctx.employee.isAdmin) return failure('Kolejność zadań ustawia administrator.', 403);
+        if (board !== 'company') return failure('Kolejność ustawia się na tablicy zadań firmowych.');
+        const column = String(body.column || '');
+        const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(String).filter((value: string) => uuid.test(value)))] as string[] : [];
+        if (!columns.includes(column) || !ids.length || ids.length > 300) return failure('Nieprawidłowe dane.');
+        for (let start = 0; start < ids.length; start += 25) {
+          const results = await Promise.all(ids.slice(start, start + 25).map((taskId, offset) => ctx.supabase.from('tasks')
+            .update({ board_order: (start + offset + 1) * 10 }).eq('id', taskId).eq('board_column', column).eq('is_private', false).is('event_id', null)));
+          const failed = results.find((result) => result.error);
+          if (failed?.error) return failure(errorText(failed.error, 'Nie udało się zapisać kolejności zadań.'));
+        }
+        return done();
+      }
+
       case 'move': {
         const column = String(body.column || '');
         if (!uuid.test(id) || !columns.includes(column)) return failure('Nieprawidłowe dane.');

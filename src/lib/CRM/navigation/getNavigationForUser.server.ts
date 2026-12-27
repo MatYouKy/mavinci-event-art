@@ -81,6 +81,9 @@ export async function navigationForUser(supabase: SupabaseClient, userId: string
   const isAdmin = employee.role === 'admin' || employee.access_level === 'admin' || perms.includes('admin');
 
   const { data: realizations } = await supabase.rpc('get_my_realizations');
+  // Weekly (u567): tylko zarządzający i dodani uczestnicy; baza bez migracji — jak dotąd każdy.
+  const weekly = isAdmin ? { data: true, error: null } : await supabase.rpc('can_view_weekly');
+  const weeklyAllowed = weekly.error ? true : weekly.data === true;
   const hasRealizations = Array.isArray(realizations) && realizations.length > 0;
 
   // Parents stay visible when at least one permitted child remains.
@@ -92,6 +95,7 @@ export async function navigationForUser(supabase: SupabaseClient, userId: string
     if (item.financeCompanyAccess) {
       return isAdmin || hasAnyFinanceCompanyLevel(employee.finance_company_access, 'sales') ? item : null;
     }
+    if (item.weeklyAccess) return isAdmin || weeklyAllowed ? item : null;
     if (item.purchasesAccess) {
       return isAdmin || perms.includes('finances_purchases') || hasAnyFinanceCompanyLevel(employee.finance_company_access, 'finance_manage') ? item : null;
     }
