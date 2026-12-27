@@ -3,13 +3,12 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CalendarDays, CheckSquare, Cloud, CloudOff, Loader2, Lock, PartyPopper, Users } from 'lucide-react';
+import { ArrowLeft, CalendarDays, CheckSquare, Cloud, CloudOff, Loader2, Lock, Moon, PartyPopper, Sun, Users } from 'lucide-react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import '@excalidraw/excalidraw/index.css';
 import { supabase } from '@/lib/supabase/browser';
 import {
-  WHITEBOARD_TOPIC, whiteboardMerge, whiteboardSelectionText, type WhiteboardDetail, type WhiteboardElement,
-} from '@/lib/whiteboards/whiteboardShared';
+  WHITEBOARD_TOPIC, whiteboardMerge, whiteboardSelectionText, type WhiteboardDetail, type WhiteboardElement, WHITEBOARD_THEME_KEY, whiteboardBackground, type WhiteboardTheme } from '@/lib/whiteboards/whiteboardShared';
 import { formatWhen, loadWhiteboard, whiteboardGet, whiteboardPost } from './whiteboardApi';
 import { WhiteboardTaskModal } from './WhiteboardTaskModal';
 import { SCREEN_TOPIC } from '@/lib/screens/screenShared';
@@ -68,6 +67,14 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
   embedded?: boolean;
   client?: 'web' | 'tablet' | 'mac';
 }) {
+  const [theme, setTheme] = useState<WhiteboardTheme>(() => {
+    try { return typeof window !== 'undefined' && window.localStorage.getItem(WHITEBOARD_THEME_KEY) === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
+  });
+  const toggleTheme = () => setTheme((current) => {
+    const next: WhiteboardTheme = current === 'dark' ? 'light' : 'dark';
+    try { window.localStorage.setItem(WHITEBOARD_THEME_KEY, next); } catch { /* bez zapamiętania */ }
+    return next;
+  });
   const [board, setBoard] = useState<WhiteboardDetail | null>(null);
   const [me, setMe] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState('');
@@ -388,8 +395,8 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
   };
 
   return (
-    <div className="mavinci-board flex h-full min-h-0 flex-col bg-[#121212]">
-      <style>{`.mavinci-board .excalidraw.theme--dark { --color-primary: #d3bb73; --color-primary-darker: #b89f55; --color-primary-darkest: #9c8442; --color-primary-light: #4a4230; }`}</style>
+    <div className={`mavinci-board flex h-full min-h-0 flex-col ${theme === 'dark' ? 'bg-[#121212]' : 'bg-white'}`}>
+      <style>{`.mavinci-board .excalidraw { --color-primary: #d3bb73; --color-primary-darker: #b89f55; --color-primary-darkest: #9c8442; --color-primary-light: #4a4230; }`}</style>
       <div className="flex flex-wrap items-center gap-2 border-b border-[#d3bb73]/15 bg-[#1c1f33] px-3 py-2">
         {!embedded && (
           <Link href="/crm/whiteboards" className="rounded-lg p-1.5 text-[#e5e4e2]/70 hover:bg-white/5 hover:text-[#e5e4e2]" aria-label="Lista tablic"><ArrowLeft className="h-5 w-5" /></Link>
@@ -416,6 +423,10 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
               <ShowOnScreenButton mode="whiteboard" boardId={board.id} />
             </div>
           )}
+          <button type="button" onClick={toggleTheme} title={theme === 'dark' ? 'Jasna tablica' : 'Ciemna tablica'} aria-label="Zmień motyw tablicy"
+            className="rounded-lg border border-[#d3bb73]/20 p-1.5 text-[#e5e4e2]/70 hover:bg-white/5 hover:text-[#d3bb73]">
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
           <button type="button" disabled={!selectionText} onClick={() => setTaskOpen(true)}
             title={selectionText ? 'Utwórz zadanie z tekstu zaznaczonych karteczek' : 'Zaznacz karteczkę albo tekst na tablicy'}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#d3bb73]/30 bg-[#d3bb73]/10 px-2.5 py-1.5 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/20 disabled:opacity-40">
@@ -444,14 +455,14 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
           excalidrawAPI={onApi}
           initialData={{
             elements: board.scene.elements as any,
-            appState: { viewBackgroundColor: (board.scene.appState.viewBackgroundColor as string) || '#121212', gridSize: (board.scene.appState.gridSize as number | null) ?? null, theme: 'dark' },
+            appState: { viewBackgroundColor: whiteboardBackground(board.scene.appState.viewBackgroundColor), gridSize: (board.scene.appState.gridSize as number | null) ?? null, theme },
             scrollToContent: true,
           }}
           onChange={onChange as any}
           onPointerUpdate={onPointerUpdate as any}
           isCollaborating
           langCode="pl-PL"
-          theme="dark"
+          theme={theme}
           name={board.title}
           UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } } }}
         />

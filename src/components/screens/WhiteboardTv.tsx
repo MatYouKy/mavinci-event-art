@@ -1,10 +1,11 @@
 'use client';
 
+
 import { useCallback, useEffect, useRef } from 'react';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import type { RealtimeChannel } from '@supabase/supabase-js';
-import { whiteboardMerge, type WhiteboardElement } from '@/lib/whiteboards/whiteboardShared';
+import { whiteboardBackground, whiteboardMerge, type WhiteboardElement } from '@/lib/whiteboards/whiteboardShared';
 
 /*
  * Tablica na ekranie TV (u564): Excalidraw tylko do oglądania (bez narzędzi), na żywo — zmiany i kursory przychodzą kanałem
@@ -75,7 +76,7 @@ export default function WhiteboardTv({ board, device, channel }: {
           for (const fileId of board.files) void loadFile(fileId);
           fit();
         }}
-        initialData={{ elements: board.elements as any, appState: { viewBackgroundColor: (board.appState.viewBackgroundColor as string) || '#121212', theme: 'dark' }, scrollToContent: true }}
+        initialData={{ elements: board.elements as any, appState: { viewBackgroundColor: whiteboardBackground(board.appState.viewBackgroundColor), theme: 'dark' }, scrollToContent: true }}
         viewModeEnabled
         zenModeEnabled
         theme="dark"

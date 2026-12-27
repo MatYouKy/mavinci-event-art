@@ -74,3 +74,16 @@ export function whiteboardSelectionText(elements: readonly WhiteboardElement[], 
   }
   return texts.join('\n');
 }
+
+/** Motyw tablicy wybrany przez osobę (ciemny domyślnie) — pamiętany w przeglądarce. */
+export type WhiteboardTheme = 'dark' | 'light';
+export const WHITEBOARD_THEME_KEY = 'mavinci-whiteboard-theme';
+
+/**
+ * Tło płótna. Excalidraw w motywie ciemnym odwraca kolory płótna, więc tło zapisujemy „jasne” (białe), a ciemne robi
+ * motyw. Starsze tablice zapisały ciemne `#121212`, które po odwróceniu dawało jasnoszare płótno — traktujemy je jak białe.
+ */
+export function whiteboardBackground(stored: unknown): string {
+  if (typeof stored !== 'string' || !stored || stored.toLowerCase() === '#121212') return '#ffffff';
+  return stored;
+}
