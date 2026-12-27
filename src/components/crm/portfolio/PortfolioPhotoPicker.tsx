@@ -19,7 +19,7 @@ const SOURCES: Array<[PortfolioPhotoSource, string, typeof Images]> = [
 ];
 
 export default function PortfolioPhotoPicker({
-  eventId, eventName, initialSource, onClose, onPick, title = 'Dodaj zdjęcia do realizacji', sources, single = false, pickLabel, note,
+  eventId, eventName, initialSource, onClose, onPick, title = 'Dodaj zdjęcia do realizacji', sources, single = false, pickLabel, note, layerClassName,
 }: {
   eventId: string | null;
   eventName: string | null;
@@ -35,6 +35,8 @@ export default function PortfolioPhotoPicker({
   pickLabel?: string;
   /** Tekst obok przycisków (domyślnie o trzech rozmiarach WebP). */
   note?: string;
+  /** Warstwa okna (nad innym oknem, np. edytorem usługi). */
+  layerClassName?: string;
 }) {
   const [source, setSource] = useState<PortfolioPhotoSource>(initialSource);
   const [query, setQuery] = useState('');
@@ -67,7 +69,7 @@ export default function PortfolioPhotoPicker({
   ));
 
   return (
-    <Modal open onClose={onClose} title={title} scrollBody>
+    <Modal open onClose={onClose} title={title} scrollBody layerClassName={layerClassName}>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           {SOURCES.filter(([key]) => !sources || sources.includes(key)).map(([key, label, Icon]) => (

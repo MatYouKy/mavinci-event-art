@@ -362,6 +362,16 @@ import AppKit
                     EventPreparationButton(store: store, eventID: eventID, tabs: Set((flags?.tabs ?? []).map(\.id)), openTab: { id in tab = id })
                         .environment(\.crmTheme, theme)
                 }
+                // Tablica eventu (u562): rysowanie na żywo z CRM i tabletem — istniejąca albo nowa, w osobnym oknie.
+                Button {
+                    guard let api = state.nativeAPI() else { return }
+                    let workspace = state
+                    Task {
+                        do { try await WhiteboardWindows.showLinked(eventID: eventID, title: "Tablica eventu", api: api) }
+                        catch { workspace.notice = (error as? NativeFailure)?.message ?? "Nie udało się otworzyć tablicy eventu." }
+                    }
+                } label: { Label("Tablica", systemImage: "pencil.and.scribble") }
+                .help("Tablica eventu — rysowanie na spotkaniu, na żywo z CRM i tabletem")
                 // Szuflada wydruków: karta imprezy na żądanie i dokumenty wygenerowane w wydarzeniu (według zakresu pracownika).
                 Button { printsShown.toggle() } label: { Label("Drukuj", systemImage: "printer") }
                     .help("Wydruki: karta imprezy, oferty, kalkulacje, umowy, agenda, checklisty sprzętu (⌥⌘P)")

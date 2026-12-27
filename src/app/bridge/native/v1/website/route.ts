@@ -6,6 +6,7 @@ import {
 } from '@/lib/native/website';
 import { websiteSeo, websiteSeoInspect, websiteSeoRequested, websiteSeoSitemapSubmit } from '@/lib/native/websiteSeo.server';
 import { seoAiReports, seoAiRun } from '@/lib/native/websiteSeoAi.server';
+import { serviceAssist } from '@/lib/services/serviceAi.server';
 import { seoPlanPrepare, seoPlanStatus, seoScheduleSave, seoWithSchedule } from '@/lib/native/websiteSeoSchedule.server';
 
 export const runtime = 'nodejs';
@@ -24,7 +25,8 @@ export const maxDuration = 300;
  * odpowiedzi op=seo i operacji SEO zawierają `schedule`);
  * POST op=resetAnalytics {password} | schemaGlobal {id, values} | placeAdd | placeUpdate {id} | placeDelete {id} | cityAdd |
  * caseAdd | caseUpdate {id} | caseDelete {id} | marketingCompany {companyId} | marketingSync {companyId} |
- * marketingCampaign {companyId, campaignId, status} | marketingMessageRead {companyId, messageId} | marketingAnalysis {companyId}.
+ * marketingCampaign {companyId, campaignId, status} | marketingMessageRead {companyId, messageId} | marketingAnalysis {companyId} |
+ * serviceAssist {serviceId, fields, brief, form} (asystent AI edytora usługi /uslugi — `serviceAi.server.ts`, u556).
  */
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -149,6 +151,8 @@ export async function POST(request: Request) {
       case 'marketingAnalysis':
         needs(companyId, 'Nieprawidłowa marka.');
         return nativeJson(await marketingAnalysis(ctx, companyId));
+      case 'serviceAssist':
+        return nativeJson(await serviceAssist(ctx, body));
       default:
         return failure('Nieznana operacja.');
     }

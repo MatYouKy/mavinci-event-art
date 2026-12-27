@@ -24,8 +24,13 @@ export class DeviceSessionError extends Error {
 
 export type DeviceSession = { session: Record<string, unknown> };
 
-export async function createDeviceSession(ctx: NativeContext): Promise<DeviceSession> {
-  if (ctx.client !== 'phone') throw new DeviceSessionError('Osobną sesję (Pliki, Apple Watch) tworzy tylko aplikacja na telefon i tablet.', 400);
+/**
+ * `purpose: 'whiteboard'` (u562) — strona tablicy w WebView aplikacji na tablecie i w oknie aplikacji na Macu: ten sam powód
+ * (WebView nie może odświeżać sesji aplikacji), więc także dla Maca.
+ */
+export async function createDeviceSession(ctx: NativeContext, options: { purpose?: 'device' | 'whiteboard' } = {}): Promise<DeviceSession> {
+  const allowed = options.purpose === 'whiteboard' ? ctx.client === 'phone' || ctx.client === 'mac' : ctx.client === 'phone';
+  if (!allowed) throw new DeviceSessionError('Osobną sesję (Pliki, Apple Watch) tworzy tylko aplikacja na telefon i tablet.', 400);
   const { data: auth, error: authError } = await ctx.supabase.auth.getUser();
   const user = auth?.user;
   if (authError || !user) throw new DeviceSessionError('Sesja wygasła. Zaloguj się ponownie.', 401);

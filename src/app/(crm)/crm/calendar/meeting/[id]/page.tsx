@@ -17,6 +17,7 @@ import {
   Plus,
   Lock,
   Building2,
+  PenTool,
 } from 'lucide-react';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { utcToLocalDatetimeString, localDatetimeStringToUTC } from '@/lib/utils/dateTimeUtils';
@@ -41,6 +42,7 @@ import {
 } from '@/lib/CRM/meetings/meetingStatus';
 import MeetingConflictsNotice from '@/components/crm/meetings/MeetingConflictsNotice';
 import MeetingChatSection from '@/components/crm/meetings/MeetingChatSection';
+import { openLinkedWhiteboard } from '@/components/whiteboards/whiteboardApi';
 import {
   meetingMailNotice,
   notifyMeetingContacts,
@@ -542,6 +544,16 @@ export default function MeetingDetailPage() {
                       },
                     ]
                   : [
+                      {
+                        // Tablica spotkania (u562): otwiera istniejącą albo tworzy nową, przypiętą do spotkania.
+                        label: 'Tablica',
+                        onClick: () => {
+                          openLinkedWhiteboard({ meetingId })
+                            .then((href) => router.push(href))
+                            .catch((error: Error) => showSnackbar(error.message, 'error'));
+                        },
+                        icon: <PenTool className="h-4 w-4" />,
+                      },
                       {
                         label: 'Edytuj',
                         onClick: () => { setEditScope('single'); setMailContacts(true); setIsEditing(true); },

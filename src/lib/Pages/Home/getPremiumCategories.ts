@@ -14,6 +14,8 @@ type ServiceRow = {
   name: string;
   slug: string;
   thumbnail_url: string | null;
+  /** Kadr miniaturki (`desktop.position`) z edytora usługi (u556). */
+  image_metadata: unknown;
   category_id: string;
   display_order: number;
   icon: string;
@@ -21,7 +23,7 @@ type ServiceRow = {
 };
 
 export type CategoryWithFirstService = CategoryRow & {
-  first_service?: Pick<ServiceRow, 'id' | 'name' | 'slug' | 'thumbnail_url'>;
+  first_service?: Pick<ServiceRow, 'id' | 'name' | 'slug' | 'thumbnail_url' | 'image_metadata'>;
   icon: string;
   description: string;
   display_order: number;
@@ -56,7 +58,7 @@ export async function getPremiumConferenceCategories(): Promise<CategoryWithFirs
 
   const { data: services, error: svcError } = await supabase
     .from('conferences_service_items')
-    .select('id, name, slug, thumbnail_url, category_id, display_order, icon, description')
+    .select('id, name, slug, thumbnail_url, image_metadata, category_id, display_order, icon, description')
     .in('category_id', categoryIds)
     .eq('is_active', true)
     .eq('is_premium', true)
@@ -85,6 +87,7 @@ export async function getPremiumConferenceCategories(): Promise<CategoryWithFirs
               name: svc.name,
               slug: svc.slug,
               thumbnail_url: svc.thumbnail_url,
+              image_metadata: svc.image_metadata ?? null,
             },
           }
         : null;

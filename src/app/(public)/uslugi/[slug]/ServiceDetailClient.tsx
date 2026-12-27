@@ -33,6 +33,9 @@ import { SimpleImageUploader } from '@/components/SimpleImageUploader';
 import { uploadOptimizedImage } from '@/lib/storage';
 import { IUploadImage } from '@/types/image';
 import { CategoryBreadcrumb } from '@/components/CategoryBreadcrumb';
+import { ServiceHeroPicture } from '@/components/services/ServiceHeroPicture';
+import { ServiceThumb } from '@/components/services/ServiceThumb';
+import { serviceHeroMeta } from '@/lib/services/serviceHero';
 interface ServiceDetailClientProps {
   service: any;
   category: any;
@@ -264,13 +267,7 @@ export default function ServiceDetailClient({
             <div className="space-y-12 lg:col-span-2">
               {/* Thumbnail */}
               {service.hero_image_url && (
-                <div className="overflow-hidden rounded-2xl">
-                  <img
-                    src={service.hero_image_url}
-                    alt={service.name}
-                    className="center h-auto max-h-[500px] w-full object-cover"
-                  />
-                </div>
+                <ServiceHeroPicture src={service.hero_image_url} alt={service.name} hero={serviceHeroMeta(service.image_metadata)} />
               )}
               <div className="min-h-[50px] px-6">
                 <div className="mx-auto min-h-[50px] max-w-screen-xl">
@@ -489,11 +486,8 @@ export default function ServiceDetailClient({
                   >
                     <div className="relative aspect-[4/5] overflow-hidden rounded-lg bg-[#0f1119] sm:aspect-[8/9]">
                       {/* Obrazek */}
-                      <img
-                        src={item.thumbnail_url}
-                        alt={item.name}
-                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
-                      />
+                      <ServiceThumb src={item.thumbnail_url} alt={item.name} imageMetadata={item.image_metadata}
+                        hoverClassName="transition-transform duration-500 group-hover:scale-110" />
 
                       {/* 🌙 Gradient — ZAWSZE WIDOCZNY, nie tylko w hover */}
                       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent" />

@@ -8,6 +8,8 @@ export type NavKey =
   | 'dashboard'
   | 'calendar'
   | 'meetings'
+  | 'whiteboards'
+  | 'weekly'
   | 'events'
   | 'materials'
   | 'mavinci-live'
@@ -75,6 +77,21 @@ export const allNavigation: NavigationItemDTO[] = [
     iconKey: 'meetings',
     module: 'calendar',
     permissions: ['calendar_view'],
+  },
+  {
+    // Tablice (u562): wspólne rysowanie na spotkaniach — CRM, Mac i tablet na żywo. Dla każdego pracownika (dostęp do tablicy
+    // sprawdza baza: tablice zespołu, uczestnicy spotkania, osoby widzące event — `can_access_whiteboard`).
+    key: 'whiteboards',
+    name: 'Tablice',
+    href: '/crm/whiteboards',
+    iconKey: 'whiteboards',
+  },
+  {
+    // Weekly (u563): cotygodniowe spotkanie — kierunek firmy, główne cele z krokami (zadania CRM), przegląd tygodnia, notatki.
+    key: 'weekly',
+    name: 'Weekly',
+    href: '/crm/weekly',
+    iconKey: 'weekly',
   },
   {
     key: 'events',

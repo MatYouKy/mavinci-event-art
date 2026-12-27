@@ -17,6 +17,7 @@ import {
   FileText,
 } from 'lucide-react';
 import Link from 'next/link';
+import { ServiceThumb } from '@/components/services/ServiceThumb';
 import { useState } from 'react';
 import { CategoryWithFirstService } from '@/lib/Pages/Home/getPremiumCategories';
 
@@ -112,12 +113,10 @@ export default function Services({ categories }: { categories: CategoryWithFirst
                 <Link href={href} key={category.id}>
                   <article className="group relative h-full cursor-pointer overflow-hidden rounded-2xl border border-[#d3bb73]/15 bg-gradient-to-br from-[#3a0c20]/90 to-[#18040c]/95 backdrop-blur-sm transition-all duration-300 hover:-translate-y-2 hover:transform hover:border-[#d3bb73]/35 hover:shadow-2xl hover:shadow-[#650026]/30">
                     {category.first_service?.thumbnail_url && (
-                      <div className="aspect-video overflow-hidden bg-[#0f1119]">
-                        <img
-                          src={category.first_service.thumbnail_url}
-                          alt={category.name}
-                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
-                        />
+                      <div className="relative aspect-video overflow-hidden bg-[#0f1119]">
+                        <ServiceThumb src={category.first_service.thumbnail_url} alt={category.name}
+                          imageMetadata={category.first_service.image_metadata}
+                          hoverClassName="transition-transform duration-500 group-hover:scale-110" />
                       </div>
                     )}
 

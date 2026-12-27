@@ -4284,6 +4284,25 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - CRM (`MirrorBallPanel`) i Mac (`mirrorBallTools`): pole „Łańcuch pod silnikiem [m]” (0–5 m) i „Spód kuli na X m”; bryła, odbicia
   i pliki wizualizatora (cad-service `chain`) z tą samą geometrią ogniw. Mobile: brak edytora wizualizacji — bez zmian.
 
+## u556 — usługi na stronie: kadr zdjęcia głównego, zdjęcia z Materiałów, asystent AI
+
+- Edytor usługi (`/uslugi/[slug]` → tryb edycji → „Edytuj usługę”, `AdminServiceEditor`): podgląd zdjęcia głównego na komputer
+  (16:9) i telefon (4:3), „Ustaw kadr” (`ServiceHeroPositionEditor` — przeciąganie, punkt, przybliżenie osobno dla komputera
+  i telefonu), „Z Materiałów” (zdjęcie główne i miniaturka z Materiałów albo biblioteki social media — `portfolioSiteImage`,
+  folder `services`, wersje WebP 2200/800 px). Kadr w `conferences_service_items.image_metadata.hero` (bez migracji),
+  strona: `ServiceHeroPicture` (`<picture>` z wersją na telefon, kadr przełączany przy `md`). Nowe zdjęcie główne nie nadpisuje
+  już istniejącej miniaturki.
+- „Asystent AI” w nagłówku edytora (`ServiceAiAssistant`, `POST /bridge/native/v1/website` op=`serviceAssist`,
+  `serviceAi.server.ts`): szczegółowy opis, co oferujemy, specyfikacja techniczna (opcjonalna — przy usługach organizacyjnych
+  asystent ją pomija z wyjaśnieniem), tytuł i opis SEO, słowa kluczowe; „Wstaw / Zastąp / Dopisz”, zapis przyciskiem „Zapisz”.
+- Kadrowanie na makietach strony: zdjęcie główne — strona usługi na komputerze (1280 px) i telefonie (390 px) naraz,
+  miniaturka (`ServiceThumbnailPositionEditor`) — karta w katalogu /uslugi i karta „Podobne usługi” (komputer i telefon), jeden
+  kadr dla wszystkich kart. Przeciąganie zdjęcia (idzie za kursorem), kółko myszy przybliża, w trakcie widać resztę zdjęcia
+  (`FrameSlot`). Kadr miniaturki ma teraz to samo znaczenie co kadr zdjęcia głównego (punkt `object-position` + przybliżenie,
+  bez czarnych pasów) i jest stosowany na kartach (`ServiceThumb`: strona główna — „Nasze usługi”, `getPremiumCategories` czyta `image_metadata`; katalog /uslugi, „Podobne
+  usługi”, lista usług przy konferencjach). Edytor miniaturki pokazuje też kartę strony głównej (komputer i telefon).
+- Mac i telefon: brak edytora usług strony — bez zmian.
+
 ## u557 — wizualizator: plakaty 2 × 3 m z tunelami na rurki 35 mm
 
 - CRM (`visualizationBanner.ts`, `BannerPanel`) i Mac (`VisualizationBanner.swift`, `bannerTools`): rodzaj `banner` — grafika jak
@@ -4318,3 +4337,25 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Mac: okno oczekiwania z paskiem postępu i czasem, do 3 prób zapisu i wgrywania grafiki, błąd z przyczyną i „Pokaż dziennik”
   (`~/Library/Logs/Mavinci/wizualizacje.log`). CRM w przeglądarce: zapis bez zmian w interfejsie (serwer jak wyżej).
   Mobile: brak edytora wizualizacji — bez zmian.
+
+## u562 — Tablice (whiteboard) na spotkania, na żywo
+
+- CRM: „Tablice” (lista, nowa, pełny ekran), przycisk „Tablica” przy spotkaniu i evencie, „Zadanie z karteczki”.
+- Mobile (tablet): „Tablice” w menu, tablica w WebView (`/tablica/<id>`), „Tablica spotkania” w szczegółach spotkania.
+- Mac: sekcja „Tablice”, okno tablicy (WKWebView), „Tablica spotkania” i „Tablica” w karcie eventu.
+- Wszędzie ta sama tablica i kanał na żywo `whiteboard:<id>` — szczegóły: `docs/whiteboards.md`.
+
+## u563 — Weekly i cele firmy
+
+- CRM: „Weekly” (`/crm/weekly`, `WeeklyWorkspace`): kierunek firmy (wizja, misja, wartości — administrator), główne cele z krokami
+  (krok = zadanie firmowe CRM przez API zadań, postęp z zadań, odhaczenie zamyka zadanie), przegląd tygodnia (eventy, spotkania,
+  zadania z terminem i po terminie, nowe zapytania, zamknięte w poprzednim tygodniu), notatki i decyzje tygodnia, „Tryb spotkania”.
+  API `/bridge/native/v1/weekly`, migracja `20261226230000_weekly_goals.sql` (`goals`, `goal_steps`, `company_direction`,
+  `weekly_notes`, `weekly_goals()`).
+- Mac: pozycja menu z ikoną, ekran natywny jeszcze nie — „Otwórz w przeglądarce”. Mobile: przeglądarka na tablecie (`/crm/weekly`).
+
+## u564 — Ekrany TV (tablica i weekly na telewizorze)
+
+- Strona `/ekran` (parowanie kodem, tablica na żywo, weekly, zegar), CRM „Ekrany TV” (`/crm/screens`), „Pokaż na TV”
+  w tablicy i weekly, aplikacja Android TV `tv/android` (Sony Bravia). Szczegóły: `docs/whiteboards.md` → „Ekrany TV”.
+- Mac i telefon: bez zmian (przełączanie z CRM; w aplikacjach — później).

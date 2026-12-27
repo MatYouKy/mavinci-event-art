@@ -3,7 +3,8 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase/browser';
-import { X, Plus, Save, Trash2, Image as ImageIcon, Edit2, Upload } from 'lucide-react';
+import { X, Plus, Save, Trash2, Image as ImageIcon, Edit2, Upload, Crop, FolderOpen, Sparkles } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import { SimpleImageUploader } from './SimpleImageUploader';
 import { ServiceGalleryEditor } from './ServiceGalleryEditor';
@@ -12,7 +13,14 @@ import { IUploadImage } from '@/types/image';
 import { slugify } from '@/lib/slugify';
 import { servicePath } from '@/lib/SEO/serviceUrls';
 import { IconGridSelector } from './IconGridSelector';
-import Image from 'next/image';
+import { serviceHeroMeta, withServiceHero, serviceThumbFrame, withServiceThumb, HERO_FRAME_DEFAULT, heroFrameStyle, type ServiceHeroMeta } from '@/lib/services/serviceHero';
+import { ServiceThumbnailPositionEditor } from './services/ServiceThumbnailPositionEditor';
+import { ServiceHeroPositionEditor } from './services/ServiceHeroPositionEditor';
+import { ServiceAiAssistant, type ServiceAiApply } from './services/ServiceAiAssistant';
+import { errorMessage, portfolioPost, type PortfolioPhotoOption, type PortfolioPhotoSource } from './crm/portfolio/portfolioApi';
+
+/** Wybór zdjęcia z Materiałów albo biblioteki social media (jak hero strony głównej) — wczytywany dopiero po kliknięciu. */
+const PortfolioPhotoPicker = dynamic(() => import('./crm/portfolio/PortfolioPhotoPicker'), { ssr: false });
 
 interface AdminServiceEditorProps {
   serviceId: string;
@@ -48,9 +56,17 @@ export function AdminServiceEditor({ serviceId, onClose, onSaved }: AdminService
   const [newSpecValue, setNewSpecValue] = useState('');
   const [showImageUploader, setShowImageUploader] = useState<'hero' | 'thumbnail' | null>(null);
   const [showPositionEditor, setShowPositionEditor] = useState(false);
+  // Zdjęcie główne (u556): kadr na komputer i telefon, wybór z Materiałów, asystent AI pól.
+  const [heroMeta, setHeroMeta] = useState<ServiceHeroMeta>(() => serviceHeroMeta(null));
+  const [showHeroPosition, setShowHeroPosition] = useState(false);
+  const [libraryTarget, setLibraryTarget] = useState<'hero' | 'thumbnail' | null>(null);
+  const [libraryBusy, setLibraryBusy] = useState(false);
+  const [showAi, setShowAi] = useState(false);
+  const [categoryName, setCategoryName] = useState('');
+  const [categoryDescription, setCategoryDescription] = useState('');
   const [tempThumbnailPosition, setTempThumbnailPosition] = useState({
-    posX: 0,
-    posY: 0,
+    posX: 50,
+    posY: 50,
     scale: 1,
   });
 
@@ -76,10 +92,13 @@ export function AdminServiceEditor({ serviceId, onClose, onSaved }: AdminService
       setHeroImageUrl(data.hero_image_url || '');
       setThumbnailUrl(data.thumbnail_url || '');
       setImageMetadata(data.image_metadata || {});
-
-      if (data.image_metadata?.desktop?.position) {
-        setTempThumbnailPosition(data.image_metadata.desktop.position);
+      setHeroMeta(serviceHeroMeta(data.image_metadata));
+      if (data.category_id) {
+        void supabase.from('conferences_service_categories').select('name, description').eq('id', data.category_id).maybeSingle()
+          .then(({ data: category }) => { setCategoryName(category?.name || ''); setCategoryDescription(category?.description || ''); });
       }
+
+      setTempThumbnailPosition(serviceThumbFrame(data.image_metadata));
 
       setIsPremium(data.is_premium || false);
       setIsActive(data.is_active !== false);
@@ -132,7 +151,7 @@ export function AdminServiceEditor({ serviceId, onClose, onSaved }: AdminService
           long_description: longDescription,
           hero_image_url: heroImageUrl,
           thumbnail_url: thumbnailUrl,
-          image_metadata: imageMetadata,
+          image_metadata: withServiceHero(imageMetadata, heroMeta),
           is_premium: isPremium,
           is_active: isActive,
           icon_id: iconId || null,
@@ -218,28 +237,20 @@ export function AdminServiceEditor({ serviceId, onClose, onSaved }: AdminService
 
       if (showImageUploader === 'hero') {
         setHeroImageUrl(result.desktop);
-        setThumbnailUrl(result.thumbnail);
+        // Nowe zdjęcie: wersja na telefon i kadr od środka; miniaturka tylko wtedy, gdy jej jeszcze nie ma.
+        setHeroMeta({ mobileSrc: result.mobile || null, desktop: HERO_FRAME_DEFAULT, mobile: HERO_FRAME_DEFAULT });
+        if (!thumbnailUrl) {
+          setThumbnailUrl(result.thumbnail);
+          setImageMetadata((current: any) => ({ ...(current || {}), desktop: { src: result.thumbnail, position: { posX: 50, posY: 50, scale: 1 } } }));
+          setTempThumbnailPosition({ posX: 50, posY: 50, scale: 1 });
+        }
 
-        // Reset metadata for new image
-        setImageMetadata({
-          desktop: {
-            src: result.thumbnail,
-            position: { posX: 50, posY: 50, scale: 1 },
-          },
-        });
-        setTempThumbnailPosition({ posX: 50, posY: 50, scale: 1 });
-
-        showSnackbar('Zdjęcie hero uploaded', 'success');
+        showSnackbar('Zdjęcie główne wgrane — ustaw kadr na komputer i telefon.', 'success');
       } else if (showImageUploader === 'thumbnail') {
         setThumbnailUrl(result.thumbnail);
 
-        // Reset metadata for new thumbnail
-        setImageMetadata({
-          desktop: {
-            src: result.thumbnail,
-            position: { posX: 50, posY: 50, scale: 1 },
-          },
-        });
+        // Nowa miniaturka: kadr od środka (kadr zdjęcia głównego bez zmian).
+        setImageMetadata((current: any) => ({ ...(current || {}), desktop: { src: result.thumbnail, position: { posX: 50, posY: 50, scale: 1 } } }));
         setTempThumbnailPosition({ posX: 50, posY: 50, scale: 1 });
 
         showSnackbar('Miniatura uploaded', 'success');
@@ -249,6 +260,65 @@ export function AdminServiceEditor({ serviceId, onClose, onSaved }: AdminService
     } catch (error) {
       console.error('Upload error:', error);
       showSnackbar('Błąd uploadu zdjęcia', 'error');
+    }
+  };
+
+  /** Zdjęcie z Materiałów albo biblioteki social media: serwer robi wersje WebP (2200 px i 800 px) w `site-images/services/`. */
+  const pickFromLibrary = async (target: 'hero' | 'thumbnail', source: PortfolioPhotoSource, photos: PortfolioPhotoOption[]) => {
+    setLibraryTarget(null);
+    const photo = photos[0];
+    if (!photo) return;
+    setLibraryBusy(true);
+    try {
+      const { image } = await portfolioPost<{ image: { src: string; mobile: string } }>('siteImage', { folder: 'services', source, fileId: photo.id });
+      const center = { posX: 50, posY: 50, scale: 1 };
+      if (target === 'hero') {
+        setHeroImageUrl(image.src);
+        setHeroMeta({ mobileSrc: image.mobile, desktop: HERO_FRAME_DEFAULT, mobile: HERO_FRAME_DEFAULT });
+        if (!thumbnailUrl) {
+          setThumbnailUrl(image.mobile);
+          setImageMetadata((current: any) => ({ ...(current || {}), desktop: { src: image.mobile, position: center } }));
+          setTempThumbnailPosition(center);
+        }
+        showSnackbar('Zdjęcie główne ustawione z biblioteki — ustaw kadr i zapisz usługę.', 'success');
+      } else {
+        setThumbnailUrl(image.mobile);
+        setImageMetadata((current: any) => ({ ...(current || {}), desktop: { src: image.mobile, position: center } }));
+        setTempThumbnailPosition(center);
+        showSnackbar('Miniaturka ustawiona z biblioteki — zapisz usługę.', 'success');
+      }
+    } catch (error) {
+      showSnackbar(errorMessage(error, 'Nie udało się ustawić zdjęcia z biblioteki.'), 'error');
+    } finally {
+      setLibraryBusy(false);
+    }
+  };
+
+  /** Propozycja asystenta AI → pole formularza (zapis dopiero przyciskiem „Zapisz”). */
+  const applyAi = (apply: ServiceAiApply) => {
+    switch (apply.field) {
+      case 'longDescription': setLongDescription(apply.value); break;
+      case 'seoTitle': setSeoTitle(apply.value); break;
+      case 'seoDescription': setSeoDescription(apply.value); break;
+      case 'features':
+        setFeatures((current) => (apply.mode === 'append'
+          ? [...current, ...apply.value.filter((item) => !current.some((own) => own.toLowerCase() === item.toLowerCase()))]
+          : apply.value));
+        break;
+      case 'technicalSpecs':
+        setTechnicalSpecs((current) => {
+          const next = apply.mode === 'append' ? { ...current } : {};
+          for (const item of apply.value) if (!(item.key in next)) next[item.key] = item.value;
+          return next;
+        });
+        break;
+      case 'seoKeywords':
+        setSeoKeywords((current) => {
+          const own = apply.mode === 'append' ? current.split(',').map((item) => item.trim()).filter(Boolean) : [];
+          const merged = [...own, ...apply.value.filter((item) => !own.some((k) => k.toLowerCase() === item.toLowerCase()))];
+          return merged.join(', ');
+        });
+        break;
     }
   };
 
@@ -267,6 +337,17 @@ export function AdminServiceEditor({ serviceId, onClose, onSaved }: AdminService
           {/* Header */}
           <div className="flex items-center justify-between border-b border-[#d3bb73]/20 px-6 py-4">
             <h2 className="text-2xl font-light text-[#e5e4e2]">Edycja usługi</h2>
+            <div className="ml-auto mr-4">
+              <button
+                type="button"
+                onClick={() => setShowAi(true)}
+                title="Propozycje: szczegółowy opis, co oferujemy, specyfikacja techniczna, SEO i słowa kluczowe"
+                className="inline-flex items-center gap-2 rounded-lg border border-[#d3bb73]/40 bg-[#d3bb73]/10 px-3 py-1.5 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/20"
+              >
+                <Sparkles className="h-4 w-4" />
+                Asystent AI
+              </button>
+            </div>
             <button
               onClick={onClose}
               className="text-[#e5e4e2]/60 transition-colors hover:text-[#e5e4e2]"
@@ -353,31 +434,66 @@ export function AdminServiceEditor({ serviceId, onClose, onSaved }: AdminService
               <div className="grid gap-4 md:grid-cols-2">
                 <div>
                   <label className="mb-2 block text-sm text-[#e5e4e2]/70">
-                    Hero Image (1920px)
+                    Zdjęcie główne (komputer 2200 px, telefon 800 px)
                   </label>
                   {heroImageUrl ? (
-                    <div className="relative aspect-video overflow-hidden rounded-lg border border-[#d3bb73]/20">
-                      <Image
-                        src={heroImageUrl}
-                        alt="Hero"
-                        className="h-full w-full object-cover"
-                        width={100}
-                        height={100}
-                      />
-                      <button
-                        onClick={() => setShowImageUploader('hero')}
-                        className="absolute right-2 top-2 rounded-lg bg-[#d3bb73] p-2 text-[#1c1f33] hover:bg-[#d3bb73]/90"
-                      >
-                        <Edit2 className="h-4 w-4" />
-                      </button>
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-[3fr_2fr] gap-2">
+                        <div className="relative aspect-video overflow-hidden rounded-lg border border-[#d3bb73]/20 bg-[#0f1119]">
+                          <img src={heroImageUrl} alt="Zdjęcie główne — komputer" className="absolute inset-0 h-full w-full object-cover" style={heroFrameStyle(heroMeta.desktop)} />
+                          <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-[#e5e4e2]">Komputer</span>
+                          <button
+                            onClick={() => setShowImageUploader('hero')}
+                            title="Wgraj inne zdjęcie z dysku"
+                            className="absolute right-2 top-2 rounded-lg bg-[#d3bb73] p-2 text-[#1c1f33] hover:bg-[#d3bb73]/90"
+                          >
+                            <Edit2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                        <div className="relative aspect-[4/3] self-start overflow-hidden rounded-lg border border-[#d3bb73]/20 bg-[#0f1119]">
+                          <img src={heroMeta.mobileSrc || heroImageUrl} alt="Zdjęcie główne — telefon" className="absolute inset-0 h-full w-full object-cover" style={heroFrameStyle(heroMeta.mobile)} />
+                          <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-[#e5e4e2]">Telefon</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowHeroPosition(true)}
+                          className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-[#d3bb73]/30 bg-[#d3bb73]/10 px-3 py-2 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/20"
+                        >
+                          <Crop className="h-4 w-4" />
+                          Ustaw kadr
+                        </button>
+                        <button
+                          type="button"
+                          disabled={libraryBusy}
+                          onClick={() => setLibraryTarget('hero')}
+                          className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-[#d3bb73]/20 px-3 py-2 text-sm text-[#e5e4e2] hover:border-[#d3bb73]/40 disabled:opacity-50"
+                        >
+                          <FolderOpen className="h-4 w-4" />
+                          {libraryBusy ? 'Przygotowuję…' : 'Z Materiałów'}
+                        </button>
+                      </div>
                     </div>
                   ) : (
-                    <button
-                      onClick={() => setShowImageUploader('hero')}
-                      className="flex aspect-video w-full items-center justify-center rounded-lg border-2 border-dashed border-[#d3bb73]/20 transition-colors hover:border-[#d3bb73]/40"
-                    >
-                      <ImageIcon className="h-8 w-8 text-[#e5e4e2]/40" />
-                    </button>
+                    <div className="space-y-2">
+                      <button
+                        onClick={() => setShowImageUploader('hero')}
+                        className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-[#d3bb73]/20 text-sm text-[#e5e4e2]/50 transition-colors hover:border-[#d3bb73]/40"
+                      >
+                        <Upload className="h-8 w-8 text-[#e5e4e2]/40" />
+                        Wgraj z dysku
+                      </button>
+                      <button
+                        type="button"
+                        disabled={libraryBusy}
+                        onClick={() => setLibraryTarget('hero')}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#d3bb73]/20 px-3 py-2 text-sm text-[#e5e4e2] hover:border-[#d3bb73]/40 disabled:opacity-50"
+                      >
+                        <FolderOpen className="h-4 w-4" />
+                        {libraryBusy ? 'Przygotowuję…' : 'Wybierz z Materiałów CRM'}
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -386,21 +502,7 @@ export function AdminServiceEditor({ serviceId, onClose, onSaved }: AdminService
                   {thumbnailUrl ? (
                     <div className="space-y-2">
                       <div className="relative aspect-video overflow-hidden rounded-lg border border-[#d3bb73]/20">
-                        <div
-                          className="absolute inset-0"
-                          style={{
-                            transform: `translate(${(tempThumbnailPosition.posX - 50) * 0.5}%, ${(tempThumbnailPosition.posY - 50) * 0.5}%) scale(${tempThumbnailPosition.scale})`,
-                            transformOrigin: 'center',
-                          }}
-                        >
-                          <Image
-                            src={thumbnailUrl}
-                            alt="Thumbnail"
-                            className="h-full w-full object-cover"
-                            width={100}
-                            height={100}
-                          />
-                        </div>
+                        <img src={thumbnailUrl} alt="Miniaturka" className="absolute inset-0 h-full w-full object-cover" style={heroFrameStyle(tempThumbnailPosition)} />
                         <button
                           onClick={() => setShowImageUploader('thumbnail')}
                           className="absolute right-2 top-2 z-10 rounded-lg bg-[#d3bb73] p-2 text-[#1c1f33] hover:bg-[#d3bb73]/90"
@@ -412,7 +514,16 @@ export function AdminServiceEditor({ serviceId, onClose, onSaved }: AdminService
                         onClick={() => setShowPositionEditor(true)}
                         className="w-full rounded-lg border border-[#d3bb73]/30 bg-[#d3bb73]/10 px-4 py-2 text-sm text-[#d3bb73] hover:bg-[#d3bb73]/20"
                       >
-                        Ustaw pozycję miniaturki
+                        Ustaw kadr miniaturki
+                      </button>
+                      <button
+                        type="button"
+                        disabled={libraryBusy}
+                        onClick={() => setLibraryTarget('thumbnail')}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#d3bb73]/20 px-4 py-2 text-sm text-[#e5e4e2] hover:border-[#d3bb73]/40 disabled:opacity-50"
+                      >
+                        <FolderOpen className="h-4 w-4" />
+                        Miniaturka z Materiałów
                       </button>
                     </div>
                   ) : (
@@ -622,137 +733,59 @@ export function AdminServiceEditor({ serviceId, onClose, onSaved }: AdminService
         </div>
       )}
 
-      {/* Position Editor Modal */}
+      {/* Kadr miniaturki na makietach kart (katalog /uslugi, „Podobne usługi”) — u556. */}
       {showPositionEditor && thumbnailUrl && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-2xl rounded-2xl border border-[#d3bb73]/20 bg-[#1c1f33] p-6">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-xl font-medium text-[#e5e4e2]">Ustaw pozycję miniaturki</h3>
-              <button
-                onClick={() => setShowPositionEditor(false)}
-                className="text-[#e5e4e2]/60 transition-colors hover:text-[#e5e4e2]"
-              >
-                <X className="h-6 w-6" />
-              </button>
-            </div>
+        <ServiceThumbnailPositionEditor
+          src={thumbnailUrl}
+          frame={tempThumbnailPosition}
+          card={{ title: name, description, premium: isPremium, category: categoryName, categoryDescription }}
+          onClose={() => setShowPositionEditor(false)}
+          onApply={(frame) => {
+            setTempThumbnailPosition(frame);
+            setImageMetadata((current: any) => withServiceThumb(current, thumbnailUrl, frame));
+            setShowPositionEditor(false);
+            showSnackbar('Kadr miniaturki ustawiony. Kliknij „Zapisz”, aby zachować zmiany.', 'success');
+          }}
+        />
+      )}
 
-            <div className="mb-6">
-              <div className="relative aspect-video overflow-hidden rounded-lg border border-[#d3bb73]/20 bg-[#0f1119]">
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    transform: `translate(${(tempThumbnailPosition.posX - 50) * 0.5}%, ${(tempThumbnailPosition.posY - 50) * 0.5}%) scale(${tempThumbnailPosition.scale})`,
-                    transformOrigin: 'center',
-                  }}
-                >
-                  <Image
-                    src={thumbnailUrl}
-                    alt="Thumbnail preview"
-                    className="h-full w-full object-cover"
-                    width={100}
-                    height={100}
-                  />
-                </div>
-              </div>
-            </div>
+      {showHeroPosition && heroImageUrl && (
+        <ServiceHeroPositionEditor
+          src={heroImageUrl}
+          hero={heroMeta}
+          page={{ title: name, description, category: categoryName, premium: isPremium }}
+          onClose={() => setShowHeroPosition(false)}
+          onApply={(next) => {
+            setHeroMeta(next);
+            setShowHeroPosition(false);
+            showSnackbar('Kadr ustawiony. Kliknij „Zapisz”, aby zachować zmiany.', 'success');
+          }}
+        />
+      )}
 
-            <div className="space-y-4">
-              <div>
-                <label className="mb-2 block text-sm text-[#e5e4e2]/70">
-                  Pozycja X: {tempThumbnailPosition.posX}%
-                </label>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={tempThumbnailPosition.posX}
-                  onChange={(e) =>
-                    setTempThumbnailPosition({
-                      ...tempThumbnailPosition,
-                      posX: parseInt(e.target.value),
-                    })
-                  }
-                  className="w-full"
-                />
-              </div>
+      {libraryTarget && (
+        <PortfolioPhotoPicker
+          eventId={null}
+          eventName={null}
+          initialSource="material"
+          sources={['material', 'social']}
+          single
+          layerClassName="z-[120]"
+          title={libraryTarget === 'hero' ? 'Zdjęcie główne usługi z biblioteki' : 'Miniaturka usługi z biblioteki'}
+          pickLabel="Ustaw zdjęcie"
+          note="Na stronę trafi wersja na komputer i na telefon (WebP). Oryginał zostaje w Materiałach."
+          onClose={() => setLibraryTarget(null)}
+          onPick={(source, photos) => void pickFromLibrary(libraryTarget, source, photos)}
+        />
+      )}
 
-              <div>
-                <label className="mb-2 block text-sm text-[#e5e4e2]/70">
-                  Pozycja Y: {tempThumbnailPosition.posY}%
-                </label>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={tempThumbnailPosition.posY}
-                  onChange={(e) =>
-                    setTempThumbnailPosition({
-                      ...tempThumbnailPosition,
-                      posY: parseInt(e.target.value),
-                    })
-                  }
-                  className="w-full"
-                />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm text-[#e5e4e2]/70">
-                  Zoom: {tempThumbnailPosition.scale.toFixed(2)}x
-                </label>
-                <input
-                  type="range"
-                  min="1"
-                  max="2"
-                  step="0.01"
-                  value={tempThumbnailPosition.scale}
-                  onChange={(e) =>
-                    setTempThumbnailPosition({
-                      ...tempThumbnailPosition,
-                      scale: parseFloat(e.target.value),
-                    })
-                  }
-                  className="w-full"
-                />
-              </div>
-            </div>
-
-            <div className="mt-6 flex justify-end gap-2">
-              <button
-                onClick={() => {
-                  setTempThumbnailPosition({
-                    posX: imageMetadata?.desktop?.position?.posX || 0,
-                    posY: imageMetadata?.desktop?.position?.posY || 0,
-                    scale: imageMetadata?.desktop?.position?.scale || 1,
-                  });
-                  setShowPositionEditor(false);
-                }}
-                className="rounded-lg border border-[#d3bb73]/20 px-4 py-2 text-[#e5e4e2] transition-colors hover:border-[#d3bb73]/40"
-              >
-                Anuluj
-              </button>
-              <button
-                onClick={() => {
-                  setImageMetadata({
-                    ...imageMetadata,
-                    desktop: {
-                      ...(imageMetadata?.desktop || {}),
-                      src: thumbnailUrl,
-                      position: tempThumbnailPosition,
-                    },
-                  });
-                  setShowPositionEditor(false);
-                  showSnackbar(
-                    'Pozycja zapisana. Kliknij "Zapisz" aby zachować zmiany.',
-                    'success',
-                  );
-                }}
-                className="rounded-lg bg-[#d3bb73] px-4 py-2 text-[#1c1f33] transition-colors hover:bg-[#d3bb73]/90"
-              >
-                Zastosuj
-              </button>
-            </div>
-          </div>
-        </div>
+      {showAi && (
+        <ServiceAiAssistant
+          serviceId={serviceId}
+          form={{ name, description, longDescription, features, technicalSpecs, seoTitle, seoDescription, seoKeywords }}
+          onApply={applyAi}
+          onClose={() => setShowAi(false)}
+        />
       )}
     </>
   );

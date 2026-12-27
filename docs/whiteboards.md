@@ -1,0 +1,65 @@
+# Tablice (whiteboard) — u562
+
+Wspólne rysowanie na spotkaniach: CRM w przeglądarce, aplikacja na Maca i tablet (aplikacja mobilna) na żywo.
+
+## Jak to działa
+- Edytor: [Excalidraw](https://github.com/excalidraw/excalidraw) (`@excalidraw/excalidraw` ^0.18, licencja MIT), polski język,
+  ciemny motyw z kolorem marki. Komponent: `src/components/whiteboards/WhiteboardEditor.tsx`.
+- Zapis: tabela `whiteboards` (elementy sceny jako JSON) i `whiteboard_files` (obrazy wklejone na tablicę, data URL do 3 MB),
+  migracja `supabase/migrations/20261226220000_whiteboards.sql`. Zapis `whiteboard_save` scala elementy po wersji
+  (`whiteboard_merge_elements`: wyższa `version`, przy równej mniejszy `versionNonce`) — zapisy z kilku urządzeń nic nie gubią.
+- Na żywo: prywatny kanał Realtime `whiteboard:<id>` (polityki na `realtime.messages`, tylko osoby z dostępem do tablicy):
+  - `elements` — elementy o zmienionej wersji (paczki co ~60 ms, do ~180 kB na wiadomość), odbiorca scala `whiteboardMerge`
+    (`src/lib/whiteboards/whiteboardShared.ts`, test `tests/whiteboard-merge.test.mts`);
+  - `hello` — nowa osoba prosi o bieżącą scenę, odpowiada jedna (najmniejszy klucz obecności);
+  - `pointer` — kursory (co ~45 ms), `file` — nowy obraz, `title` — zmiana nazwy;
+  - obecność (presence) — lista osób w nagłówku tablicy (komputer / Mac / tablet).
+- Zapis do bazy co ~1,5 s po zmianie (najdalej 8 s), przy zamknięciu karty — od razu.
+
+## Dostęp (`can_access_whiteboard`)
+Autor; tablica zespołu (`visibility = 'team'`, domyślnie) — każdy aktywny pracownik; tablica prywatna — autor, organizator
+i uczestnicy powiązanego spotkania, osoby widzące powiązany event; administrator. Każdy z dostępem może rysować. Usuwa
+(archiwizuje) tylko autor.
+
+## Miejsca
+- CRM: menu „Tablice” (`/crm/whiteboards`, lista, nowa tablica), tablica na pełnym ekranie `/crm/whiteboards/<id>`;
+  przycisk „Tablica” na stronie spotkania i w pasku akcji eventu (otwiera istniejącą tablicę spotkania/eventu albo tworzy nową).
+- „Zadanie z karteczki”: zaznacz karteczkę / tekst → zadanie w CRM (API zadań; tablica eventu → zadanie eventu, inaczej
+  firmowe), na karteczce zostaje link do zadania.
+- Aplikacja mobilna (tablet): menu „Tablice” (`WhiteboardsScreen`), tablica na pełnym ekranie (`WhiteboardScreen` — WebView
+  strony `/tablica/<id>?client=tablet`), przycisk „Tablica spotkania” w szczegółach spotkania. Rysik (Apple Pencil) działa
+  w Excalidraw (tryb pióra włącza się sam).
+- Mac: sekcja „Tablice” (`Whiteboards/WhiteboardsView.swift`), tablica w osobnym oknie (WKWebView, `/tablica/<id>?client=mac`),
+  przycisk „Tablica spotkania” w szczegółach spotkania i „Tablica” w pasku karty eventu.
+- Strona dla aplikacji `/tablica/<id>` (`src/app/(board)`): sesja w części `#s=` adresu — osobna sesja tego samego konta
+  (`POST /bridge/native/v1/whiteboards op=session`, `createDeviceSession(…, { purpose: 'whiteboard' })`), żeby WebView nie
+  odświeżał tokenów aplikacji (jednorazowe tokeny odświeżania).
+
+## API `/bridge/native/v1/whiteboards`
+GET `op=list[&meetingId|&eventId|&q]`, `links`, `board&id`, `file&id&fileId`;
+POST `create {title?, visibility?, meetingId?, eventId?, reuse?}`, `save {id, elements, appState?}`,
+`update {id, title?, visibility?, meetingId?, eventId?}`, `archive {id}`, `file {id, fileId, mimeType, dataURL}`, `session`.
+
+## Wdrożenie
+1. `yarn add @excalidraw/excalidraw@^0.18` (wpis jest już w `package.json` — wystarczy `yarn install`).
+2. Migracja `20261226220000_whiteboards.sql`.
+3. `yarn deploy`, `yarn build:mac`, nowa wersja aplikacji mobilnej.
+
+## Ekrany TV (u564)
+- Telewizor otwiera `/ekran` (`src/app/(board)/ekran`, `ScreenApp`): Sony Bravia (Android TV) — aplikacja `tv/android`
+  (WebView, budowanie w Android Studio, opis w `tv/android/README.md`), Samsung (Tizen) — przeglądarka.
+- Parowanie: ekran pokazuje kod (6 cyfr, 10 min) i QR → administrator w CRM „Ekrany TV” (`/crm/screens`) wpisuje kod i nazwę →
+  ekran odbiera swój sekret (w bazie skrót) i klucz kanału. Odłączenie w CRM unieważnia sekret i klucz.
+- Ekran nie ma konta: dane czyta serwer kluczem serwisowym (`/bridge/screen`: pairStart, pairStatus, ping, state, file) —
+  tylko wybraną tablicę albo weekly (bez prywatnych spotkań i zadań).
+- Tryby: tablica (Excalidraw tylko do oglądania, sam dopasowuje widok), weekly (`WeeklyTvView`), zegar.
+- Na żywo: kanał `screen-live:<klucz>` (polityki dla `anon` i `authenticated`, tylko znany klucz sparowanego ekranu).
+  Edytor tablicy przekazuje tam zmiany, obrazy i kursory, jeśli tablica jest na jakimś ekranie (`screensForBoard`, co 30 s
+  i na sygnał „screens”), i odpowiada na „hello” ekranu pełną sceną; CRM wysyła „control” (przełączenie) i „weekly”
+  (odświeżenie po zmianie w weekly). Ekran i tak sprawdza stan co 10 s.
+- Przełączanie: „Pokaż na TV” w tablicy i w weekly (`ShowOnScreenButton`) albo w „Ekrany TV” (zegar / weekly / tablica).
+- Bezpieczeństwo: `/ekran` może otworzyć każdy, ale bez sparowania widzi tylko kod — żadnych danych. Przy parowaniu CRM
+  pokazuje urządzenie i adres ekranu (`op=preview`) i blokuje parowanie, gdy ekran jest w innej sieci niż administrator
+  (podsunięty kod) — chyba że administrator potwierdzi. Limit 3 oczekujących kodów na adres. Opcjonalnie `SCREEN_ALLOWED_IPS`
+  (np. `83.12.34.56, 10.0.0.*`) — strona ekranu działa wtedy tylko z sieci biura. Ostatni adres ekranu widać na liście.
+- Migracja `20261226240000_display_screens.sql` (po migracjach tablic i weekly).

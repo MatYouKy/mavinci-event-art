@@ -482,7 +482,7 @@ export async function portfolioImport(ctx: NativeContext, body: Row) {
 }
 
 /** Miejsca na stronie, do których edytor strony wstawia zdjęcie z biblioteki (folder w `site-images`). */
-const SITE_IMAGE_FOLDERS = ['hero'];
+const SITE_IMAGE_FOLDERS = ['hero', 'services'];  // services — zdjęcie główne i miniaturka usługi (/uslugi, u556)
 
 /**
  * Zdjęcie strony z Materiałów albo biblioteki social media (edycja strony — hero strony głównej): wersje WebP na komputer

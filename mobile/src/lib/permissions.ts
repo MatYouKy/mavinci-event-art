@@ -137,6 +137,7 @@ export const MENU_ITEMS: MenuItem[] = [
   { icon: 'home', label: 'Dashboard', screen: 'Dashboard' },
   { icon: 'calendar', label: 'Kalendarz', screen: 'Calendar', module: 'calendar' },
   { icon: 'coffee', label: 'Spotkania', screen: 'Meetings', module: 'calendar' },
+  { icon: 'edit-3', label: 'Tablice', screen: 'Whiteboards' },
   { icon: 'message-circle', label: 'Komunikator', screen: 'Messages', module: 'chat' },
   { icon: 'inbox', label: 'Wiadomości', screen: 'Inbox', module: 'messages' },
   { icon: 'book-open', label: 'Kontakty', screen: 'Clients', module: 'contacts' },

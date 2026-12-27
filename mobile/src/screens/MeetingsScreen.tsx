@@ -41,7 +41,7 @@ import VoiceCapture from '../components/Voice/VoiceCapture';
 import { Segmented, afterModal } from '../components/Inquiries/InquiryKit';
 import { HOUR, SCREEN_VIEWS, addDays, formatEntryTime, startOfDay, useScreenTimeline, type ScreenView } from '../lib/scheduleTimeline';
 import { notifyMeetingContacts, type MeetingMailBefore } from '../lib/teamAvailabilityApi';
-import { navigateToChat, navigateToEvent } from '../navigation/navigationRef';
+import { navigateToChat, navigateToEvent, navigateToWhiteboard } from '../navigation/navigationRef';
 
 import * as Notifications from 'expo-notifications';
 import { ANDROID_NOTIFICATION_CHANNEL } from '../services/pushNotifications';
@@ -1832,6 +1832,21 @@ const renderMeetingCard = ({ item }: { item: Meeting }) => {
                 </View>
               )}
 
+              {/* Tablica spotkania (u562): rysowanie na żywo z komputerami — istniejąca albo nowa. */}
+              <TouchableOpacity
+                style={styles.whiteboardButton}
+                onPress={() => {
+                  const target = { meetingId: selectedMeeting.id, title: selectedMeeting.title };
+                  setSelectedMeeting(null);
+                  if (initialMeetingId) onBack?.();
+                  setTimeout(() => navigateToWhiteboard(target), Platform.OS === 'ios' ? 400 : 0);
+                }}
+                accessibilityLabel="Tablica spotkania"
+              >
+                <Feather name="edit-3" size={16} color={colors.primary.gold} />
+                <Text style={styles.whiteboardButtonText}>Tablica spotkania</Text>
+              </TouchableOpacity>
+
               {/* Czat organizatora i zaproszonych (także przed odpowiedzią) z plikami — tylko dla uczestników. */}
               {(myMeetingResponse(selectedMeeting, employee?.id) || selectedMeeting.created_by === employee?.id) && (
                 <MeetingChatCard meetingId={selectedMeeting.id} onOpen={openMeetingChat} />
@@ -1913,6 +1928,11 @@ const renderMeetingCard = ({ item }: { item: Meeting }) => {
 // --- Styles ---
 
 const styles = StyleSheet.create({
+  whiteboardButton: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12, paddingVertical: 10,
+    borderRadius: 10, borderWidth: 1, borderColor: 'rgba(211,187,115,0.35)', backgroundColor: 'rgba(211,187,115,0.08)',
+  },
+  whiteboardButtonText: { color: colors.primary.gold, fontSize: 14, fontWeight: '500' },
   toast: {
     position: 'absolute', left: spacing.md, right: spacing.md, bottom: spacing.lg, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
     padding: spacing.md, borderRadius: 14, backgroundColor: colors.background.elevated, borderWidth: 1, borderColor: colors.primary.gold + '50',

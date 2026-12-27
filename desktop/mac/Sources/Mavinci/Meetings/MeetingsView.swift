@@ -954,6 +954,16 @@ struct MeetingHatch: Shape {
             if !m.notes.isEmpty { section("Notatki", symbol: "note.text") { Text(m.notes).textSelection(.enabled) } }
             // Czat organizatora i zaproszonych (także przed odpowiedzią) z plikami — tylko dla uczestników.
             if mine != nil || organizer { MeetingChatBox(meeting: m, store: store) }
+            // Tablica spotkania (u562): rysowanie na żywo z CRM w przeglądarce i z tabletem — istniejąca albo nowa, w osobnym oknie.
+            Button {
+                guard let api = store.workspace?.nativeAPI() else { return }
+                let workspace = store.workspace
+                Task {
+                    do { try await WhiteboardWindows.showLinked(meetingID: m.id, title: "Tablica — \(m.title)", api: api) }
+                    catch { workspace?.notice = (error as? NativeFailure)?.message ?? "Nie udało się otworzyć tablicy spotkania." }
+                }
+            } label: { Label("Tablica spotkania", systemImage: "pencil.and.scribble") }
+            .buttonStyle(.bordered)
 
             if store.canEdit(m) {
                 VStack(alignment: .leading, spacing: 6) {

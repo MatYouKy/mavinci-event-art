@@ -36,6 +36,7 @@ import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import ContactFormWithTracking from '@/components/ContactFormWithTracking';
 import Link from 'next/link';
+import { ServiceThumb } from '@/components/services/ServiceThumb';
 import { useEditMode } from '@/contexts/EditModeContext';
 import { WebsiteEditButton } from '@/components/WebsiteEditButton';
 import { AdminAddServiceModal } from '@/components/AdminAddServiceModal';
@@ -45,7 +46,6 @@ import { CategoryBreadcrumb } from '@/components/CategoryBreadcrumb';
 import PageLayout from '@/components/Layout/PageLayout';
 import { Metadata } from 'next';
 import { getIconFunction } from '@/components/ConferencesServicesAccordion';
-import Image from 'next/image';
 
 const iconMap: Record<string, any> = {
   Mic,
@@ -387,26 +387,7 @@ export function UslugiPageClient({ initialCategories = [], initialSearch = '' }:
                         >
                           {item.thumbnail_url && (
                             <div className="relative aspect-video overflow-hidden bg-[#0f1119]">
-                              <div
-                                className="absolute inset-0 transition-transform duration-300 group-hover:scale-110"
-                                style={
-                                  item.image_metadata?.desktop?.position
-                                    ? {
-                                        transform: `translate(${(item.image_metadata.desktop.position.posX - 50) * 0.5}%, ${(item.image_metadata.desktop.position.posY - 50) * 0.5}%) scale(${item.image_metadata.desktop.position.scale})`,
-                                        transformOrigin: 'center',
-                                      }
-                                    : undefined
-                                }
-                              >
-                                <Image
-                                  src={item.thumbnail_url as string}
-                                  alt={item.name}
-                                  className="h-full w-full object-cover"
-                                  loading="lazy"
-                                  width={100}
-                                  height={100}
-                                />
-                              </div>
+                              <ServiceThumb src={item.thumbnail_url as string} alt={item.name} imageMetadata={item.image_metadata} hoverClassName="transition-transform duration-300 group-hover:scale-110" />
                             </div>
                           )}
 

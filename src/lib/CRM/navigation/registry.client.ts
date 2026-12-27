@@ -39,6 +39,8 @@ import {
   Presentation,
   Tags,
   ShoppingCart,
+  PenTool,
+  Target,
 } from 'lucide-react';
 
 /**
@@ -67,6 +69,8 @@ export const NavigationIcons = {
   salespeople: BadgePercent,
   presentations: Presentation,
   visualizations: Box,
+  whiteboards: PenTool,
+  weekly: Target,
   offers: FileText,
   contacts: UserRound,
   contracts: ScrollText,

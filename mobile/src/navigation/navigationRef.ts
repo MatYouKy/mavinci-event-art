@@ -37,6 +37,7 @@ const MENU_TAB_SCREENS = new Set([
 const MENU_SECTION_OF: Record<string, string> = {
   Presentation: 'Presentations',
   MavinciLive: 'MavinciLive',
+  Whiteboard: 'Whiteboards',
   ShowcaseOffer: 'Presentations',
   SocialPost: 'SocialMedia',
   SocialQuickPost: 'SocialMedia',
@@ -105,6 +106,12 @@ export function navigateToEventsList() {
   } else {
     navigationRef.navigate('Main', { screen: 'Events' });
   }
+}
+
+/** Tablica spotkania albo eventu (u562): istniejąca albo nowa, od razu na pełnym ekranie (`WhiteboardsScreen`). */
+export function navigateToWhiteboard(link: { meetingId?: string; eventId?: string; title?: string }) {
+  if (!navigationRef.isReady()) return;
+  navigationRef.navigate('Whiteboards', link);
 }
 
 export function navigateToChat(conversationId: string) {

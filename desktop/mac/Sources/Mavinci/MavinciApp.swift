@@ -242,6 +242,7 @@ struct RootView: View {
                         else if nav.screen == .articles { ArticlesView(store: state.articles) }
                         else if nav.screen == .presentations { ShowcaseView(store: state.showcase) }
                         else if nav.screen == .visualizations { VisualizationsView(store: state.visualizations) }
+                        else if nav.screen == .whiteboards { WhiteboardsView() }
                         else if nav.screen == .materials { DriveView(store: state.drive, materials: state.materials) }
                         else if nav.screen == .finance { FinanceView(store: state.finance, bank: state.finance.bank) }
                         else { ContentUnavailableView("Wybierz sekcję", systemImage: "sidebar.left") }

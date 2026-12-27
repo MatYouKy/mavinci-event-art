@@ -13,6 +13,8 @@ import StackBackButton, { usesStackBackButton } from './StackBackButton';
 import LoginScreen from '../screens/LoginScreen';
 import MainTabNavigator from './MainTabNavigator';
 import MavinciLiveScreen from '../screens/MavinciLiveScreen';
+import WhiteboardsScreen from '../screens/WhiteboardsScreen';
+import WhiteboardScreen from '../screens/WhiteboardScreen';
 import NotificationsScreen from '../screens/NotificationsScreen';
 import EmailMessageDetailScreen from '../screens/EmailMessageDetailScreen';
 import MailComposeScreen, { type MailComposeMode } from '../screens/MailComposeScreen';
@@ -84,6 +86,10 @@ export type RootStackParamList = {
   Presentation: { id: string; title?: string };
   /** Mavinci LIVE: pełny ekran sterowania realizacją (iPad), powrót przyciskiem „CRM”. */
   MavinciLive: undefined;
+  /** Tablice (u562): lista; `meetingId` / `eventId` — od razu tablica spotkania/eventu (istniejąca albo nowa). */
+  Whiteboards: { meetingId?: string; eventId?: string; title?: string } | undefined;
+  /** Tablica na pełnym ekranie (WebView strony CRM `/tablica/<id>`), na żywo z komputerami i Makiem. */
+  Whiteboard: { id: string; title?: string };
   /**
    * Oferta ze spotkania (koszyk z pokazu, klient, utworzenie oferty i PDF); `configure` — konfigurator sceny lub ekranu LED na start;
    * `inquiry` — oferta do zapytania z karty zapytania (klient i zapytanie od razu w szkicu).
@@ -125,7 +131,7 @@ export type RootStackParamList = {
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 /** Ekrany pełnoekranowe bez stałego paska bocznego tabletu (prezentacja u klienta — cały ekran dla karty). */
-const SIDEBAR_HIDDEN = new Set(['Presentation', 'MavinciLive']);
+const SIDEBAR_HIDDEN = new Set(['Presentation', 'MavinciLive', 'Whiteboard']);
 
 export default function RootNavigator() {
   const { session, loading } = useAuth();
@@ -358,6 +364,21 @@ export default function RootNavigator() {
                 <Stack.Screen
                   name="MavinciLive"
                   component={MavinciLiveScreen}
+                  options={{ headerShown: false, gestureEnabled: false }}
+                />
+                <Stack.Screen
+                  name="Whiteboards"
+                  component={WhiteboardsScreen}
+                  options={{
+                    headerShown: true,
+                    title: 'Tablice'.toLocaleUpperCase('pl-PL'),
+                    headerStyle: { backgroundColor: colors.background.secondary },
+                    headerTintColor: colors.text.primary,
+                  }}
+                />
+                <Stack.Screen
+                  name="Whiteboard"
+                  component={WhiteboardScreen}
                   options={{ headerShown: false, gestureEnabled: false }}
                 />
                 <Stack.Screen

@@ -7,10 +7,10 @@ import { ArrowLeft, CheckCircle, Package } from 'lucide-react';
 import React, { FC, useEffect, useMemo, useState } from 'react';
 
 import Link from 'next/link';
+import { ServiceThumb } from '@/components/services/ServiceThumb';
 import { iconMap } from '../ConferencesPage';
 import { ResponsiveCarousel } from '@/components/ResponsiveCarousel';
 import { useSnackbar } from '@/contexts/SnackbarContext';
-import Image from 'next/image';
 import { capitalize } from '@/utils/capitalize';
 
 interface RelatedServiceItem {
@@ -155,25 +155,7 @@ export const RelatedServicesSection: FC<RelatedServicesSectionProps> = ({
 
                   {item.thumbnail_url && (
                     <div className="relative h-16 w-16 flex-shrink-0 overflow-hidden rounded-lg border border-[#d3bb73]/10 bg-[#0f1119]">
-                      <div
-                        className="absolute inset-0"
-                        style={
-                          item.image_metadata?.desktop?.position
-                            ? {
-                                transform: `translate(${(item.image_metadata.desktop.position.posX - 50) * 0.5}%, ${(item.image_metadata.desktop.position.posY - 50) * 0.5}%) scale(${item.image_metadata.desktop.position.scale})`,
-                                transformOrigin: 'center',
-                              }
-                            : undefined
-                        }
-                      >
-                        <Image
-                          src={item.thumbnail_url || ''}
-                          alt={item.name}
-                          className="h-full w-full object-cover"
-                          width={100}
-                          height={100}
-                        />
-                      </div>
+                      <ServiceThumb src={item.thumbnail_url || ''} alt={item.name} imageMetadata={item.image_metadata} />
                     </div>
                   )}
 
@@ -267,25 +249,7 @@ export const RelatedServicesSection: FC<RelatedServicesSectionProps> = ({
                   className="group relative w-full flex-shrink-0 overflow-hidden rounded-xl transition-all hover:-translate-y-1 hover:border-[#d3bb73]/40 sm:w-[calc(50%-12px)] lg:w-[calc(33.333%-16px)]"
                 >
                   <div className="relative aspect-[4/5] overflow-hidden rounded-lg bg-[#0f1119] sm:aspect-[8/9]">
-                    <div
-                      className="absolute inset-0 transition-transform duration-500 group-hover:scale-110"
-                      style={
-                        item.image_metadata?.desktop?.position
-                          ? {
-                              transform: `translate(${(item.image_metadata.desktop.position.posX - 50) * 0.5}%, ${(item.image_metadata.desktop.position.posY - 50) * 0.5}%) scale(${item.image_metadata.desktop.position.scale})`,
-                              transformOrigin: 'center',
-                            }
-                          : undefined
-                      }
-                    >
-                      <Image
-                        src={item.thumbnail_url || ''}
-                        alt={item.name}
-                        className="h-full w-full object-cover"
-                        width={100}
-                        height={100}
-                      />
-                    </div>
+                    <ServiceThumb src={item.thumbnail_url || ''} alt={item.name} imageMetadata={item.image_metadata} hoverClassName="transition-transform duration-500 group-hover:scale-110" />
 
                     <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent" />
 

@@ -16,6 +16,8 @@ struct NavItem: Codable, Identifiable, Hashable {
         case "dashboard": return "rectangle.3.group"
         case "calendar": return "calendar"
         case "meetings": return "person.2"
+        case "whiteboards": return "pencil.and.scribble"
+        case "weekly": return "target"
         case "events": return "sparkles"
         case "materials": return "externaldrive"
         case "mavinciLive": return "play.tv"
@@ -101,6 +103,8 @@ struct NavItem: Codable, Identifiable, Hashable {
         case "/crm/presentations": return .presentations
         // Wizualizacje (osobna sekcja menu od u466): scena na rzucie sali, przeliczenie, pliki dla magazynu, link dla klienta (`Visualizations/`).
         case "/crm/visualizations": return .visualizations
+        // Tablice (u562): lista i okno tablicy na żywo (strona CRM w WKWebView — `Whiteboards/`).
+        case "/crm/whiteboards": return .whiteboards
         // Flota: lista, karty pojazdów, oś czasu (`Fleet/`).
         case "/crm/fleet": return .fleet
         // Czas pracy: licznik, wpisy, raport zespołu, strony pracowników, rozliczenia (`Time/`).
@@ -138,6 +142,8 @@ enum CrmScreen: String {
     case presentations, materials
     /// Wizualizacje (`/crm/visualizations`, `VisualizationsStore`).
     case visualizations
+    /// Tablice (`/crm/whiteboards`, `WhiteboardsView`).
+    case whiteboards
     /// Rental → Wypożyczenia klientom (`/crm/rental`, `ClientRentalsStore`); `rental` — wynajem od podwykonawców.
     case clientRentals
     /// Zakupy (`/crm/purchases`, `PurchasesStore`) — własne wydatki pracownika i rozliczenia do zatwierdzenia.

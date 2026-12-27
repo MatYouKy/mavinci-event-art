@@ -67,7 +67,9 @@ import {
   ShieldAlert,
   ClipboardCheck,
   ListChecks,
+  PenTool as WhiteboardIcon,
 } from 'lucide-react';
+import { openLinkedWhiteboard } from '@/components/whiteboards/whiteboardApi';
 import * as Icons from 'lucide-react';
 import { supabase } from '@/lib/supabase/browser';
 
@@ -884,6 +886,18 @@ export default function EventDetailPageClient({
         show: canEventManage || canPrintCard,
       },
       {
+        // Tablica eventu (u562): otwiera istniejącą albo tworzy nową, przypiętą do eventu.
+        label: 'Tablica',
+        onClick: () => {
+          openLinkedWhiteboard({ eventId })
+            .then((href) => router.push(href))
+            .catch((error: Error) => showSnackbar(error.message, 'error'));
+        },
+        icon: <WhiteboardIcon className="h-4 w-4" />,
+        variant: 'default',
+        show: true,
+      },
+      {
         label: 'Edytuj',
         onClick: () => setShowEditEventModal(true),
         icon: <Edit className="h-4 w-4" />,
@@ -905,7 +919,7 @@ export default function EventDetailPageClient({
         show: isAdmin,
       },
     ];
-  }, [setShowEditEventModal, setShowPreparation, handleDeleteEvent, handleDuplicateEvent, isAdmin, canEventManage, canPrintCard, eventId]);
+  }, [setShowEditEventModal, setShowPreparation, handleDeleteEvent, handleDuplicateEvent, isAdmin, canEventManage, canPrintCard, eventId, router, showSnackbar]);
 
   const latestOffer = useMemo(() => {
     if (event?.financial_source === 'calculation') return null;
