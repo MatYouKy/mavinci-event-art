@@ -4370,3 +4370,12 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
   wyświetlają kolejność (przeciąganie w aplikacjach — później).
 - Ekran TV (weekly): kolumna „Do zrobienia” — zadania firmowe z kolumny „Do zrobienia” w tej kolejności (pierwsze 5 większe),
   przewijane jak napisy końcowe.
+
+## u574 / u575 — anulowanie wydarzenia i wizja lokalna
+
+- Anulowanie: `cancel_event`, `set_event_cancellation_fee`, `restore_cancelled_event`, `get_event_cancellation`; bezpośrednia zmiana statusu
+  na / z „Anulowany” odrzucana w bazie. **Mobile: nie dotyczy** — aplikacja nie zmienia statusu wydarzenia; powiadomienie „Wydarzenie
+  anulowane” prowadzi do `/crm/events/<id>?tab=overview` (obsługa jak dotychczasowe powiadomienia wydarzeń). Zwolnieni z etapów znikają
+  z „Moich realizacji”, bo przydziały są usuwane.
+- Mac: lista statusów bez „Anulowany”, most odrzuca `cancelled`; RPC anulowania dostępne przez op `rpc` karty — natywne okno do zrobienia.
+- Wizja lokalna (`event_site_visits`): **Mobile: brak ekranu** — do zrobienia (aparat na obiekcie). RLS w bazie obowiązuje także aplikację.

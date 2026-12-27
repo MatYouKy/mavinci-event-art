@@ -46,13 +46,46 @@ export function whiteboardNewer(remote: WhiteboardElement, local: WhiteboardElem
   return (Number(remote.versionNonce) || 0) < (Number(local.versionNonce) || 0);
 }
 
-/** Scalenie scen: kolejność z lokalnej, nowe elementy zdalne na końcu; `changed` — czy coś przyszło. */
+/*
+ * Kolejność rysowania (u573): Excalidraw trzyma ją w `index` (klucz ułamkowy, znaki 0-9A-Za-z, porównanie bajtowe).
+ * Scalanie musi układać elementy po `index` — gdy zdalny element trafiał na swoje miejsce z lokalnej tablicy, Excalidraw
+ * uznawał kolejność za błędną, nadawał mu nowy klucz „między sąsiadami” (dłuższy o znak) i podbijał wersję, a druga strona
+ * robiła to samo: pętla, która na tablicy PIASTPOL dała wersje ~2400 i klucze po 447 znaków.
+ * Klucz dłuższy niż `WHITEBOARD_INDEX_MAX` albo z innymi znakami odrzucamy — Excalidraw nada krótki od nowa.
+ */
+export const WHITEBOARD_INDEX_MAX = 64;
+const INDEX_RE = /^[0-9A-Za-z]+$/;
+
+export function whiteboardIndexValid(index: unknown): index is string {
+  return typeof index === 'string' && index.length >= 2 && index.length <= WHITEBOARD_INDEX_MAX && INDEX_RE.test(index);
+}
+
+/** Element bez błędnego klucza kolejności (ta sama referencja, gdy klucz jest w porządku albo go nie ma). */
+export function whiteboardSanitizeElement<T extends WhiteboardElement>(element: T): T {
+  if (element.index === undefined || element.index === null || whiteboardIndexValid(element.index)) return element;
+  const { index: _dropped, ...rest } = element as T & { index?: unknown };
+  return rest as T;
+}
+
+/** Ułożenie po `index` (stabilne); element bez klucza zostaje tuż za poprzednim. */
+export function whiteboardOrder<T extends WhiteboardElement>(elements: readonly T[]): T[] {
+  let previous = '';
+  const keyed = elements.map((element, position) => {
+    if (whiteboardIndexValid(element.index)) previous = element.index;
+    return { element, key: previous, position };
+  });
+  keyed.sort((a, b) => (a.key === b.key ? a.position - b.position : a.key < b.key ? -1 : 1));
+  return keyed.map((item) => item.element);
+}
+
+/** Scalenie scen: nowsza wersja wygrywa, nowe elementy zdalne na końcu, całość ułożona po `index`; `changed` — czy coś przyszło. */
 export function whiteboardMerge<T extends WhiteboardElement>(local: readonly T[], remote: readonly T[]): { elements: T[]; changed: boolean } {
   const byId = new Map(local.map((element) => [element.id, element] as const));
   let changed = false;
   const appended: T[] = [];
-  for (const element of remote) {
-    if (!element || typeof element.id !== 'string') continue;
+  for (const raw of remote) {
+    if (!raw || typeof raw.id !== 'string') continue;
+    const element = whiteboardSanitizeElement(raw);
     const current = byId.get(element.id);
     if (whiteboardNewer(element, current)) {
       if (!current) appended.push(element);
@@ -63,7 +96,7 @@ export function whiteboardMerge<T extends WhiteboardElement>(local: readonly T[]
   if (!changed) return { elements: local.slice(), changed };
   const elements = local.map((element) => byId.get(element.id) as T);
   for (const element of appended) elements.push(byId.get(element.id) as T);
-  return { elements, changed };
+  return { elements: whiteboardOrder(elements), changed };
 }
 
 /** Tekst zaznaczonych elementów (tekst, tekst w kształcie) — do zadania z karteczki. */

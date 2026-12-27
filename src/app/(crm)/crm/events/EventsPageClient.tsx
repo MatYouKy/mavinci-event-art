@@ -1147,6 +1147,10 @@ export default function EventsPageClient({
 
   const handleStatusConfirm = async () => {
     if (!eventToChangeStatus?.id) return;
+    if (eventToChangeStatus.status === 'cancelled' || draftStatus === 'cancelled') {
+      showSnackbar('Anulowanie i przywracanie wydarzenia odbywa się w szczegółach wydarzenia.', 'info');
+      return;
+    }
 
     try {
       setSavingStatus(true);
@@ -2743,12 +2747,19 @@ export default function EventsPageClient({
               disabled={savingStatus}
               className="w-full rounded-lg border border-[#d3bb73]/20 bg-[#0f1117] px-3 py-2 text-sm text-[#e5e4e2] focus:border-[#d3bb73] focus:outline-none disabled:opacity-50"
             >
-              {Object.entries(eventStatusLabels).map(([value, label]) => (
+              {eventToChangeStatus?.status === 'cancelled' && <option value="cancelled" disabled>{eventStatusLabels.cancelled}</option>}
+              {/* „Anulowany” — przyciskiem „Anuluj wydarzenie” w szczegółach (powód, koszty, zwolnienie ekipy; u574). */}
+              {Object.entries(eventStatusLabels).filter(([value]) => value !== 'cancelled').map(([value, label]) => (
                 <option key={value} value={value}>
                   {label as string}
                 </option>
               ))}
             </select>
+            <p className="mt-2 text-xs text-[#e5e4e2]/45">
+              {eventToChangeStatus?.status === 'cancelled'
+                ? 'Anulowane wydarzenie przywraca administrator w szczegółach wydarzenia („Przywróć wydarzenie”).'
+                : 'Anulowanie: szczegóły wydarzenia → „Anuluj wydarzenie” (powód i koszty anulowania).'}
+            </p>
           </div>
 
           <div className="flex items-center justify-end gap-3 border-t border-[#d3bb73]/20 pt-4">

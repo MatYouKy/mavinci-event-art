@@ -87,6 +87,15 @@ const labels = {
   vehicleAttribute: { equipment: 'Wyposażenie', capacity: 'Pojemność', license_requirement: 'Wymagania prawne', technical: 'Parametry techniczne' },
   vehiclePurpose: { transport_equipment: 'Transport sprzętu', transport_people: 'Transport osób', transport_crew: 'Transport zespołu', transport_mixed: 'Transport sprzętu i zespołu' },
   quizType: { single_choice: 'Jednokrotny wybór', multiple_choice: 'Wielokrotny wybór', true_false: 'Prawda lub fałsz', open: 'Pytanie otwarte', text: 'Odpowiedź tekstowa', image: 'Pytanie ze zdjęciem', audio: 'Pytanie dźwiękowe', video: 'Pytanie z filmem', ordering: 'Ustalanie kolejności', matching: 'Dopasowanie', numeric: 'Odpowiedź liczbowa' },
+  eventCancelReason: {
+    client_resigned: 'Rezygnacja klienta', no_deposit: 'Brak zaliczki', date_change: 'Zmiana terminu poza nasz kalendarz',
+    force_majeure: 'Siła wyższa', internal: 'Decyzja firmy', other: 'Inny powód',
+  },
+  eventCancelFee: {
+    undecided: 'Do decyzji administratora', none: 'Bez kosztów anulowania', keep_deposit: 'Zaliczka zostaje (zatrzymana)',
+    fee: 'Koszt anulowania wg umowy',
+  },
+  siteVisitSeverity: { info: 'Informacja', warning: 'Uwaga', blocker: 'Blokuje realizację' },
 } satisfies Record<string, Record<string, string>>;
 
 export type SystemLabelDomain = keyof typeof labels;

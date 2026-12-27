@@ -479,6 +479,33 @@ export async function loadEventCardData(
     if (body) guidelines.push({ title: `Wytyczne dla podwykonawcy: ${companyByTask.get(task.id) || text(task.name)}`, text: body });
   }
 
+  // Wizja lokalna (u575, migracja 20261227230000): ustalenia z obiektu w wytycznych, otwarte problemy „blokuje” na górze.
+  // Przed wdrożeniem migracji zapytanie zwraca błąd — karta pomija wtedy tę sekcję.
+  const { data: siteVisits } = await admin
+    .from('event_site_visits')
+    .select('visit_date,attendees,key_info,power,access,setup_window,dimensions,problems,photos')
+    .eq('event_id', eventId)
+    .order('visit_date', { ascending: false, nullsFirst: false });
+  for (const visit of (siteVisits || []) as Json[]) {
+    const dims = (Array.isArray(visit.dimensions) ? visit.dimensions : []) as Json[];
+    const problems = (Array.isArray(visit.problems) ? visit.problems : []) as Json[];
+    const severity: Record<string, string> = { info: 'Informacja', warning: 'Uwaga', blocker: 'Blokuje' };
+    const body = [
+      text(visit.attendees) ? `Byli: ${text(visit.attendees)}` : '',
+      text(visit.key_info),
+      text(visit.power) ? `Prąd: ${text(visit.power)}` : '',
+      text(visit.access) ? `Wjazd i rozładunek: ${text(visit.access)}` : '',
+      text(visit.setup_window) ? `Montaż i demontaż: ${text(visit.setup_window)}` : '',
+      dims.length ? `Wymiary: ${dims.map((item) => `${text(item.label)} ${text(item.value)}`.trim()).join('; ')}` : '',
+      ...problems.filter((item) => item.resolved !== true).map((item) => `• ${severity[text(item.severity)] || 'Uwaga'}: ${text(item.text)}`),
+      Array.isArray(visit.photos) && visit.photos.length ? `Zdjęcia: ${visit.photos.length} (karta wydarzenia → Szczegóły → Wizja lokalna)` : '',
+    ].filter(Boolean).join('\n');
+    if (body) guidelines.push({ title: `Wizja lokalna${visit.visit_date ? ` — ${formatDay(`${text(visit.visit_date)}T12:00:00`)}` : ''}`, text: body });
+    for (const item of problems) {
+      if (text(item.severity) === 'blocker' && item.resolved !== true) notices.push(`Wizja lokalna — problem blokujący: ${text(item.text)}.`);
+    }
+  }
+
   const statusKey = text(ws.status) || '';
   const start = text(ws.event_date) || text(event.event_date) || null;
   const end = text(ws.event_end_date) || text(event.event_end_date) || null;

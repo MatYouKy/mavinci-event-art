@@ -1905,3 +1905,10 @@ Zasady w bazie (migracja `20261203100000_event_steps_relay.sql`, opis: `docs/mob
 ## Aktualizacja — wątki: najnowsza wiadomość w podglądzie (u359)
 
 - Wiadomości (`Messages/MessagesView.swift`, `MessagesStore.swift`): kliknięcie wiadomości na górze zwiniętego wątku pokazuje w podglądzie najnowszą wiadomość wątku (jak Thunderbird; `selectThread`, `previewKey`); rozwinięcie wątku przenosi zaznaczenie na nią.
+
+## Anulowanie wydarzenia i wizja lokalna (u574, u575)
+
+- „Zmień status” nie oferuje „Anulowane” — anulowanie ma własny proces (powód, koszty wg umowy, zwolnienie ekipy) w CRM; most odrzuca
+  status `cancelled`. RPC `get_event_cancellation`, `cancel_event`, `set_event_cancellation_fee`, `restore_cancelled_event` są dostępne
+  przez op `rpc` karty wydarzenia — natywne okno do zrobienia.
+- Wizja lokalna (`event_site_visits`, docs/event-site-visit.md) — widok natywny do zrobienia; do tego czasu w CRM.

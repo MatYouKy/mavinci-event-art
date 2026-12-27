@@ -2,7 +2,7 @@ import 'server-only';
 import type { NativeContext } from '@/lib/native/auth';
 import { createDeviceSession } from '@/lib/native/deviceSession.server';
 import {
-  WHITEBOARD_LIMITS, type WhiteboardDetail, type WhiteboardElement, type WhiteboardSummary, type WhiteboardVisibility,
+  WHITEBOARD_LIMITS, whiteboardOrder, whiteboardSanitizeElement, type WhiteboardDetail, type WhiteboardElement, type WhiteboardSummary, type WhiteboardVisibility,
 } from './whiteboardShared';
 
 /*
@@ -122,7 +122,7 @@ export async function whiteboardGet(ctx: NativeContext, params: URLSearchParams)
   return {
     board: {
       ...summary,
-      scene: { elements: Array.isArray(data.elements) ? data.elements as WhiteboardElement[] : [], appState: (data.app_state || {}) as Record<string, unknown> },
+      scene: { elements: Array.isArray(data.elements) ? whiteboardOrder((data.elements as WhiteboardElement[]).map(whiteboardSanitizeElement)) : [], appState: (data.app_state || {}) as Record<string, unknown> },
       files: ((files || []) as Row[]).map((row) => String(row.file_id)),
       revision: Number(data.revision) || 0,
       canEdit: await whiteboardCanEdit(ctx, id),
@@ -193,7 +193,10 @@ export async function whiteboardCreate(ctx: NativeContext, body: Row) {
 export async function whiteboardSave(ctx: NativeContext, body: Row) {
   const id = uuid(body.id, 'tablica');
   if (!Array.isArray(body.elements)) throw new WhiteboardError('Nieprawidłowa scena tablicy.');
-  const elements = (body.elements as Row[]).filter((item) => item && typeof item === 'object' && typeof item.id === 'string' && item.id.length <= 100);
+  // Błędne klucze kolejności (u573) nie trafiają do bazy — Excalidraw nada krótkie od nowa.
+  const elements = (body.elements as Row[])
+    .filter((item) => item && typeof item === 'object' && typeof item.id === 'string' && item.id.length <= 100)
+    .map((item) => whiteboardSanitizeElement(item as WhiteboardElement));
   const raw = body.appState && typeof body.appState === 'object' ? body.appState as Row : null;
   const appState = raw ? {
     ...(typeof raw.viewBackgroundColor === 'string' && raw.viewBackgroundColor.length <= 40 ? { viewBackgroundColor: raw.viewBackgroundColor } : {}),

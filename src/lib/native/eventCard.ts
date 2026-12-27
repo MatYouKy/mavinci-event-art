@@ -333,6 +333,8 @@ export const EVENT_CARD_RPCS = new Set([
   'save_flexible_travel_phase',
   // Kroki-sztafeta: przyjęcie do magazynu przez administratora ze wskazaniem opiekuna, własne terminy kroków eventu.
   'get_warehouse_intake_candidates', 'accept_warehouse_event_for', 'set_event_step_deadline',
+  // Anulowanie wydarzenia (u574) i prawo zapisu wizji lokalnej (u575).
+  'get_event_cancellation', 'cancel_event', 'set_event_cancellation_fee', 'restore_cancelled_event', 'can_edit_event_site_visit',
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------

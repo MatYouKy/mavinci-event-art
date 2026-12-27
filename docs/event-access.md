@@ -16,6 +16,12 @@ Każdy pracownik widzi na wydarzeniu to, czego potrzebuje na swoim stanowisku. R
 
 Magazyn, kierownik realizacji (bez uprawnień handlowych), technik, DJ i freelancer mają tylko realizację; kierownik i kierowca dodatkowo kontakt na miejscu.
 
+## Anulowanie i wizja lokalna (u574, u575)
+
+- `event_site_visits` (wizja lokalna) — obszar „realizacja”; zapis `can_edit_event_site_visit`.
+- `event_cancellations` — powód i lista zwolnionych w obszarze „realizacja” przez `get_event_cancellation`; koszt anulowania
+  (`fee_mode`, `fee_net`, `fee_note`) i wpłacone zaliczki — obszar „kwoty”. Tabela bez bezpośredniego dostępu (odczyt: administrator).
+
 ## Sprzedawcy między sobą
 
 Sprzedawca (uprawnienia ofert lub zapytań) widzi sprzedane wydarzenia innych sprzedawców — od akceptacji oferty, w swoich działalnościach — żeby wiedzieć, które terminy są zajęte. Ma wtedy tylko „Podgląd sprzedaży”: termin, miejsce, klienta (nazwę), sprzedane usługi i kto sprzedał. Nie widzi kwot, oferty, umowy, kroków, plików, zespołu ani danych kontaktowych i nie może takiego wydarzenia zmienić (zakres `events_own_only` dalej obowiązuje dla zapisu). Administrator widzi wszystko. Migracja `20261105110000_sales_colleague_visibility.sql`; w kalendarzu (`get_events_list`) takie wydarzenia mają `sales_colleague: true`, bez kwot i notatek.

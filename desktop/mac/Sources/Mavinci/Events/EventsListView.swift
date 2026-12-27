@@ -488,8 +488,13 @@ struct EventSettlementCell: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Zmień status").font(.title2.weight(.light))
             Text(item.name).foregroundStyle(.secondary)
-            Picker("Status", selection: $status) { ForEach(EventLabels.statuses) { Text($0.label).tag($0.value) } }
-                .pickerStyle(.radioGroup).labelsHidden()
+            // „Anulowane” ma własny proces (powód, koszty, zwolnienie ekipy) — w szczegółach wydarzenia w CRM.
+            Picker("Status", selection: $status) { ForEach(EventLabels.statuses.filter { $0.value != "cancelled" }) { Text($0.label).tag($0.value) } }
+                .pickerStyle(.radioGroup).labelsHidden().disabled(item.status == "cancelled")
+            Text(item.status == "cancelled"
+                 ? "Anulowane wydarzenie przywraca administrator w szczegółach wydarzenia w CRM."
+                 : "Anulowanie: szczegóły wydarzenia w CRM → „Anuluj wydarzenie” (powód i koszty anulowania).")
+                .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Anuluj") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
@@ -501,7 +506,7 @@ struct EventSettlementCell: View {
                         if ok { dismiss() }
                     }
                 }
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(saving || status == item.status)
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(saving || status == item.status || item.status == "cancelled")
             }
         }
         .padding(20)

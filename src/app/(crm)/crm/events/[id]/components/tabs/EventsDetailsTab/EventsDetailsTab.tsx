@@ -31,6 +31,7 @@ import { EditRealizationCompanyModal } from './EditRealizationCompanyModal';
 import { supabase } from '@/lib/supabase/browser';
 import EventBillingContextCard from './EventBillingContextCard';
 import EventOnsiteContactsSection from '@/components/crm/events/EventOnsiteContacts';
+import EventSiteVisitButton from '@/components/crm/events/siteVisit/EventSiteVisitButton';
 
 interface EventsDetailsTabProps {
   /** Kontekst rozliczenia (płatnik, numer zamówienia) — obszar „kwoty”. */
@@ -372,6 +373,7 @@ export const EventsDetailsTab: FC<EventsDetailsTabProps> = ({
                     <Edit className="h-3 w-3" /> Edytuj
                   </button>
                 )}
+                <span className="ml-auto"><EventSiteVisitButton eventId={event.id} /></span>
               </div>
               {editingLocation && canEditEventDetails && (
                 <fieldset disabled={savingLocation} className="my-3 space-y-3 rounded-lg bg-white/5 p-3">

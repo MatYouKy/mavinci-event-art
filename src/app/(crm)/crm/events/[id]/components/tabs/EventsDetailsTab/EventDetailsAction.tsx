@@ -32,6 +32,7 @@ import { EVENT_STATUS_BADGE_CLASSES } from '@/components/crm/events/eventStatusP
 import EventAcceptanceConfirmationPreview, { useEventAcceptanceConfirmationPreview } from '@/components/crm/events/EventAcceptanceConfirmationPreview';
 import { sendEventAcceptanceConfirmation } from '@/lib/CRM/events/eventAcceptanceConfirmation';
 import EventMailComposeModal from '@/components/crm/events/correspondence/EventMailComposeModal';
+import EventCancellationPanel from '@/components/crm/events/cancellation/EventCancellationPanel';
 
 export const eventStatusLabels: Record<EventStatus, string> = {
   inquiry: 'Zapytanie',
@@ -556,13 +557,13 @@ export default function EventDetailsAction({
                 type="button"
                 className={badgeCls}
                 onClick={() => {
-                  if (!canManageStatus) return;
+                  if (!canManageStatus || currentStatus === 'cancelled') return;
 
                   setDraftStatus(currentStatus);
                   setStatusEditActive(true);
                 }}
-                disabled={!canManageStatus}
-                title={canManageStatus ? 'Kliknij aby zmienić status' : 'Brak uprawnień'}
+                disabled={!canManageStatus || currentStatus === 'cancelled'}
+                title={currentStatus === 'cancelled' ? 'Anulowane wydarzenie przywraca administrator (karta anulowania poniżej)' : canManageStatus ? 'Kliknij aby zmienić status' : 'Brak uprawnień'}
               >
                 <span className="inline-flex items-center gap-2">
                   {statusIcon(currentStatus)}
@@ -602,7 +603,8 @@ export default function EventDetailsAction({
                     {['in_preparation', 'ready_for_live'].includes(currentStatus) && (
                       <option value={currentStatus} disabled>{eventStatusLabels[currentStatus]} · status magazynu</option>
                     )}
-                    {Object.entries(eventStatusLabels).filter(([value]) => !['in_preparation', 'ready_for_live'].includes(value)).map(([value, label]) => (
+                    {/* „Anulowany” — przyciskiem „Anuluj wydarzenie” (powód, koszty, zwolnienie ekipy; u574). */}
+                    {Object.entries(eventStatusLabels).filter(([value]) => !['in_preparation', 'ready_for_live', 'cancelled'].includes(value)).map(([value, label]) => (
                       <option key={value} value={value}>
                         {label}
                       </option>
@@ -628,6 +630,19 @@ export default function EventDetailsAction({
               </div>
             )}
           </div>
+        )}
+
+        {canAgenda && event.id && (
+          <EventCancellationPanel
+            eventId={event.id}
+            status={currentStatus}
+            onChanged={(next) => {
+              setCurrentStatus(next as EventStatus);
+              setDraftStatus(next as EventStatus);
+              setStatusEditActive(false);
+              router.refresh();
+            }}
+          />
         )}
 
         {canManageStatus && acceptedForConfirmation && (

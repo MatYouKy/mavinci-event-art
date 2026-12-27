@@ -5,6 +5,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
 import { weeklyOverview } from '@/lib/weekly/weekly.server';
 import { weekStart } from '@/lib/weekly/weeklyShared';
 import { screenOnline, screenSettings, type ScreenMode, type ScreenSummary } from './screenShared';
+import { whiteboardOrder, whiteboardSanitizeElement, type WhiteboardElement } from '@/lib/whiteboards/whiteboardShared';
 
 /*
  * Ekrany TV (u564). Telewizor otwiera `/ekran` (Sony Bravia — aplikacja Android TV `tv/android`, Samsung — przeglądarka)
@@ -152,7 +153,7 @@ export async function screenState(body: Row) {
       return {
         ...base,
         board: {
-          id: String(board.id), title: String(board.title), elements: Array.isArray(board.elements) ? board.elements : [],
+          id: String(board.id), title: String(board.title), elements: Array.isArray(board.elements) ? whiteboardOrder((board.elements as WhiteboardElement[]).map(whiteboardSanitizeElement)) : [],
           appState: board.app_state || {}, files: ((files || []) as Row[]).map((file) => String(file.file_id)),
         },
       };

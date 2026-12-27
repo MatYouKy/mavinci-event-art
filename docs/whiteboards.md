@@ -86,3 +86,18 @@ POST `create {title?, visibility?, meetingId?, eventId?, reuse?}`, `save {id, el
 - Tablica spotkania: przy zakładaniu uczestnicy spotkania (i autor spotkania) trafiają do osób tablicy.
 - Edytor: `board.canEdit === false` → Excalidraw `viewModeEnabled`, bez wysyłania i zapisu, znaczek „Podgląd”;
   administrator — przycisk „Osoby” (Wybrane osoby / Wszyscy pracownicy, dodawanie i usuwanie, `POST op=member`).
+
+## Kolejność rysowania i ochrona przed pętlą synchronizacji (u573)
+
+- Excalidraw trzyma kolejność rysowania w `index` elementu (klucz ułamkowy, znaki `0-9A-Za-z`, porównanie bajtowe).
+- Scalanie (`whiteboardMerge` w aplikacji, `whiteboard_merge_elements` w bazie) zawsze układa elementy po `index`
+  (`whiteboardOrder`). Wcześniej zdalny element trafiał na lokalne miejsce w tablicy, Excalidraw nadawał mu nowy,
+  dłuższy klucz i podbijał wersję, a druga otwarta kopia robiła to samo — pętla (tablica PIASTPOL: wersje ~2400,
+  klucze 447 znaków).
+- Klucz dłuższy niż 64 znaki (`WHITEBOARD_INDEX_MAX`) albo z innymi znakami jest odrzucany przy scalaniu, zapisie,
+  odczycie tablicy i na ekranie TV — Excalidraw nadaje krótki od nowa.
+- Edytor nie odsyła zmian, które Excalidraw zrobił sam w odpowiedzi na zdalną zmianę (`applyRemote` oznacza je jako
+  wysłane) — żadna podobna poprawka nie może już krążyć między urządzeniami.
+- Baza usuwa ślady usuniętych elementów starsze niż 30 dni (pole `updated`).
+- Migracja `20261227210000_whiteboard_index_guard.sql` naprawia zapisane tablice (bez klucza, wersja +1).
+- Test: `tests/whiteboard-merge.test.mts`.

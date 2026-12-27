@@ -208,7 +208,11 @@ import AppKit
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(colors.background, in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).help("Kliknij aby zmienić status")
+                .buttonStyle(.plain).disabled(current == "cancelled")
+                .help(current == "cancelled" ? "Anulowane wydarzenie przywraca administrator w CRM" : "Kliknij aby zmienić status")
+                if current == "cancelled" {
+                    Text("Powód, koszty anulowania i przywrócenie — w szczegółach wydarzenia w CRM.").font(.caption).foregroundStyle(.secondary)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -220,9 +224,11 @@ import AppKit
                         if Self.warehouseStatuses.contains(current) {
                             Text("\(Self.statusLabel(current)) · status magazynu").tag(current).selectionDisabled()
                         }
-                        ForEach(Self.statusLabels.filter { !Self.warehouseStatuses.contains($0.0) }, id: \.0) { Text($0.1).tag($0.0) }
+                        // „Anulowane” ma własny proces (powód, koszty, zwolnienie ekipy) — „Anuluj wydarzenie” w CRM.
+                        ForEach(Self.statusLabels.filter { !Self.warehouseStatuses.contains($0.0) && $0.0 != "cancelled" }, id: \.0) { Text($0.1).tag($0.0) }
                     }
                     .labelsHidden().disabled(savingStatus)
+                    Text("Anulowanie: szczegóły wydarzenia w CRM → „Anuluj wydarzenie”.").font(.caption).foregroundStyle(.tertiary)
                     HStack {
                         Text(savingStatus ? "Zapisuję…" : "Wybierz status i zapisz zmianę").font(.caption).foregroundStyle(.tertiary)
                         Spacer()

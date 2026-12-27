@@ -9,7 +9,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import '@excalidraw/excalidraw/index.css';
 import { supabase } from '@/lib/supabase/browser';
 import {
-  WHITEBOARD_TOPIC, whiteboardMerge, whiteboardSelectionText, type WhiteboardDetail, type WhiteboardElement, WHITEBOARD_THEME_KEY, whiteboardBackground, type WhiteboardTheme } from '@/lib/whiteboards/whiteboardShared';
+  WHITEBOARD_TOPIC, whiteboardMerge, whiteboardOrder, whiteboardSanitizeElement, whiteboardSelectionText, type WhiteboardDetail, type WhiteboardElement, WHITEBOARD_THEME_KEY, whiteboardBackground, type WhiteboardTheme } from '@/lib/whiteboards/whiteboardShared';
 import { formatWhen, loadWhiteboard, whiteboardGet, whiteboardPost } from './whiteboardApi';
 import TaskFormModal, { type TaskFormValues } from '@/components/crm/tasks/TaskFormModal';
 import { tasksBridge } from '@/lib/CRM/tasks/tasksBridgeClient';
@@ -132,6 +132,7 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
     let cancelled = false;
     loadWhiteboard(boardId).then(({ board: loaded, me: who }) => {
       if (cancelled) return;
+      loaded.scene.elements = whiteboardOrder(loaded.scene.elements.map(whiteboardSanitizeElement));
       for (const element of loaded.scene.elements) sentVersions.current.set(element.id, Number(element.version) || 0);
       for (const fileId of loaded.files) knownFiles.current.add(fileId);
       setBoard(loaded);
@@ -446,6 +447,15 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
       if (version >= (sentVersions.current.get(element.id) || 0)) sentVersions.current.set(element.id, version);
     }
     api.current.updateScene({ elements: merged.elements, ...quiet() });
+    // Bez echa (u573): co Excalidraw poprawił sam w odpowiedzi na zdalną zmianę (np. klucz kolejności, wersja +1),
+    // nie wraca do nadawcy jako „nowa” zmiana — inaczej dwie kopie tablicy przerzucają się elementem bez końca.
+    const touched = new Set(remote.map((element) => element.id));
+    for (const element of scene()) {
+      if (!touched.has(element.id)) continue;
+      const version = Number(element.version) || 0;
+      sentVersions.current.set(element.id, version);
+      if ((Number(pending.current.get(element.id)?.version) || 0) <= version) pending.current.delete(element.id);
+    }
   }, []);
 
   const loadFile = useCallback(async (fileId: string) => {

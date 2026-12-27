@@ -80,6 +80,8 @@ export async function POST(request: Request) {
         if (!uuid.test(id)) return failure('Nieprawidłowy event.');
         const status = String(body.status || '');
         if (!STATUSES.includes(status)) return failure('Nieznany status.');
+        // Anulowanie i przywrócenie mają własny proces (u574) — karta wydarzenia: rpc `cancel_event` / `restore_cancelled_event`.
+        if (status === 'cancelled') return failure('Wydarzenie anuluj przyciskiem „Anuluj wydarzenie” w szczegółach — z powodem i decyzją o kosztach anulowania.');
         const { data, error } = await ctx.supabase.from('events').update({ status, updated_at: new Date().toISOString() }).eq('id', id).select('id');
         if (error) return failure(error.message || 'Błąd podczas zmiany statusu');
         if (!data?.length) return failure('Nie masz uprawnień do zmiany statusu tego eventu.', 403);

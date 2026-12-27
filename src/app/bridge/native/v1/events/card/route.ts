@@ -187,6 +187,9 @@ export async function POST(request: Request) {
       if (status !== previous && ['in_preparation', 'ready_for_live'].includes(status)) {
         return nativeJson({ error: 'Ten status ustawia magazyn podczas przygotowania realizacji.' }, 400);
       }
+      // Anulowanie i przywrócenie mają własny proces (u574): rpc `cancel_event` / `restore_cancelled_event`.
+      if (status !== previous && status === 'cancelled') return nativeJson({ error: 'Wydarzenie anuluj przyciskiem „Anuluj wydarzenie” w szczegółach — z powodem i decyzją o kosztach anulowania.' }, 400);
+      if (status !== previous && previous === 'cancelled') return nativeJson({ error: 'Anulowane wydarzenie przywraca administrator przyciskiem „Przywróć wydarzenie”.' }, 400);
       const now = new Date().toISOString();
       const { data: rows, error } = await ctx.supabase.from('events').update({ status, updated_at: now }).eq('id', id).select('id');
       if (error) return nativeJson({ error: error.message || 'Błąd podczas zmiany statusu' }, 400);
