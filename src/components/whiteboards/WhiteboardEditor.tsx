@@ -660,9 +660,45 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
     return () => { observer.disconnect(); if (frame != null) window.cancelAnimationFrame(frame); };
   }, [board?.id]);
 
+  /*
+   * Tablet (u572): jeden palec — zaznaczanie (strzałka, skrót 1), dwa palce — łapka: przesuwanie i powiększanie widoku
+   * (pinch obsługuje Excalidraw). Na czas gestu dwoma palcami pasek narzędzi pokazuje łapkę, po puszczeniu wraca
+   * narzędzie sprzed gestu. Po wejściu na tablicę — zaznaczanie.
+   */
+  const touchDevice = client === 'tablet' || (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches);
+  useEffect(() => {
+    const root = canvasRef.current;
+    if (!root || !touchDevice) return undefined;
+    let previous: string | null = null;
+    const tool = () => String(api.current?.getAppState?.().activeTool?.type || 'selection');
+    const start = (event: TouchEvent) => {
+      if (!api.current || readOnlyRef.current) return;
+      if (event.touches.length >= 2 && previous === null) {
+        previous = tool();
+        if (previous !== 'hand') api.current.setActiveTool({ type: 'hand' });
+      }
+    };
+    const end = (event: TouchEvent) => {
+      if (!api.current || event.touches.length > 0 || previous === null) return;
+      const back = previous === 'hand' ? 'selection' : previous;
+      previous = null;
+      window.setTimeout(() => api.current?.setActiveTool({ type: back }), 0);
+    };
+    root.addEventListener('touchstart', start, { capture: true, passive: true });
+    root.addEventListener('touchend', end, { capture: true, passive: true });
+    root.addEventListener('touchcancel', end, { capture: true, passive: true });
+    return () => {
+      root.removeEventListener('touchstart', start, { capture: true } as EventListenerOptions);
+      root.removeEventListener('touchend', end, { capture: true } as EventListenerOptions);
+      root.removeEventListener('touchcancel', end, { capture: true } as EventListenerOptions);
+    };
+  }, [board?.id, touchDevice]);
+
   // Obrazy z zapisu tablicy.
   const onApi = useCallback((instance: any) => {
     api.current = instance;
+    // Tablet: jeden palec od razu zaznacza (nie łapka ani rysowanie).
+    if (client === 'tablet' || window.matchMedia?.('(pointer: coarse)').matches) window.setTimeout(() => instance?.setActiveTool?.({ type: 'selection' }), 0);
     if (board) for (const fileId of board.files) void loadFile(fileId);
   }, [board, loadFile]);
 
