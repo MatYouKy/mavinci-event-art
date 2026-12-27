@@ -25,7 +25,14 @@ import { PurchaseStatusBadge, purchaseButton, purchaseCard, purchaseDangerButton
 /** Stan weryfikacji dokumentu (u570) — do akceptacji nie liczy się w kosztach. */
 function ReviewBadge({ document }: { document: PurchaseDocument }) {
   const review = document.review ?? 'accepted';
-  if (review === 'accepted') return document.ksef_declared ? <p className="text-xs text-sky-200/80">Faktura w KSeF — przyjęta jako dokument spoza KSeF</p> : null;
+  if (review === 'accepted') {
+    return (
+      <div className="mt-1 space-y-0.5">
+        <span className="inline-flex rounded-full bg-emerald-400/15 px-2 py-0.5 text-[11px] text-emerald-300" title="Dokument jest w fakturach spoza KSeF i liczy się w kosztach">Zaakceptowany</span>
+        {document.ksef_declared && <p className="text-xs text-sky-200/80">Faktura w KSeF — przyjęta jako dokument spoza KSeF</p>}
+      </div>
+    );
+  }
   const [label, tone] = review === 'pending'
     ? [document.ksef_declared ? 'Do weryfikacji · faktura w KSeF' : 'Do weryfikacji', 'bg-amber-400/15 text-amber-200']
     : review === 'ksef'

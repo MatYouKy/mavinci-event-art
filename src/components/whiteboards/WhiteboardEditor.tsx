@@ -255,6 +255,47 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
     api.current.updateScene({ elements: [...elements.map((element) => changes.get(element.id) ?? element), ...added] });
   };
 
+  /** Wyjścia rombu: strzałki zaczynające się w rombie i ich podpisy (do przestawiania kierunku). */
+  const decisionExits = (diamondId: string) => {
+    const elements = scene() as any[];
+    return elements.filter((element) => element.type === 'arrow' && !element.isDeleted && element.startBinding?.elementId === diamondId).map((arrow) => {
+      const textId = (Array.isArray(arrow.boundElements) ? arrow.boundElements : []).find((bound: any) => bound?.type === 'text')?.id;
+      const text = textId ? elements.find((element) => element.id === textId && !element.isDeleted) : null;
+      return { id: String(arrow.id), label: text?.text ? String(text.text) : 'Wyjście' };
+    });
+  };
+
+  /**
+   * Przestawienie wyjścia rombu (u568): strzałka zaczyna się w wybranym wierzchołku (góra, lewo, prawo, dół). Gdy jej koniec
+   * jest przyklejony do kształtu, koniec zostaje; inaczej strzałka idzie 150 px w tę stronę. Podpis — na środku strzałki.
+   */
+  const moveDecisionExit = (diamondId: string, arrowId: string, direction: 'up' | 'down' | 'left' | 'right') => {
+    if (!api.current) return;
+    const elements = scene() as any[];
+    const diamond = elements.find((element) => element.id === diamondId && !element.isDeleted);
+    const arrow = elements.find((element) => element.id === arrowId && !element.isDeleted);
+    if (!diamond || !arrow) return;
+    const cx = diamond.x + diamond.width / 2;
+    const cy = diamond.y + diamond.height / 2;
+    const start = direction === 'up' ? { x: cx, y: diamond.y - 8 } : direction === 'down' ? { x: cx, y: diamond.y + diamond.height + 8 }
+      : direction === 'left' ? { x: diamond.x - 8, y: cy } : { x: diamond.x + diamond.width + 8, y: cy };
+    const points = arrow.points?.length ? arrow.points : [[0, 0], [0, 0]];
+    const last = points[points.length - 1];
+    const step = { up: [0, -150], down: [0, 150], left: [-150, 0], right: [150, 0] }[direction];
+    const end = arrow.endBinding ? { x: arrow.x + last[0], y: arrow.y + last[1] } : { x: start.x + step[0], y: start.y + step[1] };
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const changes = new Map<string, any>();
+    changes.set(arrow.id, bump(arrow, {
+      x: start.x, y: start.y, points: [[0, 0], [dx, dy]], width: Math.abs(dx), height: Math.abs(dy),
+      startBinding: { elementId: diamond.id, focus: 0, gap: 8 },
+    }));
+    const textId = (Array.isArray(arrow.boundElements) ? arrow.boundElements : []).find((bound: any) => bound?.type === 'text')?.id;
+    const text = textId ? elements.find((element) => element.id === textId && !element.isDeleted) : null;
+    if (text) changes.set(text.id, bump(text, { x: start.x + dx / 2 - text.width / 2, y: start.y + dy / 2 - text.height / 2 }));
+    api.current.updateScene({ elements: elements.map((element) => changes.get(element.id) ?? element) });
+  };
+
   /**
    * Legenda Mavinci (u568): ramka w lewym górnym rogu widoku — znaczenie kształtów, linii i kolorów (zasady schematów
    * w firmie). Elementy w jednej grupie; gdy legenda już jest na tablicy — widok przesuwa się do niej.
@@ -836,6 +877,20 @@ export function WhiteboardEditor({ boardId, embedded = false, client = 'web' }: 
             {selectedShapes.length === 1 && (scene() as any[]).find((element) => element.id === selectedShapes[0])?.type === 'diamond' && (
               <fieldset className="mt-2 border-t border-white/10 px-1 pt-2">
                 <legend className="mb-1 flex items-center gap-1 text-[0.75rem] text-[var(--color-on-surface,#e5e4e2)] opacity-80"><GitFork className="h-3.5 w-3.5" />Decyzja — podpisz wyjścia</legend>
+                {decisionExits(selectedShapes[0]).length > 0 && (
+                  <div className="mb-2 space-y-1">
+                    {decisionExits(selectedShapes[0]).map((exit) => (
+                      <div key={exit.id} className="flex items-center gap-1">
+                        <span className="min-w-0 flex-1 truncate text-xs text-[#e5e4e2]/75" title={exit.label}>{exit.label}</span>
+                        {([['up', '↑', 'w górę'], ['left', '←', 'w lewo'], ['right', '→', 'w prawo'], ['down', '↓', 'w dół']] as const).map(([direction, icon, label]) => (
+                          <button key={direction} type="button" onClick={() => moveDecisionExit(selectedShapes[0], exit.id, direction)}
+                            title={`„${exit.label}” wychodzi ${label}`} aria-label={`${exit.label} ${label}`}
+                            className="flex h-6 w-6 items-center justify-center rounded-md bg-white/5 text-xs text-[#e5e4e2]/80 hover:bg-[#d3bb73]/20 hover:text-[#d3bb73]">{icon}</button>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-1">
                   {DECISION_PAIRS.map((pair) => (
                     <button key={pair.join('/')} type="button" onClick={() => labelDecision(selectedShapes[0], pair)}
