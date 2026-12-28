@@ -14,7 +14,8 @@ import type { VisualizationPlan } from '@/components/crm/visualizations/visualiz
  * odbiorca nie ma konta; token to 32 losowe bajty (base64url), inne adresy dają 404. Adresy plików są podpisane na godzinę
  * (strona odświeża je przy każdym wejściu). Od u410 widoki i rzut tylko w kopiach ze znakiem wodnym (`<klucz>_znak`: adres
  * strony i logo marki na całym obrazie) — czystych obrazów link nie podaje; przeliczenie sprzed u410 — bez widoków (scena 3D
- * na żywo zostaje, z nakładką znaku).
+ * na żywo zostaje, z nakładką znaku). Od u577 otwarta strona co 30 s sprawdza wersję (`sharedVisualizationVersion`): po zapisie
+ * albo przeliczeniu sama się odświeża, gdy wracasz do karty, a gdy jest na wierzchu — pokazuje „Jest nowsza wersja”.
  */
 
 const TOKEN = /^[A-Za-z0-9_-]{32,64}$/;
@@ -32,6 +33,8 @@ export interface SharedScene {
 }
 
 export interface SharedVisualization {
+  /** Wersja treści linku (u577): zapisana scena i to, czy przeliczenie jest aktualne — strona porównuje ją z serwerem. */
+  version: string;
   name: string;
   locationName: string | null;
   updatedAt: string | null;
@@ -61,6 +64,7 @@ export async function sharedVisualization(token: string): Promise<SharedVisualiz
   if (error || !data) return null;
   const row = data as Record<string, any>;
   const upToDate = row.built_revision != null && row.built_revision === row.revision;
+  const version = versionOf(row);
   const files = (upToDate ? row.build?.files || {} : {}) as Record<string, string>;
   // Podpisane adresy tylko plików dla klienta (obrazy ze znakiem wodnym i model AR).
   const shown = [...Array.from({ length: 8 }, (_, k) => `obrot_${k}_znak`), 'widok_scena_znak', 'widok_calosc_znak', 'rzut_png_znak', 'scena_usdz'];
@@ -92,6 +96,7 @@ export async function sharedVisualization(token: string): Promise<SharedVisualiz
   const signature = screenSignature(live.scene);
   const approval = signature ? await readScreenApproval(admin, String(row.id)) : null;
   return {
+    version,
     name: String(row.name || 'Wizualizacja'),
     locationName: row.locations?.name ?? null,
     updatedAt: row.updated_at ?? null,
@@ -102,6 +107,25 @@ export async function sharedVisualization(token: string): Promise<SharedVisualiz
       approval: approval && approval.signature === signature ? { name: approval.name, at: approval.at } : null,
     },
   };
+}
+
+/** Wersja treści linku: numer zapisanej sceny i — gdy przeliczenie jest aktualne — jego numer (wtedy link ma też widoki). */
+function versionOf(row: { revision?: unknown; built_revision?: unknown }) {
+  const revision = Number(row.revision) || 0;
+  const built = row.built_revision != null && Number(row.built_revision) === revision;
+  return `${revision}:${built ? 'p' : '-'}`;
+}
+
+/**
+ * Wersja treści linku (u577) — strona linku odpytuje ją co 30 s; `null` — link wyłączony albo zły token. Jedno zapytanie po
+ * tokenie (kolumny revision i built_revision), bez podpisywania plików.
+ */
+export async function sharedVisualizationVersion(token: string): Promise<string | null> {
+  if (!TOKEN.test(token)) return null;
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin.from('visualizations').select('revision,built_revision').eq('share_token', token).maybeSingle();
+  if (error || !data) return null;
+  return versionOf(data as { revision?: unknown; built_revision?: unknown });
 }
 
 // MARK: Akceptacja materiału i skali ekranu (u496)

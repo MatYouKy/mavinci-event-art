@@ -2844,6 +2844,12 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
             <p className="text-xs text-[#e5e4e2]/60">Zapisana scena w 3D — obracanie, przybliżanie, widoki z góry, z przodu i z boku, warstwy; gdy przeliczenie jest aktualne, także widoki z wizualizatora i model do rozszerzonej rzeczywistości na iPhonie. Bez logowania.</p>
             {viz.shareUrl ? (
               <>
+                {/* Co widzi klient (u577): otwarty link sam wczytuje nową wersję po zapisie i po przeliczeniu. */}
+                <p className={`text-xs ${viz.upToDate && !dirty ? 'text-[#e5e4e2]/50' : 'text-amber-300'}`}>
+                  {dirty ? 'Niezapisane zmiany — klient zobaczy je po zapisie.'
+                    : viz.upToDate ? 'Klient widzi aktualną wersję — otwarty link odświeży się sam.'
+                      : 'Klient widzi zapisaną scenę 3D; widoki z wizualizatora pojawią się po udanym przeliczeniu.'}
+                </p>
                 <div className="flex items-center gap-2">
                   <input readOnly className={inputClass} value={viz.shareUrl} onFocus={(e) => e.target.select()} />
                   <button type="button" className={secondaryButton} onClick={() => navigator.clipboard?.writeText(viz.shareUrl!).then(() => showSnackbar('Skopiowano', 'success'))}><Copy className="h-4 w-4" /></button>

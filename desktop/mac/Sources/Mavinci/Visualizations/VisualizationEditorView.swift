@@ -869,6 +869,13 @@ struct VisualizationEditorView: View {
                      + "także widoki z wizualizatora i model do rozszerzonej rzeczywistości na iPhonie. Bez logowania.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let link = detail?.shareUrl {
+                    // Co widzi klient (u577): otwarty link sam wczytuje nową wersję po zapisie i po przeliczeniu.
+                    let current = detail?.upToDate == true && !store.hasChanges
+                    Text(store.hasChanges ? "Niezapisane zmiany — klient zobaczy je po zapisie."
+                         : current ? "Klient widzi aktualną wersję — otwarty link odświeży się sam."
+                         : "Klient widzi zapisaną scenę 3D; widoki z wizualizatora pojawią się po udanym przeliczeniu.")
+                        .font(.caption).foregroundStyle(current ? Color.secondary : Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Text(link).font(.caption).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                         Button {

@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import { Box, ChevronLeft, ChevronRight, Globe, Mail, Pause, Phone, Play } from 'lucide-react';
+import { Box, ChevronLeft, ChevronRight, Globe, Mail, Pause, Phone, Play, RefreshCw } from 'lucide-react';
 import type { SharedVisualization } from '@/lib/visualizations/visualizationShare.server';
 
 /*
@@ -14,7 +14,58 @@ import type { SharedVisualization } from '@/lib/visualizations/visualizationShar
  * z wizualizatora mają go w pliku, scena 3D — nakładkę; wydruk strony pokazuje zamiast wizualizacji informację o linku, a menu
  * „zapisz obraz” na obrazach jest wyłączone. Od u434 pierwszy ekran bez przewijania: logo, nazwa z liczbą stołów i miejsc
  * na środku, scena 3D na całą resztę wysokości okna i warstwy po jej prawej stronie; obracany podgląd i widoki — niżej.
+ * Od u577 strona nie zostaje przy starej wersji: co 30 s (karta na wierzchu) sprawdza wersję linku — nowsza: pasek „Wizualizacja
+ * została zaktualizowana · Pokaż”; po powrocie do karty albo okna z nowszą wersją — od razu wczytuje ją sama.
  */
+
+const VERSION_CHECK_MS = 30_000;
+
+/**
+ * Nowsza wersja treści linku (zapis sceny albo przeliczenie): `true` — pokazać pasek. Powrót do karty lub okna przy nowszej
+ * wersji — przeładowanie strony (klient nie był w trakcie oglądania, nic mu nie przeskoczy pod ręką).
+ */
+function useNewerVersion(token: string, version: string) {
+  const [newer, setNewer] = useState(false);
+  useEffect(() => {
+    let stopped = false;
+    let away = false;
+    const check = async (reload: boolean) => {
+      try {
+        const response = await fetch('/bridge/public/visualization-share/state', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }), cache: 'no-store',
+        });
+        if (!response.ok) return;
+        const data = (await response.json()) as { version?: unknown };
+        if (stopped || typeof data.version !== 'string' || data.version === version) return;
+        if (reload) window.location.reload();
+        else setNewer(true);
+      } catch {
+        // Bez sieci — kolejna próba przy następnym sprawdzeniu.
+      }
+    };
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void check(false);
+    }, VERSION_CHECK_MS);
+    const leave = () => { away = true; };
+    const back = () => {
+      if (document.hidden || !away) return;
+      away = false;
+      void check(true);
+    };
+    const visibility = () => (document.hidden ? leave() : back());
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('blur', leave);
+    window.addEventListener('focus', back);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('blur', leave);
+      window.removeEventListener('focus', back);
+    };
+  }, [token, version]);
+  return newer;
+}
 
 // Widok 3D tylko w przeglądarce (WebGL); do wczytania — szare pole tej samej wysokości.
 const SharedSceneViewer = dynamic(() => import('./SharedSceneViewer'), {
@@ -31,6 +82,7 @@ export default function SharedVisualizationView({ view, token }: { view: SharedV
   const [ar, setAr] = useState(false);
   const drag = useRef<{ x: number; frame: number } | null>(null);
   const count = view.turntable.length;
+  const newer = useNewerVersion(token, view.version);
 
   useEffect(() => {
     const link = document.createElement('a');
@@ -74,6 +126,16 @@ export default function SharedVisualizationView({ view, token }: { view: SharedV
 
   return (
     <main className="mx-auto max-w-[1600px] px-4 md:px-8" style={style}>
+      {newer && (
+        <div className="fixed inset-x-0 top-3 z-50 flex justify-center px-4 print:hidden" role="status">
+          <div className="flex items-center gap-3 rounded-full border border-[color:var(--accent)] bg-black/85 py-1.5 pl-4 pr-1.5 text-sm text-white shadow-lg backdrop-blur">
+            <RefreshCw className="h-4 w-4 shrink-0 text-[color:var(--accent)]" aria-hidden />
+            <span>Wizualizacja została zaktualizowana</span>
+            <button type="button" onClick={() => window.location.reload()}
+              className="rounded-full bg-[color:var(--accent)] px-3 py-1 text-sm font-medium text-black hover:opacity-90">Pokaż</button>
+          </div>
+        </div>
+      )}
       {brand.headingFontFamily && brand.headingFontUrl && (
         <style>{`@font-face{font-family:'${brand.headingFontFamily}';src:url('${brand.headingFontUrl.replace(/['"\\)]/g, '')}');font-display:swap;}`}</style>
       )}

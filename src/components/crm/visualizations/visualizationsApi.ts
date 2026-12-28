@@ -60,6 +60,7 @@ const BUILD_WAIT_MS = 15 * 60_000;
 export async function buildInBackground(id: string): Promise<BuildState> {
   await visualizationPost('build', { id, background: true });
   const until = Date.now() + BUILD_WAIT_MS;
+  let restarted = false;
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, BUILD_POLL_MS));
     let state: BuildState;
@@ -72,6 +73,14 @@ export async function buildInBackground(id: string): Promise<BuildState> {
     }
     if (!state.running) {
       if (state.error) throw new VisualizationCallError(state.error, 502, {});
+      // Przeliczenie zniknęło bez wyniku i bez błędu (u577 — np. restart serwera CRM przy wdrożeniu w trakcie): jeszcze raz,
+      // jeden raz. Zapis w trakcie przeliczenia liczy to samo przeliczenie (`again` na serwerze), więc nieaktualne pliki po
+      // jego końcu znaczą, że przeliczenie przepadło.
+      if (!state.upToDate && !restarted) {
+        restarted = true;
+        await visualizationPost('build', { id, background: true });
+        continue;
+      }
       return state;
     }
     if (Date.now() > until) throw new VisualizationCallError('Przeliczanie trwa zbyt długo — odśwież stronę za chwilę albo spróbuj ponownie.', 504, {});

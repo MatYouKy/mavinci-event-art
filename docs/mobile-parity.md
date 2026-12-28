@@ -4388,3 +4388,10 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
 - Konta Instagram: konta miejsc z listy marki (etykieta „Miejsce”, szukane też po nazwie miejsca); bez podpowiedzi — stopka,
   że Instagram nie udostępnia wyszukiwania kont i trzeba wpisać pełną nazwę.
 - Migracja `20261228130000_social_places_crm_location.sql`. Wspólny `socialShared.ts` (CRM = mobile).
+
+## u577 — wizualizator: link dla klienta odświeża się sam; ponowienie przeliczenia przerwanego restartem serwera
+
+- Strona linku (`/wizualizacja/<token>`): sprawdzanie wersji co 30 s i po powrocie do karty — pasek „Wizualizacja została
+  zaktualizowana · Pokaż” albo samoczynne wczytanie nowej wersji (`/bridge/public/visualization-share/state`).
+- CRM i Mac: w panelu „Link dla klienta” linia, co widzi klient; przeliczenie, które przepadło bez błędu (restart serwera), jest
+  zlecane jeszcze raz. Mobile: brak edytora wizualizacji — bez zmian.

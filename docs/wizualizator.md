@@ -1389,3 +1389,23 @@ Układ wzdłuż blatu (`buffetLayout`): ekspres, szklanki, bemary, patery — w 
   czas, powtórzony), ponowienia i błędy, konflikty, grafiki, przeliczenia po zapisie i „Przelicz”. Bez treści sceny i bez danych
   logowania. Kod: `VisualizationLog.swift`, `retrying`, `postTracked` w `VisualizationsStore.swift`, `NativeAPI.post(…, progress:)`
   i `UploadProgress` w `NativeStore.swift`, `PendingOverlay(progress:detail:)` w `Feedback.swift`.
+
+## Link dla klienta odświeża się sam; przeliczenie przerwane restartem serwera (u577)
+
+- **Dlaczego link „się nie aktualizował”** (dzienniki 28.12): strona linku zawsze podaje zapisaną scenę i — gdy przeliczenie
+  jest aktualne — widoki z wizualizatora (bez pamięci podręcznej, `no-store`), ale tylko przy wczytaniu. Otwarta karta
+  zostawała przy wersji z chwili otwarcia: link kopii otwarty o 13:34, zapisy i przeliczenia o 13:37–13:49 — strona wczytana
+  ponownie dopiero o 13:52. Przeliczenie oryginału po zapisie o 13:28 nie skończyło się — po ok. 3 min zniknęło bez błędu
+  i bez plików, gdy aplikacja na Macu uruchamiała się ponownie (najpewniej aktualizacja i restart serwera przy wdrożeniu) —
+  w linku oryginału scena 3D z zapisu, bez widoków.
+- **Strona linku**: co 30 s (karta na wierzchu) sprawdza wersję linku (`POST /bridge/public/visualization-share/state`
+  `{token}` → `{version}`: numer zapisanej sceny i czy przeliczenie jest aktualne; `sharedVisualizationVersion`). Nowsza —
+  pasek „Wizualizacja została zaktualizowana · Pokaż”; powrót do karty albo okna przy nowszej wersji — strona wczytuje się sama.
+- **Edytor (CRM, Mac)**: w panelu „Link dla klienta” jedna linia, co widzi klient — „aktualną wersję”, „zapisaną scenę 3D;
+  widoki po udanym przeliczeniu” albo „niezapisane zmiany — po zapisie”.
+- **Przeliczenie, które przepadło** (serwer bez przeliczenia w toku i bez błędu, a pliki nieaktualne — np. restart CRM przy
+  wdrożeniu): CRM i Mac zlecają je jeszcze raz (raz), zamiast uznać za udane. Mac zapisuje to w dzienniku
+  (`przeliczenie-ponowienie`).
+- Kod: `visualizationShare.server.ts` (`version`, `sharedVisualizationVersion`), `bridge/public/visualization-share/state/route.ts`,
+  `SharedVisualizationView.tsx` (`useNewerVersion`), `buildInBackground` (`visualizationsApi.ts`), `pollBuild`
+  (`VisualizationsStore.swift`), panele linku w `VisualizationEditor.tsx` i `VisualizationEditorView.swift`.

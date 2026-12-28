@@ -3213,6 +3213,7 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
     private func pollBuild(_ id: String) async throws -> [String: JSONValue] {
         _ = try await post("build", ["id": .string(id), "background": .bool(true)], timeout: 60)
         let deadline = Date().addingTimeInterval(15 * 60)
+        var restarted = false
         while true {
             try await Task.sleep(for: .seconds(3))
             if Date() > deadline {
@@ -3231,6 +3232,14 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
             guard let state = try? JSONDecoder().decode([String: JSONValue].self, from: data) else { continue }
             if state["running"]?.flag != true {
                 if let message = state["error"]?.text.nonEmpty { throw NativeFailure(status: 502, message: message, fieldErrors: [:]) }
+                // Przeliczenie zniknęło bez wyniku i bez błędu (u577 — np. restart serwera CRM przy wdrożeniu w trakcie): jeszcze
+                // raz, jeden raz (zapis w trakcie liczy to samo przeliczenie na serwerze, więc nieaktualne pliki po końcu = przepadło).
+                if state["upToDate"]?.flag != true, !restarted {
+                    restarted = true
+                    VisualizationLog.write("przeliczenie-ponowienie", ["id": id, "powod": "przeliczenie przepadło bez wyniku"])
+                    _ = try await post("build", ["id": .string(id), "background": .bool(true)], timeout: 60)
+                    continue
+                }
                 return state
             }
         }
