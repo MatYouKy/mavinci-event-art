@@ -1358,8 +1358,11 @@ export function stanchionMeshes(spec: StanchionSpec): MeyerMesh[] {
 
 // MARK: Telewizory (u460)
 
-/** Ustawienie telewizora: na stojaku na kółkach, na nóżkach (stół, scena, podest) albo na ścianie (uchwyt płaski). */
-export type TvMount = 'stand' | 'feet' | 'wall';
+/**
+ * Ustawienie telewizora: na stojaku na kółkach, na nóżkach (stół, scena, podest), na ścianie (uchwyt płaski) albo na kratownicy
+ * (u578: uchwyt zamontowany na telewizorze, półzłącza na dolnej rurze).
+ */
+export type TvMount = 'stand' | 'feet' | 'wall' | 'truss';
 /** Stojaki z magazynu: North Bayou AVA1500-60-1P (FIBER) i Neomounts PLASMA-M1950E. */
 export type TvStandKey = 'ava1500' | 'm1950e';
 
@@ -1421,7 +1424,23 @@ export const TV = {
   feet: { h: 0.07, d: 0.26, w: 0.07, plate: 0.012, neck: 0.03, inset: 0.18 },
   /** Kółko stojaka: promień, szerokość, widelec, odsunięcie od przodu / tyłu nogi [m]. */
   caster: { r: 0.0375, w: 0.024, fork: 0.04, inset: 0.045 },
-  colors: { frame: '#17181b', glass: '#0a0b0d', back: '#232428', stand: '#1d1e21', wheel: '#0f1012', foot: '#2b2c30' },
+  /** Pochył (u578): przód w dół +, w górę − [°] — na stojaku, ścianie i kratownicy (na nóżkach — bez pochyłu). */
+  tilt: { min: -10, max: 20 },
+  /** Zawias pochyłu (u578): klocek od płyty uchwytu do osi pochyłu — szerokość, wysokość [m]. */
+  hinge: { w: 0.03, h: 0.04 },
+  /**
+   * Uchwyt na kratownicę (u578) — zamontowany na telewizorze, bez karty w magazynie (typowe wymiary): dwa półzłącza 48–51 mm na
+   * rurze Ø50 (pierścień 6 mm grubości, szerokość 30 mm, korpus 30 mm w przód od osi rury, wysokość 35 mm), ramiona z płaskownika
+   * 40 × 8 mm od półzłączy do zawiasu w środku ekranu, szyny VESA (rozstaw 400 mm: Toshiba 65UA2063DG — VESA 400 × 200, Sony
+   * FW-85BZ40L — 400 × 400). Środek ekranu pod osią rury od 0 do 3 m, domyślnie wierzch telewizora 5 cm pod rurą (co 1 cm).
+   */
+  truss: {
+    coupler: { ring: 0.006, w: 0.03, front: 0.03, h: 0.035 },
+    arm: { w: 0.04, t: 0.008 },
+    rails: { h: 0.5, spacing: 0.4, w: 0.03, t: 0.012 },
+    drop: { min: 0, max: 3, gap: 0.05 },
+  },
+  colors: { frame: '#17181b', glass: '#0a0b0d', back: '#232428', stand: '#1d1e21', wheel: '#0f1012', foot: '#2b2c30', coupler: '#b9bcc2' },
 } as const;
 
 /**
@@ -1450,6 +1469,7 @@ export const TV_STANDS: Record<TvStandKey, TvStand> = {
 export const TV_STAND_KEYS: TvStandKey[] = ['ava1500', 'm1950e'];
 export const TV_MOUNTS: { value: TvMount; label: string }[] = [
   { value: 'stand', label: 'Na stojaku' }, { value: 'feet', label: 'Na nóżkach' }, { value: 'wall', label: 'Na ścianie' },
+  { value: 'truss', label: 'Na kratownicy' },
 ];
 
 /** Przekątna w nazwie albo modelu karty: „65"”, „85 cali”, „75''”, „55 in”. */
@@ -1510,8 +1530,16 @@ export interface TvBody {
   sw: number; sh: number; sy: number; dz: number; glassX: number;
   model: boolean;
 }
-/** Telewizor w elemencie: ustawienie, stojak, środek obudowy nad podstawą (`center`) i w przód od punktu elementu (`x`). */
-export interface TvSpec extends TvBody { mount: TvMount; stand: TvStandKey; center: number; x: number }
+/**
+ * Telewizor w elemencie: ustawienie, stojak, środek obudowy nad podstawą (`center`) i w przód od punktu elementu (`x`) — przed
+ * pochyleniem; pochył (u578, `tilt` [°], przód w dół +) obraca obudowę i szyny VESA wokół osi poprzecznej w (`px`, `pz`) — tył szyn
+ * (bez szyn — tył telewizora) na wysokości środka. Na kratownicy (u578) punkt elementu to spód rury, `drop` — środek ekranu pod
+ * osią rury (inne ustawienia — 0).
+ */
+export interface TvSpec extends TvBody {
+  mount: TvMount; stand: TvStandKey; center: number; x: number;
+  tilt: number; px: number; pz: number; drop: number;
+}
 
 const tvNumber = (value: unknown): number => (typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN);
 
@@ -1546,12 +1574,11 @@ export function tvBody(params: Record<string, unknown>, entry: TvCard | null, li
   };
 }
 
-export const tvMountOf = (params: Record<string, unknown>): TvMount => (params.mount === 'feet' || params.mount === 'wall' ? params.mount : 'stand');
+export const tvMountOf = (params: Record<string, unknown>): TvMount =>
+  (params.mount === 'feet' || params.mount === 'wall' || params.mount === 'truss' ? params.mount : 'stand');
 /** Stojak z parametru; bez niego — z przekątnej (do 65" North Bayou, większe — Neomounts). */
 export const tvStandOf = (params: Record<string, unknown>, inches: number): TvStandKey =>
   params.stand === 'ava1500' || params.stand === 'm1950e' ? params.stand : inches > TV_STANDS.ava1500.inches[1] ? 'm1950e' : 'ava1500';
-/** Przód kolumn stojaka do tyłu telewizora: kolumna, belka uchwytu, szyny VESA. */
-const tvStandFront = (S: TvStand) => S.pole.upper[1] / 2 + S.plate.t + S.rails.t;
 
 /**
  * Wysokość środka ekranu na stojaku (u467): dowolna — od najniżej opuszczonej belki uchwytu (wysuwane kolumny całe w dolnych,
@@ -1564,92 +1591,167 @@ export function tvStandShelf(S: TvStand, center: number, h: number): number | nu
   return top - S.shelf.t >= S.deck.z1 + 0.1 ? top : null;
 }
 
-/** Wysokość środka ekranu z parametru (na stojaku — od najniższej belki uchwytu do 5 m), bez parametru — 1,5 m. */
+/** Pochył z parametru (u578): przód w dół +, w zakresie `TV.tilt`; na nóżkach — bez pochyłu. */
+export function tvTiltOf(params: Record<string, unknown>, mount: TvMount): number {
+  const raw = tvNumber(params.tilt);
+  return mount === 'feet' || !Number.isFinite(raw) ? 0 : Math.min(TV.tilt.max, Math.max(TV.tilt.min, raw));
+}
+
+/** Domyślny środek ekranu pod osią rury kratownicy (u578): wierzch telewizora `TV.truss.drop.gap` pod rurą, co 1 cm. */
+export const tvTrussDrop = (h: number) => Math.round((TRUSS.chord + h / 2 + TV.truss.drop.gap) * 100) / 100;
+
+/**
+ * Płaszczyzna uchwytu (u578) w układzie elementu: przód płyty stojaka, płyty ściennej albo ramion uchwytu na kratownicę — za nią
+ * telewizor nie wchodzi, gdy jest pochylony; na nóżkach — tył telewizora.
+ */
+function tvFace(mount: TvMount, stand: TvStandKey): number {
+  if (mount === 'stand') return TV_STANDS[stand].pole.upper[1] / 2 + TV_STANDS[stand].plate.t;
+  if (mount === 'truss') return TRUSS.chord + TV.truss.coupler.front + TV.truss.arm.t;
+  return TV.wall;
+}
+
+/** Szyny VESA na tyle telewizora (stojak, kratownica): pół długości, rozstaw od osi (`s`), szerokość, grubość; `null` — bez szyn. */
+export function tvRails(spec: Pick<TvSpec, 'mount' | 'stand' | 'w' | 'h'>): { half: number; s: number; w: number; t: number } | null {
+  const r = spec.mount === 'stand' ? TV_STANDS[spec.stand].rails : spec.mount === 'truss' ? TV.truss.rails : null;
+  return r ? { half: Math.min(r.h, spec.h - 0.04) / 2, s: Math.min(r.spacing, spec.w - 0.1) / 2, w: r.w, t: r.t } : null;
+}
+
+/**
+ * Odsunięcie osi pochyłu od płyty uchwytu (u578): zawias na klocku, tak by pochylony telewizor (obudowa `h`) i szyny (`rails` —
+ * długość, `t` — grubość) nie weszły za płytę uchwytu.
+ */
+export function tvTiltShift(tilt: number, h: number, rails: number, t: number): number {
+  if (!tilt) return 0;
+  const a = (Math.abs(tilt) * Math.PI) / 180;
+  return Math.max(0, (rails / 2) * Math.sin(a), (h / 2) * Math.sin(a) - t * Math.cos(a));
+}
+
+/**
+ * Wysokość środka ekranu z parametru (na stojaku — od najniższej belki uchwytu do 5 m), bez parametru — 1,5 m; na kratownicy
+ * (u578) — środek ekranu `drop` pod osią rury (bez parametru — `tvTrussDrop`). Pochył (u578) — oś za szynami na wysokości środka.
+ */
 export function tvSpec(params: Record<string, unknown>, entry: TvCard | null, library: TvLibrary | null): TvSpec {
   const body = tvBody(params, entry, library);
   const mount = tvMountOf(params);
   const stand = tvStandOf(params, body.inches);
   const raw = tvNumber(params.height);
   const want = Number.isFinite(raw) ? raw : TV.height.default;
+  if (mount === 'feet') {
+    const center = TV.feet.h + body.h / 2;
+    return { ...body, mount, stand, center, x: 0, tilt: 0, px: -body.d / 2, pz: center, drop: 0 };
+  }
+  let center: number;
+  let drop = 0;
   if (mount === 'stand') {
-    const S = TV_STANDS[stand];
-    const [low, high] = tvStandRange(S);
-    return { ...body, mount, stand, center: Math.min(high, Math.max(low, want)), x: tvStandFront(S) + body.d / 2 };
+    const [low, high] = tvStandRange(TV_STANDS[stand]);
+    center = Math.min(high, Math.max(low, want));
+  } else if (mount === 'wall') {
+    center = Math.max(body.h / 2, Math.min(TV.height.max, Math.max(TV.height.min, want)));
+  } else {
+    const given = tvNumber(params.drop);
+    drop = Number.isFinite(given) ? Math.min(TV.truss.drop.max, Math.max(TV.truss.drop.min, given)) : tvTrussDrop(body.h);
+    center = TRUSS.chord - drop;
   }
-  if (mount === 'wall') {
-    return { ...body, mount, stand, center: Math.max(body.h / 2, Math.min(TV.height.max, Math.max(TV.height.min, want))), x: TV.wall + body.d / 2 };
-  }
-  return { ...body, mount, stand, center: TV.feet.h + body.h / 2, x: 0 };
+  const face = tvFace(mount, stand);
+  const rails = tvRails({ mount, stand, w: body.w, h: body.h });
+  const t = rails ? rails.t : 0;
+  const tilt = tvTiltOf(params, mount);
+  const shift = tvTiltShift(tilt, body.h, rails ? 2 * rails.half : 0, t);
+  return { ...body, mount, stand, center, x: face + shift + t + body.d / 2, tilt, px: face + shift, pz: center, drop };
 }
 
-/** Szyba w układzie elementu: czoło (w przód), od lewej do prawej widza (`y0` < `y1`), spód i wierzch nad podstawą elementu. */
+/** Punkt telewizora (x — w przód, z — w górę, układ elementu) po pochyleniu (u578): obrót wokół osi pochyłu (`px`, `pz`). */
+export function tvTilted(spec: Pick<TvSpec, 'tilt' | 'px' | 'pz'>, x: number, z: number): [number, number] {
+  if (!spec.tilt) return [x, z];
+  const a = (spec.tilt * Math.PI) / 180;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const dx = x - spec.px;
+  const dz = z - spec.pz;
+  return [spec.px + dx * c + dz * s, spec.pz - dx * s + dz * c];
+}
+
+/** Obudowa po pochyleniu (u578): zakres w przód (`x0`–`x1`) i w pionie (`z0`–`z1`) w układzie elementu. */
+export function tvBodyExtent(spec: TvSpec): { x0: number; x1: number; z0: number; z1: number } {
+  const out = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity };
+  for (const x of [spec.x - spec.d / 2, spec.x + spec.d / 2]) {
+    for (const z of [spec.center - spec.h / 2, spec.center + spec.h / 2]) {
+      const [tx, tz] = tvTilted(spec, x, z);
+      out.x0 = Math.min(out.x0, tx);
+      out.x1 = Math.max(out.x1, tx);
+      out.z0 = Math.min(out.z0, tz);
+      out.z1 = Math.max(out.z1, tz);
+    }
+  }
+  return out;
+}
+
+/** Szyba w układzie elementu (przed pochyleniem — `tvTilted`): czoło (w przód), od lewej do prawej widza (`y0` < `y1`), spód i wierzch nad podstawą elementu. */
 export const tvScreenRect = (spec: TvSpec) => ({
   x: spec.x + spec.glassX, y0: spec.sy - spec.sw / 2, y1: spec.sy + spec.sw / 2,
   z0: spec.center + spec.dz - spec.sh / 2, z1: spec.center + spec.dz + spec.sh / 2,
 });
 
-/** Obrys na rzucie w układzie elementu (x — w przód, y — w lewo): telewizor z podstawą stojaka, nóżkami albo uchwytem. */
+/**
+ * Obrys na rzucie w układzie elementu (x — w przód, y — w lewo): telewizor (pochylony — u578) z podstawą stojaka, nóżkami,
+ * uchwytem ściennym albo półzłączami na rurze kratownicy.
+ */
 export function tvFootprint(spec: TvSpec): { x0: number; x1: number; y0: number; y1: number } {
   const hw = spec.w / 2;
-  if (spec.mount === 'stand') {
-    const S = TV_STANDS[spec.stand];
-    const half = Math.max(hw, S.base.w / 2);
-    return { x0: Math.min(-S.base.d / 2, spec.x - spec.d / 2), x1: Math.max(S.base.d / 2, spec.x + spec.d / 2), y0: -half, y1: half };
-  }
   if (spec.mount === 'feet') {
     const half = Math.max(TV.feet.d, spec.d) / 2;
     return { x0: -half, x1: half, y0: -hw, y1: hw };
   }
-  return { x0: 0, x1: spec.x + spec.d / 2, y0: -hw, y1: hw };
+  const body = tvBodyExtent(spec);
+  if (spec.mount === 'stand') {
+    const S = TV_STANDS[spec.stand];
+    const half = Math.max(hw, S.base.w / 2);
+    return { x0: Math.min(-S.base.d / 2, body.x0), x1: Math.max(S.base.d / 2, body.x1), y0: -half, y1: half };
+  }
+  if (spec.mount === 'truss') {
+    const C = TV.truss.coupler;
+    const half = Math.max(hw, (tvRails(spec)?.s ?? 0) + C.w / 2);
+    return { x0: -(TRUSS.chord + C.ring), x1: body.x1, y0: -half, y1: half };
+  }
+  return { x0: 0, x1: body.x1, y0: -hw, y1: hw };
 }
 
-/** Wierzch telewizora (albo kolumn stojaka) nad podstawą elementu [m]. */
-export const tvTop = (spec: TvSpec) =>
-  Math.max(spec.center + spec.h / 2, spec.mount === 'stand' ? spec.center + TV_STANDS[spec.stand].plate.h / 2 : 0);
+/** Wierzch telewizora (pochylonego — u578), kolumn stojaka albo półzłączy na rurze kratownicy nad podstawą elementu [m]. */
+export function tvTop(spec: TvSpec): number {
+  const body = tvBodyExtent(spec).z1;
+  if (spec.mount === 'stand') return Math.max(body, spec.center + TV_STANDS[spec.stand].plate.h / 2);
+  if (spec.mount === 'truss') return Math.max(body, 2 * TRUSS.chord + TV.truss.coupler.ring);
+  return Math.max(body, 0);
+}
 
 /**
  * Siatki telewizora (u460) w układzie elementu (podstawa na z = 0): obudowa z ramką, szyba i obudowa elektroniki (bez gotowego
- * modelu — ten dokłada edytor i wizualizator w środku obudowy `x`, `center`), potem stojak (nogi z kółkami, belka, kolumny,
- * półka, belka uchwytu, szyny VESA), nóżki albo uchwyt ścienny. Pierwsza część — ramka (bez modelu) albo stojak.
+ * modelu — ten dokłada edytor i wizualizator w środku obudowy `x`, `center`, pochylony o `tilt` wokół osi pochyłu), stojak (nogi
+ * z kółkami, belka, kolumny, półka, belka uchwytu, szyny VESA), nóżki, uchwyt ścienny albo uchwyt na kratownicę (u578: półzłącza
+ * na rurze, ramiona, szyny VESA). Pochył (u578): obudowa i szyny obrócone wokół osi pochyłu, zawias na klocku od płyty uchwytu.
+ * Pierwsza część — ramka (bez modelu) albo uchwyt.
  */
 export function tvMeshes(spec: TvSpec): MeyerMesh[] {
   const k = (v: number) => Math.round(v * 1e6);
   const id = `tv:${spec.model ? 1 : 0}:${k(spec.w)}:${k(spec.h)}:${k(spec.d)}:${k(spec.sw)}:${k(spec.sh)}:${k(spec.sy)}:${k(spec.dz)}`
-    + `:${spec.mount}:${spec.mount === 'stand' ? spec.stand : ''}:${k(spec.center)}:${k(spec.x)}`;
+    + `:${spec.mount}:${spec.mount === 'stand' ? spec.stand : ''}:${k(spec.center)}:${k(spec.x)}:${k(spec.tilt)}:${k(spec.px)}`;
   return cached(id, () => {
     const T = TV;
     const parts = new Pieces(`prop:${id}`);
     const X = spec.x;
     const Z = spec.center;
-    if (!spec.model) {
-      const frame = parts.of(T.colors.frame);
-      const glass = parts.of(T.colors.glass);
-      const back = parts.of(T.colors.back);
-      const hw = spec.w / 2;
-      const xf = X + spec.d / 2;
-      const tp = Math.min(spec.d, T.panel);
-      const xg = xf - T.recess;
-      const xb = xg - T.glass;
-      const zb = Z - spec.h / 2;
-      const zt = Z + spec.h / 2;
-      const ys0 = spec.sy - spec.sw / 2;
-      const ys1 = spec.sy + spec.sw / 2;
-      const zs0 = Z + spec.dz - spec.sh / 2;
-      const zs1 = Z + spec.dz + spec.sh / 2;
-      // Płyta panelu za szybą, ramka wokół szyby (od szyby do czoła), szyba 2 mm za czołem ramki.
-      frame.box(xf - tp, xb, -hw, hw, zb, zt);
-      frame.box(xb, xf, -hw, hw, zs1, zt);
-      frame.box(xb, xf, -hw, hw, zb, zs0);
-      frame.box(xb, xf, -hw, ys0, zs0, zs1);
-      frame.box(xb, xf, ys1, hw, zs0, zs1);
-      glass.box(xb, xg, ys0, ys1, zs0, zs1);
-      // Obudowa elektroniki z tyłu (dolne dwie trzecie, środek szerokości).
-      if (spec.d - tp > 0.002) {
-        const bw = (T.housing.w * spec.w) / 2;
-        back.box(X - spec.d / 2, xf - tp, -bw, bw, zb + T.housing.z0 * spec.h, zb + T.housing.z1 * spec.h);
-      }
-    }
+    // Kolejność części jak dotąd (obudowa, potem uchwyt); najpierw to, co się nie pochyla (stojak, płyty, ramiona, zawiasy), potem
+    // obudowa i szyny VESA — obrócone razem wokół osi pochyłu.
+    const frame = spec.model ? null : parts.of(T.colors.frame);
+    const glass = spec.model ? null : parts.of(T.colors.glass);
+    const back = spec.model ? null : parts.of(T.colors.back);
     const metal = parts.of(T.colors.stand, 'mount');
+    const rails = tvRails(spec);
+    // Zawias pochyłu: klocki od płyty uchwytu do osi pochyłu (w osi szyn; uchwyt ścienny — przy brzegach płyty).
+    const hinge = (face: number, s: number) => {
+      if (spec.px - face < 1e-6) return;
+      for (const sy of [-1, 1]) metal.box(face, spec.px, sy * s - T.hinge.w / 2, sy * s + T.hinge.w / 2, Z - T.hinge.h / 2, Z + T.hinge.h / 2);
+    };
     if (spec.mount === 'stand') {
       const S = TV_STANDS[spec.stand];
       const C = T.caster;
@@ -1678,14 +1780,10 @@ export function tvMeshes(spec: TvSpec): MeyerMesh[] {
       // Półka pod telewizorem (u467: przy nisko opuszczonym telewizorze niżej, bez miejsca — bez półki).
       const shelf = tvStandShelf(S, Z, spec.h);
       if (shelf !== null) metal.box(S.shelf.x0, S.shelf.x0 + S.shelf.d, -S.shelf.w / 2, S.shelf.w / 2, shelf - S.shelf.t, shelf);
-      // Belka uchwytu na kolumnach i szyny VESA do telewizora (nie dłuższe niż telewizor).
+      // Belka uchwytu na kolumnach (szyny VESA do telewizora — z obudową, nie dłuższe niż telewizor).
       const xp = S.pole.upper[1] / 2;
       metal.box(xp, xp + S.plate.t, -S.plate.w / 2, S.plate.w / 2, Z - S.plate.h / 2, Z + S.plate.h / 2);
-      const rh = Math.min(S.rails.h, spec.h - 0.04) / 2;
-      const rs = Math.min(S.rails.spacing, spec.w - 0.1) / 2;
-      for (const sy of [-1, 1]) {
-        metal.box(xp + S.plate.t, xp + S.plate.t + S.rails.t, sy * rs - S.rails.w / 2, sy * rs + S.rails.w / 2, Z - rh, Z + rh);
-      }
+      if (rails) hinge(xp + S.plate.t, rails.s);
     } else if (spec.mount === 'feet') {
       // Dwie nóżki: stopka na podłożu i łącznik do spodu telewizora.
       const F = T.feet;
@@ -1695,12 +1793,61 @@ export function tvMeshes(spec: TvSpec): MeyerMesh[] {
         foot.box(X - F.d / 2, X + F.d / 2, sy * yf - F.w / 2, sy * yf + F.w / 2, 0, F.plate);
         foot.box(X - F.neck / 2, X + F.neck / 2, sy * yf - F.neck / 2, sy * yf + F.neck / 2, F.plate, F.h + 0.02);
       }
+    } else if (spec.mount === 'truss' && rails) {
+      // Uchwyt na kratownicę (u578): półzłącza na rurze (oś rury w x = 0, z = promień rury nad punktem elementu — spodem rury),
+      // korpus półzłącza w przód, ramiona z płaskownika od półzłączy do zawiasu na wysokości środka ekranu.
+      const U = T.truss;
+      const C = U.coupler;
+      const R = TRUSS.chord;
+      const clamp = parts.of(T.colors.coupler, 'mount');
+      const xa = R + C.front;
+      for (const sy of [-1, 1]) {
+        const y = sy * rails.s;
+        clamp.frustum([0, y - C.w / 2, R], [0, y + C.w / 2, R], R + C.ring, R + C.ring, 16, true);
+        clamp.box(R, xa, y - C.w / 2, y + C.w / 2, R - C.h / 2, R + C.h / 2);
+        metal.box(xa, xa + U.arm.t, y - U.arm.w / 2, y + U.arm.w / 2, Math.min(Z - T.hinge.h / 2, R - C.h / 2), Math.max(Z + T.hinge.h / 2, R + C.h / 2));
+      }
+      hinge(xa + U.arm.t, rails.s);
     } else {
       // Uchwyt ścienny płaski: płyta od ściany do tyłu telewizora.
       const bw = Math.min(T.bracket.w, 0.5 * spec.w) / 2;
       const bh = Math.min(T.bracket.h, 0.5 * spec.h) / 2;
       metal.box(0, T.wall, -bw, bw, Z - bh, Z + bh);
+      hinge(T.wall, bw - T.hinge.w / 2);
     }
+    const mark = parts.mark();
+    if (frame && glass && back) {
+      const hw = spec.w / 2;
+      const xf = X + spec.d / 2;
+      const tp = Math.min(spec.d, T.panel);
+      const xg = xf - T.recess;
+      const xb = xg - T.glass;
+      const zb = Z - spec.h / 2;
+      const zt = Z + spec.h / 2;
+      const ys0 = spec.sy - spec.sw / 2;
+      const ys1 = spec.sy + spec.sw / 2;
+      const zs0 = Z + spec.dz - spec.sh / 2;
+      const zs1 = Z + spec.dz + spec.sh / 2;
+      // Płyta panelu za szybą, ramka wokół szyby (od szyby do czoła), szyba 2 mm za czołem ramki.
+      frame.box(xf - tp, xb, -hw, hw, zb, zt);
+      frame.box(xb, xf, -hw, hw, zs1, zt);
+      frame.box(xb, xf, -hw, hw, zb, zs0);
+      frame.box(xb, xf, -hw, ys0, zs0, zs1);
+      frame.box(xb, xf, ys1, hw, zs0, zs1);
+      glass.box(xb, xg, ys0, ys1, zs0, zs1);
+      // Obudowa elektroniki z tyłu (dolne dwie trzecie, środek szerokości).
+      if (spec.d - tp > 0.002) {
+        const bw = (T.housing.w * spec.w) / 2;
+        back.box(X - spec.d / 2, xf - tp, -bw, bw, zb + T.housing.z0 * spec.h, zb + T.housing.z1 * spec.h);
+      }
+    }
+    // Szyny VESA na tyle telewizora (nie dłuższe niż telewizor), od osi pochyłu.
+    if (rails) {
+      for (const sy of [-1, 1]) {
+        metal.box(spec.px, spec.px + rails.t, sy * rails.s - rails.w / 2, sy * rails.s + rails.w / 2, Z - rails.half, Z + rails.half);
+      }
+    }
+    parts.rotateSince(mark, [spec.px, 0, spec.pz], [0, 1, 0], (spec.tilt * Math.PI) / 180);
     return parts.done();
   });
 }

@@ -2549,11 +2549,12 @@ struct SceneTower: Equatable {
         return out
     }
 
-    /// Przesunięcie kotwiczące przy szybkim łączeniu.
+    /// Przesunięcie kotwiczące przy szybkim łączeniu; `rotation` (u578, telewizor na kratownicy) — nowy kierunek elementu `id`.
     struct Anchor: Equatable {
         let id: String
         let dx: Double, dy: Double, dz: Double
         let text: String
+        var rotation: Double? = nil
     }
 
     static func metres(_ value: Double) -> String {
@@ -2579,6 +2580,29 @@ struct SceneTower: Equatable {
         }
         for (truss, other) in [(a, b), (b, a)] {
             guard truss.kind == .truss, other.kind != .truss else { continue }
+            // Telewizor na kratownicy (u578, jak `linkAnchor` w CRM): półzłącza uchwytu na dolnej rurze kratownicy poziomej po stronie,
+            // w którą patrzy ekran (kierunek — prostopadle do kratownicy, szerokość wzdłuż rury), w obrębie odcinków.
+            if other.kind == .tv {
+                let spec = SceneStructures.Tv.of(other, entry(other))
+                guard spec.mount == .truss, corner(truss) == nil, !isTower(truss) else { return nil }
+                let size = entry(truss)?.size ?? SceneGeometry.defaultSize
+                let r = truss.rotation * .pi / 180
+                let c = cos(r), s = sin(r)
+                let facing: Double = cos((other.rotation - truss.rotation) * .pi / 180) >= 0 ? 1 : -1
+                let half = SceneTower.lineLength(truss.params, cardLength: size.d) / 2
+                let reach = Swift.max(0, half - (SceneStructures.Tv.rails(spec)?.s ?? 0) - SceneStructures.Tv.couplerW / 2)
+                let along = Swift.max(-reach, Swift.min(reach, -(other.x - truss.x) * s + (other.y - truss.y) * c))
+                let across = facing * (size.w / 2 - SceneStructures.chord)
+                let z = truss.z - size.w / 2
+                let rotation = SceneGeometry.normalize(truss.rotation + (facing > 0 ? 0 : 180))
+                let dx = ((truss.x + across * c - along * s - other.x) * 1000).rounded() / 1000
+                let dy = ((truss.y + across * s + along * c - other.y) * 1000).rounded() / 1000
+                let dz = ((z - other.z) * 1000).rounded() / 1000
+                let turn = SceneGeometry.normalize(rotation - other.rotation) != 0
+                guard dx != 0 || dy != 0 || dz != 0 || turn else { return nil }
+                return Anchor(id: other.id, dx: dx, dy: dy, dz: dz, text: "na uchwycie na kratownicy (rura na \(metres(z)))",
+                              rotation: turn ? rotation : nil)
+            }
             let mount: String?
             switch other.kind {
             case .fixture:
@@ -3716,20 +3740,21 @@ extension SceneGeometry {
             // Ekran zwijany z sufitu (u475): kaseta (maskownica) na suficie na wysokości elementu, płótno w dół.
             parts(SceneRollScreen.meshes(SceneRollScreen.of(item), mount: item.z), 0, 0, item.z)
         case .tv:
-            // Telewizor (u460): obudowa z ramką i szybą (Sony — gotowy model z pliku producenta) na stojaku, nóżkach albo uchwycie
-            // ściennym; pierwsza część — obudowa.
+            // Telewizor (u460): obudowa z ramką i szybą (Sony — gotowy model z pliku producenta) na stojaku, nóżkach, uchwycie
+            // ściennym albo na kratownicy (u578), pochylona o `tilt` wokół osi pochyłu; pierwsza część — obudowa.
             let spec = SceneStructures.Tv.of(item, entry)
             let library: [MeyerMesh] = spec.model ? SceneLibrary.model(entry, kind: .prop).map { SceneLibrary.meshes($0) } ?? [] : []
+            let body = SceneStructures.Tv.tilted(spec, spec.x, spec.center)
             if !library.isEmpty {
-                let center = SIMD3(item.x + spec.x * c, item.y + spec.x * s, item.z + spec.center)
+                let center = SIMD3(item.x + body.x * c, item.y + body.x * s, item.z + body.z)
                 for (index, mesh) in library.enumerated() {
                     out.append(SceneSolid(shape: .box, x: center.x, y: center.y, z: center.z, forward: spec.d, lateral: spec.w, height: spec.h,
-                                          yaw: item.rotation, pitch: 0, color: mesh.color, opacity: 1, meshKey: mesh.key, origin: center,
+                                          yaw: item.rotation, pitch: spec.tilt, color: mesh.color, opacity: 1, meshKey: mesh.key, origin: center,
                                           detail: index > 0))
                 }
             } else if spec.model {
                 // Bez pliku modelu (kompilacja bez zasobów) — obudowa jako prostopadłościan.
-                add(.box, spec.x, 0, item.z + spec.center, spec.d, spec.w, spec.h, NSColor(hex: SceneStructures.Tv.frameColor))
+                add(.box, body.x, 0, item.z + body.z, spec.d, spec.w, spec.h, NSColor(hex: SceneStructures.Tv.frameColor), pitch: spec.tilt)
             }
             parts(SceneStructures.tv(spec), 0, 0, item.z, attached: spec.model)
         case .composition:
@@ -3842,9 +3867,10 @@ extension SceneGeometry {
     }
 
     /// Front elementu z grafiką (u398, jak `itemScreen` w `visualizationSolids.ts`): przednia ściana pierwszej bryły, `gap` m przed nią.
-    /// Środek frontu (układ rzutu, z — wysokość), kierunek przodu [°], szerokość i wysokość; `nil` — element bez frontu na grafikę.
+    /// Środek frontu (układ rzutu, z — wysokość), kierunek przodu [°], pochylenie przodu w dół [°] (telewizor, u578), szerokość
+    /// i wysokość; `nil` — element bez frontu na grafikę.
     static func screen(_ item: SceneItem, _ entry: SceneCatalogEntry?, gap: Double = 0.003)
-        -> (center: SIMD3<Double>, yaw: Double, width: Double, height: Double)? {
+        -> (center: SIMD3<Double>, yaw: Double, pitch: Double, width: Double, height: Double)? {
         guard SceneGraphics.canHave(item) else { return nil }
         // Ekran zwijany z sufitu (u475): grafika na białej powierzchni obrazu; zwinięty — bez grafiki.
         if item.kind == .projection_screen {
@@ -3854,17 +3880,18 @@ extension SceneGeometry {
             let ly: Double = (r.y0 + r.y1) / 2
             let x: Double = item.x + fx * cos(a) - ly * sin(a)
             let y: Double = item.y + fx * sin(a) + ly * cos(a)
-            return (SIMD3(x, y, item.z + (r.z0 + r.z1) / 2), item.rotation, r.y1 - r.y0, r.z1 - r.z0)
+            return (SIMD3(x, y, item.z + (r.z0 + r.z1) / 2), item.rotation, 0, r.y1 - r.y0, r.z1 - r.z0)
         }
-        // Telewizor (u460): grafika na szybie (w ramce).
+        // Telewizor (u460): grafika na szybie (w ramce), pochylona razem z telewizorem (u578).
         if item.kind == .tv {
-            let r = SceneStructures.Tv.screenRect(SceneStructures.Tv.of(item, entry))
+            let spec = SceneStructures.Tv.of(item, entry)
+            let r = SceneStructures.Tv.screenRect(spec)
             let a = item.rotation * .pi / 180
-            let fx: Double = r.x + gap
+            let mid = SceneStructures.Tv.tilted(spec, r.x + gap, (r.z0 + r.z1) / 2)
             let ly: Double = (r.y0 + r.y1) / 2
-            let x: Double = item.x + fx * cos(a) - ly * sin(a)
-            let y: Double = item.y + fx * sin(a) + ly * cos(a)
-            return (SIMD3(x, y, item.z + (r.z0 + r.z1) / 2), item.rotation, r.y1 - r.y0, r.z1 - r.z0)
+            let x: Double = item.x + mid.x * cos(a) - ly * sin(a)
+            let y: Double = item.y + mid.x * sin(a) + ly * cos(a)
+            return (SIMD3(x, y, item.z + mid.z), item.rotation, spec.tilt, r.y1 - r.y0, r.z1 - r.z0)
         }
         guard let solid = solids(item, entry).first, solid.shape == .box else { return nil }
         let t = solid.yaw * .pi / 180
@@ -3877,10 +3904,10 @@ extension SceneGeometry {
             let ly: Double = (glass.y0 + glass.y1) / 2
             let x: Double = solid.x + fx * cos(t) - ly * sin(t)
             let y: Double = solid.y + fx * sin(t) + ly * cos(t)
-            return (SIMD3(x, y, solid.z + (glass.z0 + glass.z1) / 2), solid.yaw, glass.y1 - glass.y0, glass.z1 - glass.z0)
+            return (SIMD3(x, y, solid.z + (glass.z0 + glass.z1) / 2), solid.yaw, 0, glass.y1 - glass.y0, glass.z1 - glass.z0)
         }
         let reach = solid.forward / 2 + gap
-        return (SIMD3(solid.x + cos(t) * reach, solid.y + sin(t) * reach, solid.z), solid.yaw, solid.lateral, solid.height)
+        return (SIMD3(solid.x + cos(t) * reach, solid.y + sin(t) * reach, solid.z), solid.yaw, 0, solid.lateral, solid.height)
     }
 }
 

@@ -711,7 +711,8 @@ def _picture_front(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) -
 
 
 def _tv_spec(item: Item, entry) -> dict:
-    """Telewizor z parametrów CRM (u460): przekątna (z karty albo spoza magazynu), ustawienie, stojak, wysokość środka ekranu."""
+    """Telewizor z parametrów CRM (u460): przekątna (z karty albo spoza magazynu), ustawienie, stojak, wysokość środka ekranu;
+    u578 — na kratownicy środek ekranu pod osią rury (``drop``) i pochył (``tilt``, przód w dół +)."""
     p = item.params
     T = structures.TV
     inches = _num(p.get("diagonal", 65.0), "diagonal")
@@ -720,10 +721,19 @@ def _tv_spec(item: Item, entry) -> dict:
     height = _num(p.get("height", 1.5), "height")
     if not T["height"][0] <= height <= T["height"][1]:
         raise ValueError(f"{item.name}: wysokość środka ekranu od {T['height'][0]:g} do {T['height'][1]:g} m.")
+    tilt = _num(p.get("tilt", 0.0), "tilt")
+    if not T["tilt"][0] <= tilt <= T["tilt"][1]:
+        raise ValueError(f"{item.name}: pochył od {T['tilt'][0]:g}° (w górę) do {T['tilt'][1]:g}° (w dół).")
+    drop = None
+    if p.get("drop") is not None:
+        D = T["truss"]["drop"]
+        drop = _num(p["drop"], "drop")
+        if not D["min"] <= drop <= D["max"]:
+            raise ValueError(f"{item.name}: środek ekranu pod rurą kratownicy od {D['min']:g} do {D['max']:g} m.")
     stand = p.get("stand", "m1950e" if inches > structures.TV_STANDS["ava1500"]["inches"][1] else "ava1500")
     try:
         return structures.tv_spec(inches, entry.size_m if entry else None, structures.library_model(entry, "prop"),
-                                  p.get("mount", "stand"), stand, height)
+                                  p.get("mount", "stand"), stand, height, tilt, drop)
     except ValueError as exc:
         raise ValueError(f"{item.name}: {exc}") from exc
 
@@ -768,7 +778,9 @@ def _picture_part(scene: Scene, item: Item, geo: Geometry, parts: list[Part]) ->
         if note not in scene.notes:
             scene.notes.append(note)
         return None
-    return Part(name=f"Grafika — {item.name}"[:120], matrix=item.matrix(), geom_key=key, mvr_class="SceneObject",
+    # Telewizor pochylony (u578): grafika na szybie pochyla się razem z nim.
+    matrix = item.matrix() @ structures.tv_tilt_matrix(_tv_spec(item, scene.entry(item))) if item.kind == "tv" else item.matrix()
+    return Part(name=f"Grafika — {item.name}"[:120], matrix=matrix, geom_key=key, mvr_class="SceneObject",
                 color=COLORS["led"], item=item, layer=item.layer, catalog=None, outline="none")
 
 
@@ -1291,22 +1303,26 @@ def _expand_item(scene: Scene, item: Item, geo: Geometry) -> list[Part]:
         return out
     if item.kind == "tv":
         # Telewizor (u460, structures.py): obudowa z karty (korpus) albo z przekątnej, Sony FW-85BZ40L — gotowy model z pliku
-        # producenta (bez pliku — obudowa z wymiarów modelu); osobno stojak, nóżki albo uchwyt ścienny.
+        # producenta (bez pliku — obudowa z wymiarów modelu); osobno stojak, nóżki, uchwyt ścienny albo uchwyt na kratownicę (u578).
+        # Pochył (u578): obudowa (gotowy model — macierzą) i szyny VESA wokół osi pochyłu.
         spec = _tv_spec(item, entry)
         library = structures.library_model(entry, "prop") if spec["model"] else None
         model_mesh = structures.library_mesh(library) if library else None
-        X, Z = spec["x"], spec["center"]
+        X, Z, A, PX = spec["x"], spec["center"], spec["tilt"], spec["px"]
         if model_mesh is not None:
             key = geo.register(_key("lib-tv", library, X, Z), lambda: model_mesh.copy().apply_translation((X, 0.0, Z)))
+            body_matrix = structures.tv_tilt_matrix(spec)
         else:
-            body = _key("tv", spec["inches"], spec["w"], spec["h"], spec["d"], spec["sw"], spec["sh"], spec["sy"], spec["dz"], X, Z)
+            body = _key("tv", spec["inches"], spec["w"], spec["h"], spec["d"], spec["sw"], spec["sh"], spec["sy"], spec["dz"], X, Z, A, PX)
             key = geo.register(body, lambda: structures.tv_body_mesh(spec))
-        part(entry.label() if entry else item.name, np.eye(4), key, color=COLORS["tv"])
+            body_matrix = np.eye(4)
+        part(entry.label() if entry else item.name, body_matrix, key, color=COLORS["tv"])
         mount, stand = spec["mount"], spec["stand"]
-        mkey = geo.register(_key("tv-mount", mount, stand if mount == "stand" else "", spec["inches"], spec["w"], spec["h"], X, Z),
+        mkey = geo.register(_key("tv-mount", mount, stand if mount == "stand" else "", spec["inches"], spec["w"], spec["h"], X, Z, A, PX),
                             lambda: structures.tv_mount_mesh(spec))
         mname = (f"Stojak {structures.TV_STANDS[stand]['label']}" if mount == "stand"
-                 else "Nóżki telewizora" if mount == "feet" else "Uchwyt ścienny telewizora")
+                 else "Nóżki telewizora" if mount == "feet" else "Uchwyt telewizora na kratownicę" if mount == "truss"
+                 else "Uchwyt ścienny telewizora")
         part(mname, np.eye(4), mkey, color=COLORS["tv_stand"], catalog=None)
         return out
     if item.kind == "dj_booth":

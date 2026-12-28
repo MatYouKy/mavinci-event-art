@@ -123,8 +123,8 @@ import {
   GRAVITY, GRAVITY_PLATE_TOP, GRAVITY_RANGE, MIRROR_BALL, STANCHION_POSTS, STANCHION_ROPES, TRUSS_BASES, TRUSS_PLATES, TRUSS_SEGMENTS, gravityPole,
   STAND_POLES, STAND_POLE_KINDS, STAND_SOCKETS, type StandPole, barUprightHeight, fixtureKind, fixtureMount, MATRIX_WALL, matrixWallOf,
   isMirrorBallCard, isStanchionCard, mirrorBallChainOf, mirrorBallHeight, stanchionOf, towerSegmentKey,
-  type TrussBase, TV, TV_MOUNTS, TV_STANDS, TV_STAND_KEYS, isTvCard, isTvStandCard, tvCardInches, tvStandModel, tvStandRange, type TvMount,
-  type TvStandKey, djBoothLook,
+  type TrussBase, TRUSS, TV, TV_MOUNTS, TV_STANDS, TV_STAND_KEYS, isTvCard, isTvStandCard, tvCardInches, tvMountOf, tvStandModel, tvStandRange,
+  type TvMount, type TvStandKey, djBoothLook,
 } from '@/lib/CRM/visualizations/visualizationStructures';
 import type { DecorData } from './DecorLibrary';
 import VisualizationHint from './VisualizationHint';
@@ -1036,7 +1036,9 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
     if (anchor && !lockedAmong(movedIds).length) {
       const moved = new Set(movedIds);
       const r3 = (v: number) => Math.round(v * 1000) / 1000;
-      linked = linked.map((i) => (moved.has(i.id) ? { ...i, x: r3(i.x + anchor.dx), y: r3(i.y + anchor.dy), z: r3(i.z + anchor.dz) } : i));
+      // Telewizor na kratownicy (u578) obraca się ekranem od kratownicy (szerokość wzdłuż rury).
+      const turn = (i: SceneItem) => (i.id === anchor.id && anchor.rotation !== undefined ? { rotation: anchor.rotation } : {});
+      linked = linked.map((i) => (moved.has(i.id) ? { ...i, x: r3(i.x + anchor.dx), y: r3(i.y + anchor.dy), z: r3(i.z + anchor.dz), ...turn(i) } : i));
       movedName = linked.find((i) => i.id === anchor.id)?.name ?? '';
     }
     apply(linked);
@@ -2239,6 +2241,7 @@ export default function VisualizationEditor({ id, onBack }: { id: string; onBack
         onLock={canEdit ? (locked) => setLocked(ids, locked) : null}
         cabinetFocus={cabinetFocus?.id === item.id ? cabinetFocus : null} support={standSupport(item, items)}
         rider={riderFor(item)} stairs={stairsFor(item)} stageFront={stageFrontFor(item)}
+        tvFloor={item.kind === 'tv' ? surfaceTop(item.x, item.y, items, item.id) : 0}
         owned={(equipmentId) => allCatalog[equipmentId]?.catalog.quantity_owned ?? null}
         onEditDecor={decor ? () => setComposer({ itemId: item.id }) : null}
         onDecorTables={item.decor ? () => placeOnTables(item.decor!, item.name, typeof item.params.library === 'string' ? item.params.library : null) : null}
@@ -3168,8 +3171,10 @@ function ItemPanel({
   item, entry, canEdit, ceiling, onChange, onRemove, onDuplicate, onEquipment, axis, onMirror, standing, passage, passageStatus, group,
   owned, onEditDecor, onDecorTables, reference, onReferenceDistance, graphic, tableWare, towerParts, nameOf, onWare, onDressTables, onFitFloor, surface, dmx,
   lightFields, cabinetFocus, support, rider, stairs, stageFront, tvStands, attractionCards, onLock, onLive, standCards, stand, starCards, onStarCards,
-  gearCards, onGearCards,
+  gearCards, onGearCards, tvFloor,
 }: {
+  /** Podłoże pod telewizorem (u578, `surfaceTop`): tu staje telewizor zdjęty z kratownicy. */
+  tvFloor: number;
   /** Karty spadającej gwiazdy z magazynu (u558); `null` — jeszcze nie wczytane (`onStarCards` — wczytaj). */
   starCards: FallingStarCards | null;
   onStarCards: () => Promise<FallingStarCards>;
@@ -3309,6 +3314,7 @@ function ItemPanel({
             : item.kind === 'mirror_ball' ? 'Wysokość zawieszenia'
             : item.kind === 'banner' ? 'Górna krawędź'
             : item.kind === 'projection_screen' ? 'Montaż (sufit)'
+            : item.kind === 'tv' && tvMountOf(item.params) === 'truss' ? 'Spód rury kratownicy'
             : item.kind === 'fixture' && item.params.mount === 'stand' && fixtureKind(item.params.type) === 'bar' ? 'Wysokość wierzchu belki'
             : 'Wysokość podstawy',
             item.z, (v) => onChange({ z: v }), 0.05, 'm', true)}
@@ -3356,7 +3362,9 @@ function ItemPanel({
       {item.kind === 'truss' && <TrussPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onLive={onLive} parts={towerParts} />}
       {item.kind === 'mirror_ball' && <MirrorBallPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
       {item.kind === 'stanchion' && <StanchionPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
-      {item.kind === 'tv' && <TvPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} stands={tvStands} />}
+      {item.kind === 'tv' && (
+        <TvPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} stands={tvStands} floor={tvFloor} />
+      )}
       {item.kind === 'furniture' && <FurniturePanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} />}
       {item.kind === 'attraction' && (
         <AttractionPanel item={item} entry={entry} canEdit={canEdit} onChange={onChange} onEquipment={onEquipment} cards={attractionCards} />
@@ -5768,12 +5776,15 @@ function BannerPanel({ item, cards, support, canEdit, onChange }: {
 const plNumber = (value: number, digits = 1) => (Math.round(value * 10 ** digits) / 10 ** digits).toLocaleString('pl-PL');
 
 /**
- * Telewizor (u460): karta z magazynu albo spoza magazynu (przekątna), ustawienie (stojak, nóżki, ściana), stojak z magazynu
- * (North Bayou AVA1500-60-1P albo Neomounts PLASMA-M1950E — liczony do listy sprzętu) i wysokość środka ekranu.
+ * Telewizor (u460): karta z magazynu albo spoza magazynu (przekątna), ustawienie (stojak, nóżki, ściana, od u578 kratownica), stojak
+ * z magazynu (North Bayou AVA1500-60-1P albo Neomounts PLASMA-M1950E — liczony do listy sprzętu), wysokość środka ekranu (na
+ * kratownicy — pod rurą) i pochył (u578).
  */
-function TvPanel({ item, entry, canEdit, onChange, onEquipment, stands }: {
+function TvPanel({ item, entry, canEdit, onChange, onEquipment, stands, floor }: {
   item: SceneItem; entry: SceneCatalogItem | null; canEdit: boolean; onChange: (patch: Partial<SceneItem>) => void; onEquipment: () => void;
   stands: TvStandCards | null;
+  /** Podłoże pod telewizorem (`surfaceTop`) — tu staje zdjęty z kratownicy. */
+  floor: number;
 }) {
   const spec = tvOf(item, entry?.catalog ?? null);
   const own = entry ? tvCardInches(entry.catalog, tvLibrary(entry.catalog)) : null;
@@ -5795,7 +5806,21 @@ function TvPanel({ item, entry, canEdit, onChange, onEquipment, stands }: {
     // Nazwa nadana z przekątnej („Telewizor 65"”) idzie za przekątną; własna nazwa zostaje.
     set({ diagonal: inches }, item.name === tvName(spec.inches) ? tvName(inches) : undefined);
   };
-  const setMount = (mount: TvMount) => set({ mount, ...(mount === 'stand' && !tvStandCard({ kind: 'tv', params: { ...item.params, mount } }) && card ? { stand_id: card.equipmentId } : {}) });
+  // Środek ekranu nad podłogą sali — przy przejściu na kratownicę i z niej zostaje na tej samej wysokości (u578): uchwyt wyżej
+  // o środek ekranu pod rurą, telewizor zdjęty z kratownicy staje na podłożu pod nim.
+  const screenAt = item.z + spec.center;
+  const setMount = (mount: TvMount) => {
+    const params: Record<string, SceneParamValue> = { ...item.params, mount };
+    if (mount === 'stand' && !tvStandCard({ kind: 'tv', params }) && card) params.stand_id = card.equipmentId;
+    let z: number | null = null;
+    if (mount === 'truss' && spec.mount !== 'truss') {
+      z = screenAt + tvOf({ params }, entry?.catalog ?? null).drop - TRUSS.chord;
+    } else if (mount !== 'truss' && spec.mount === 'truss') {
+      z = floor;
+      if (mount !== 'feet') params.height = Math.round(Math.min(TV.height.max, Math.max(TV.height.min, screenAt - floor)) * 1000) / 1000;
+    }
+    onChange(z === null ? { params } : { params, z: Math.round(Math.min(50, Math.max(-5, z)) * 1000) / 1000 });
+  };
   const setStand = (stand: TvStandKey) => set({ stand, stand_id: stands?.[stand]?.equipmentId ?? null });
   return (
     <div className="space-y-2 rounded-lg bg-[#0f1119]/50 p-2">
@@ -5836,9 +5861,20 @@ function TvPanel({ item, entry, canEdit, onChange, onEquipment, stands }: {
           )}
         </div>
       )}
-      {spec.mount !== 'feet' && (
+      {(spec.mount === 'stand' || spec.mount === 'wall') && (
         <RoomDimension text="Środek ekranu nad podłożem" value={Math.round(spec.center * 1000) / 1000} min={range[0]} max={range[1]} disabled={!canEdit}
           onCommit={(v) => set({ height: v })} />
+      )}
+      {spec.mount === 'truss' && (
+        <div>
+          <RoomDimension text="Środek ekranu pod rurą" value={Math.round(spec.drop * 1000) / 1000} min={TV.truss.drop.min} max={TV.truss.drop.max}
+            disabled={!canEdit} onCommit={(v) => set({ drop: v })} />
+          <p className="mt-1 text-xs text-[#e5e4e2]/50">Środek ekranu na {plNumber(screenAt, 2)} m</p>
+        </div>
+      )}
+      {spec.mount !== 'feet' && (
+        <RoomDimension text="Pochył w dół (minus — w górę)" unit="°" value={spec.tilt} min={TV.tilt.min} max={TV.tilt.max} disabled={!canEdit}
+          onCommit={(v) => set({ tilt: v === 0 ? null : v })} />
       )}
     </div>
   );

@@ -501,7 +501,7 @@ Sekcja „Rzuty obiektu” na stronie lokalizacji nazywa się teraz **„Rzuty i
 - **Podstawa przy podłodze** — aluminiowa Quadro 60 × 60 cm (domyślna; karta bez wymiarów — blacha 5 mm jak Alustage W.PDS98.00), stalowa 60 × 60 (5 mm z karty), ciężka stalowa 60 × 60 (10 mm z karty), stalowa 80 × 80 (5 mm z karty) albo bez podstawy. Karta podstawy z magazynu liczy się do listy sprzętu; gdy jej brak — ostrzeżenie w panelu i „Policz z magazynu”.
 - **Płyta 31 × 31 cm na górze** (typowa płyta Quadro 290, grubość przyjęta 8 mm) — pod lampę stojącą na wieży. Takiej karty nie ma w magazynie, więc nie liczy się do listy sprzętu (panel to mówi).
 - **Lista sprzętu** — każda długość odcinka i podstawa osobno, z kart znalezionych w magazynie (szukanie „Quadro”, także karty bez wymiarów — `op=equipment&all=1`); odcinek bez karty trafia do wizualizatora jako „Kratownica Quadro 290” tej długości.
-- **Kotwiczenie przy szybkim łączeniu** (CRM, Mac) — kliknięcie ikony powiązania przy wieży albo kratownicy dodatkowo ustawia drugi element: lampa stojąca, dekoracja albo inny sprzęt staje na środku wierzchu wieży; urządzenie wiszące (i głośnik podwieszony) zawisa pod kratownicą poziomą na bliższej dolnej rurze, w obrębie odcinków; urządzenie stojące — na kratownicy poziomej. Przesuwa się element razem ze swoją grupą, komunikat mówi gdzie (np. „na wierzchu wieży (2,01 m)”). Urządzenia na statywie Gravity zostają na miejscu.
+- **Kotwiczenie przy szybkim łączeniu** (CRM, Mac) — kliknięcie ikony powiązania przy wieży albo kratownicy dodatkowo ustawia drugi element: lampa stojąca, dekoracja albo inny sprzęt staje na środku wierzchu wieży; urządzenie wiszące (i głośnik podwieszony) zawisa pod kratownicą poziomą na bliższej dolnej rurze, w obrębie odcinków (telewizor „Na kratownicy” — na uchwycie, ekranem od kratownicy, u578); urządzenie stojące — na kratownicy poziomej. Przesuwa się element razem ze swoją grupą, komunikat mówi gdzie (np. „na wierzchu wieży (2,01 m)”). Urządzenia na statywie Gravity zostają na miejscu.
 - **Upuszczanie na wieżę** — dekoracje, kompozycje i inny sprzęt upuszczone na wierzch wieży stają na nim (jak na stole).
 - **Kod** — `TRUSS_SEGMENTS`, `TRUSS_PLATES`, `trussTowerMeshes` w `visualizationStructures.ts`; `trussTower`, `trussTowerWarehouse`, `trussTowerParts`, `linkAnchor` w `visualizationScene.ts`; `TrussPanel` w `VisualizationEditor.tsx`. Mac — `SceneTower` (`VisualizationModels.swift`), `SceneStructures.trussTower`, `trussTools` w `VisualizationEditorView.swift`, `loadTowerParts` i kotwiczenie w `quickLink` (`VisualizationsStore.swift`). Wizualizator — `truss_parts(..., upright=True)`, `plate_parts`, `tower_height` w `structures.py`, wieża w `geometry.py` (test `test_truss_tower`).
 
@@ -695,7 +695,7 @@ W panelu subwoofera, pod „Na sztycy”, gdy na sztycy stoi LINA na uchwycie U 
 Nowy element **Telewizor** (Dodaj → Multimedia): **Telewizor z magazynu…** (wyszukiwanie kart „Telewizor …” — także bez wymiarów) albo **Telewizor spoza magazynu** z dowolną przekątną w calach (pole „Przekątna” w panelu; nazwa „Telewizor 65"” idzie za przekątną). Karta telewizora wybrana jako „Inny sprzęt” od razu staje się telewizorem.
 
 - Ekran zawsze 16:9 z przekątnej (65" — 143,9 × 80,9 cm). Obudowa z wymiarów karty, gdy to korpus telewizora (głębokość 1–15 cm — wymiary kartonu są pomijane; Toshiba 65" — 146,2 × 84,3 × 7,4 cm), albo z przekątnej: ramka 12 mm po bokach i u góry, 22 mm u dołu, głębokość 7 cm. Szyba 2 mm za czołem ramki, z tyłu obudowa elektroniki. Sony BRAVIA 85" (FW-85BZ40L) — gotowy model z pliku Sony.
-- **Ustawienie**: na stojaku, na nóżkach (stół, scena, podest — podstawa elementu z powierzchni pod spodem) albo na ścianie (uchwyt płaski, tył 3 cm od punktu elementu).
+- **Ustawienie**: na stojaku, na nóżkach (stół, scena, podest — podstawa elementu z powierzchni pod spodem) albo na ścianie (uchwyt płaski, tył 3 cm od punktu elementu). Od u578 także na kratownicy, z pochyłem — „Telewizor na kratownicy i pochył telewizora (u578)”.
 - **Stojak**: North Bayou AVA1500-60-1P (32–65", środek uchwytu 1,12–1,52 m, podstawa 84,8 × 57,7 cm, kolumny z rur, półka) albo Neomounts PLASMA-M1950E (60–100", środek uchwytu 1,34–1,66 m, podstawa 122 × 71 cm, kolumny prostokątne, półka na 77,5 cm). Domyślnie do 65" North Bayou, większe — Neomounts. Wymiary podstaw i zakresy wysokości z kart producentów; kolumny, półki i belki uchwytów — z rysunku i zdjęć, w przybliżeniu. Przy przekątnej spoza zakresu stojaka panel to pokazuje.
 - Stojak z magazynu (karty „Stojak / Statyw do Telewizora” FIBER AVA1500-60-1P i „Stojak na kółkach do telewizora 85"” Neomounts) liczy się do listy sprzętu — także pod telewizorem spoza magazynu; brak — „Policz stojak z magazynu”.
 - **Środek ekranu nad podłożem** — na stojaku w zakresie stojaka, na ścianie 0,3–5 m.
@@ -1409,3 +1409,27 @@ Układ wzdłuż blatu (`buffetLayout`): ekspres, szklanki, bemary, patery — w 
 - Kod: `visualizationShare.server.ts` (`version`, `sharedVisualizationVersion`), `bridge/public/visualization-share/state/route.ts`,
   `SharedVisualizationView.tsx` (`useNewerVersion`), `buildInBackground` (`visualizationsApi.ts`), `pollBuild`
   (`VisualizationsStore.swift`), panele linku w `VisualizationEditor.tsx` i `VisualizationEditorView.swift`.
+
+## Telewizor na kratownicy i pochył telewizora (u578)
+
+- **Ustawienie „Na kratownicy”** (CRM, Mac, wizualizator) — telewizor wisi na uchwycie, który ma zamontowany: dwa półzłącza
+  48–51 mm na rurze Ø50 kratownicy, ramiona z płaskownika do zawiasu w środku ekranu, szyny VESA na tyle telewizora (rozstaw
+  400 mm — Toshiba 65UA2063DG ma VESA 400 × 200, Sony FW-85BZ40L — 400 × 400). Uchwyt nie ma karty w magazynie — wymiary
+  typowe (półzłącze: pierścień 6 mm, szerokość 30 mm, korpus 30 mm w przód od osi rury; ramię 40 × 8 mm) i nie liczy się do
+  listy sprzętu; stojak też nie (tylko „Na stojaku”).
+- **Wysokość**: wysokość elementu to spód rury („Spód rury kratownicy”), pole **„Środek ekranu pod rurą”** 0–3 m (domyślnie
+  wierzch telewizora ok. 5 cm pod rurą, co 1 cm — Toshiba 65": 50 cm), pod nim „Środek ekranu na X m”. Przy zmianie ustawienia
+  na kratownicę i z niej środek ekranu zostaje na tej samej wysokości (zdjęty z kratownicy staje na podłożu pod sobą).
+- **Szybkie łączenie z kratownicą poziomą** — półzłącza na dolnej rurze po stronie, w którą patrzy ekran; telewizor obraca
+  się ekranem od kratownicy (szerokość wzdłuż rury) i zostaje w obrębie odcinków. Wieża i narożniki — bez kotwiczenia.
+- **Pochył** — pole „Pochył w dół (minus — w górę)” od −10° do +20° na stojaku, ścianie i kratownicy (na nóżkach — bez).
+  Obudowa i szyny VESA obracają się wokół osi za szynami na wysokości środka ekranu; oś odsuwa się od płyty uchwytu (stojak,
+  płyta ścienna, ramiona) na klocku zawiasu tak, by nic nie weszło za płytę. Grafika i wideo na szybie pochylają się razem
+  z telewizorem (CRM, Mac, link dla klienta, pliki). Neomounts PLASMA-M1950E ma według producenta 15° pochyłu; opisy North
+  Bayou AVA1500-60-1P pochyłu nie podają (sprawdzić na stojaku przed eventem).
+- Bez pochyłu i na dotychczasowych ustawieniach siatki, obrysy i wysokości są takie jak przed zmianą.
+- Scena: `params.mount` `truss`, `params.drop` [m] (0–3), `params.tilt` [°] (−10…20, 0 — bez parametru); pliki wizualizatora
+  dostają `drop` i `tilt` (`structures.tv_spec`, `tv_tilt_matrix` — gotowy model Sony i grafika). Kod: `TV.tilt`, `TV.hinge`,
+  `TV.truss`, `tvSpec`, `tvTilted`, `tvRails`, `tvTiltShift`, `tvMeshes` (`visualizationStructures.ts`) = `SceneStructures.Tv`
+  i `SceneStructures.tv` (Mac) = `TV["truss"]`, `tv_spec`, `tv_mount_parts` (cad-service); kotwiczenie — `linkAnchor`
+  = `SceneTower.anchor` (`rotation`). Testy: `tests/tv-tilt-truss.test.mts`, `cad-service/tests/test_cad.py::test_tv_tilt_truss`.

@@ -1197,6 +1197,7 @@ struct VisualizationItemPanel: View {
                                     : item.kind == .mirror_ball ? "Wysokość zawieszenia [m]"
                                     : item.kind == .banner ? "Górna krawędź [m]"
                                     : item.kind == .projection_screen ? "Montaż (sufit) [m]"
+                                    : item.kind == .tv && item.params["mount"]?.string == "truss" ? "Spód rury kratownicy [m]"
                                     : item.kind == .fixture && SceneStand.onStand(item) && FixtureAim.kind(item.params["type"]?.string) == "bar"
                                     ? "Wysokość wierzchu belki [m]" : "Wysokość podstawy [m]",
                                   value({ $0.z }, { $0.z = min(50, max(-5, $1)) }), fixed: fixed)
@@ -2384,8 +2385,9 @@ struct VisualizationItemPanel: View {
         store.update(item.id) { $0.params[key] = .number(v) }
     }
 
-    /// Telewizor (u460, jak `TvPanel` w CRM): karta z magazynu albo spoza magazynu (przekątna), ustawienie (stojak, nóżki, ściana),
-    /// stojak z magazynu (North Bayou AVA1500-60-1P albo Neomounts PLASMA-M1950E — liczony do listy sprzętu) i wysokość środka ekranu.
+    /// Telewizor (u460, jak `TvPanel` w CRM): karta z magazynu albo spoza magazynu (przekątna), ustawienie (stojak, nóżki, ściana, od
+    /// u578 kratownica), stojak z magazynu (North Bayou AVA1500-60-1P albo Neomounts PLASMA-M1950E — liczony do listy sprzętu),
+    /// wysokość środka ekranu (na kratownicy — pod rurą) i pochył (u578).
     @ViewBuilder private var tvTools: some View {
         let T = SceneStructures.Tv.self
         let spec = T.of(item, entry?.catalog)
@@ -2405,7 +2407,7 @@ struct VisualizationItemPanel: View {
             }
             Text("\(oneDecimal(spec.inches))″ · ekran \(oneDecimal(spec.sw * 100)) × \(oneDecimal(spec.sh * 100)) cm")
                 .font(.caption).foregroundStyle(.secondary)
-            Picker("Ustawienie", selection: Binding(get: { spec.mount }, set: { setTvMount($0, card: card) })) {
+            Picker("Ustawienie", selection: Binding(get: { spec.mount }, set: { setTvMount($0, from: spec, card: card) })) {
                 ForEach(T.Mount.allCases) { Text($0.label).tag($0) }
             }
             .disabled(!store.canEdit)
@@ -2424,12 +2426,29 @@ struct VisualizationItemPanel: View {
                         .buttonStyle(.link).font(.caption)
                 }
             }
-            if spec.mount != .feet {
+            if spec.mount == .stand || spec.mount == .wall {
                 field("Środek ekranu nad podłożem [m]", Binding(get: { (spec.center * 1000).rounded() / 1000 }, set: { v in
                     guard v.isFinite else { return }
                     let height: Double = Swift.min(range.upperBound, Swift.max(range.lowerBound, (v * 100).rounded() / 100))
                     store.update(item.id) { $0.params["height"] = .number(height) }
                 }))
+            }
+            if spec.mount == .truss {
+                // Na kratownicy (u578): środek ekranu pod osią rury; wysokość nad podłogą — pod polem.
+                field("Środek ekranu pod rurą [m]", Binding(get: { (spec.drop * 1000).rounded() / 1000 }, set: { v in
+                    guard v.isFinite else { return }
+                    let drop: Double = Swift.min(T.dropRange.upperBound, Swift.max(T.dropRange.lowerBound, (v * 100).rounded() / 100))
+                    store.update(item.id) { $0.params["drop"] = .number(drop) }
+                }))
+                Text("Środek ekranu na \(format(item.z + spec.center)) m").font(.caption).foregroundStyle(.secondary)
+            }
+            if spec.mount != .feet {
+                // Pochył (u578): przód w dół +, w górę −; 0 — bez parametru.
+                field("Pochył w dół (minus — w górę) [°]", Binding(get: { spec.tilt }, set: { v in
+                    guard v.isFinite else { return }
+                    let tilt: Double = Swift.min(T.tiltRange.upperBound, Swift.max(T.tiltRange.lowerBound, (v * 100).rounded() / 100))
+                    store.update(item.id) { $0.params["tilt"] = tilt == 0 ? nil : SceneParam.number(tilt) }
+                }), step: 1)
             }
         }
     }
@@ -2457,11 +2476,27 @@ struct VisualizationItemPanel: View {
         }
     }
 
-    /// Ustawienie telewizora; na stojaku bez karty stojaka — karta z magazynu (do listy sprzętu).
-    private func setTvMount(_ mount: SceneStructures.Tv.Mount, card: SceneCatalogItem?) {
+    /// Ustawienie telewizora; na stojaku bez karty stojaka — karta z magazynu (do listy sprzętu). Na kratownicę i z niej (u578):
+    /// środek ekranu zostaje na tej samej wysokości — uchwyt wyżej o środek ekranu pod rurą, telewizor zdjęty z kratownicy staje
+    /// na podłożu pod nim (jak `TvPanel` w CRM).
+    private func setTvMount(_ mount: SceneStructures.Tv.Mount, from spec: SceneStructures.Tv.Spec, card: SceneCatalogItem?) {
+        let T = SceneStructures.Tv.self
+        let screenAt = item.z + spec.center
+        let floor = SceneGeometry.surfaceTop(item.x, item.y, items: store.items, except: item.id)
+        let catalog = entry?.catalog
         store.update(item.id) { (target: inout SceneItem) in
             target.params["mount"] = .text(mount.rawValue)
             if mount == .stand, SceneStructures.Tv.standCard(target) == nil, let card { target.params["stand_id"] = .text(card.equipmentId) }
+            var z: Double?
+            if mount == .truss, spec.mount != .truss {
+                z = screenAt + T.of(target, catalog).drop - SceneStructures.chord
+            } else if mount != .truss, spec.mount == .truss {
+                z = floor
+                if mount != .feet {
+                    target.params["height"] = .number((Swift.min(T.heightRange.upperBound, Swift.max(T.heightRange.lowerBound, screenAt - floor)) * 1000).rounded() / 1000)
+                }
+            }
+            if let z { target.z = (Swift.min(50, Swift.max(-5, z)) * 1000).rounded() / 1000 }
         }
     }
 

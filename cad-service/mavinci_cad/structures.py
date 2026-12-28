@@ -2496,8 +2496,22 @@ TV = {
     "bracket": {"w": 0.6, "h": 0.4},
     "feet": {"h": 0.07, "d": 0.26, "w": 0.07, "plate": 0.012, "neck": 0.03, "inset": 0.18},
     "caster": {"r": 0.0375, "w": 0.024, "fork": 0.04, "inset": 0.045},
+    # Pochył (u578): przód w dół +, w górę − [°] — na stojaku, ścianie i kratownicy (na nóżkach — bez pochyłu); zawias pochyłu —
+    # klocek od płyty uchwytu do osi pochyłu (szerokość, wysokość).
+    "tilt": (-10.0, 20.0),
+    "hinge": {"w": 0.03, "h": 0.04},
+    # Uchwyt na kratownicę (u578, jak ``TV.truss`` w CRM) — zamontowany na telewizorze, bez karty w magazynie (typowe wymiary): dwa
+    # półzłącza 48–51 mm na rurze Ø50 (pierścień 6 mm, szerokość 30 mm, korpus 30 mm w przód od osi rury, wysokość 35 mm), ramiona
+    # z płaskownika 40 × 8 mm do zawiasu w środku ekranu, szyny VESA (rozstaw 400 mm — Toshiba 65UA2063DG 400 × 200, Sony
+    # FW-85BZ40L 400 × 400). Środek ekranu pod osią rury 0–3 m, domyślnie wierzch telewizora 5 cm pod rurą (co 1 cm).
+    "truss": {
+        "coupler": {"ring": 0.006, "w": 0.03, "front": 0.03, "h": 0.035},
+        "arm": {"w": 0.04, "t": 0.008},
+        "rails": {"h": 0.5, "spacing": 0.4, "w": 0.03, "t": 0.012},
+        "drop": {"min": 0.0, "max": 3.0, "gap": 0.05},
+    },
     "colors": {"frame": "#17181b", "glass": "#0a0b0d", "back": "#232428", "stand": "#1d1e21", "wheel": "#0f1012",
-               "foot": "#2b2c30"},
+               "foot": "#2b2c30", "coupler": "#b9bcc2"},
 }
 
 # Stojaki z magazynu (u460, jak ``TV_STANDS`` w CRM): North Bayou AVA1500-60-1P — 32–65", środek uchwytu 1120–1520 mm nad podłogą,
@@ -2522,7 +2536,7 @@ TV_STANDS = {
         "rails": {"h": 0.62, "spacing": 0.4, "w": 0.035, "t": 0.012},
     },
 }
-TV_MOUNTS = ("stand", "feet", "wall")
+TV_MOUNTS = ("stand", "feet", "wall", "truss")
 _TV_UNIT = 0.0254 / math.sqrt(337)
 
 
@@ -2559,10 +2573,6 @@ def tv_body(inches: float, size, library: str | None) -> dict:
             "sy": 0.0, "dz": (TV["chin"] - TV["bezel"]) / 2, "glass_x": TV["depth"] / 2 - TV["recess"], "model": False}
 
 
-def _tv_stand_front(S) -> float:
-    return S["pole"]["upper"][1] / 2 + S["plate"]["t"] + S["rails"]["t"]
-
-
 def tv_stand_range(S) -> tuple[float, float]:
     """Wysokość środka ekranu na stojaku (u467, jak ``tvStandRange`` w CRM): dowolna — od najniżej opuszczonej belki uchwytu
     (wysuwane kolumny całe w dolnych, belka 2 cm nad złączem) do 5 m; zakres z karty producenta zostaje tylko jako opis."""
@@ -2576,35 +2586,98 @@ def tv_stand_shelf(S, center: float, h: float) -> float | None:
     return top if top - S["shelf"]["t"] >= S["deck"]["z1"] + 0.1 else None
 
 
-def tv_spec(inches: float, size, library: str | None, mount: str, stand: str, height: float) -> dict:
+def tv_truss_drop(h: float) -> float:
+    """Domyślny środek ekranu pod osią rury kratownicy (u578, jak ``tvTrussDrop`` w CRM): wierzch telewizora 5 cm pod rurą, co 1 cm."""
+    return math.floor((TRUSS["chord"] + h / 2 + TV["truss"]["drop"]["gap"]) * 100 + 0.5) / 100
+
+
+def _tv_face(mount: str, stand: str) -> float:
+    """Płaszczyzna uchwytu (u578, jak ``tvFace`` w CRM): przód płyty stojaka, płyty ściennej albo ramion uchwytu na kratownicę."""
+    if mount == "stand":
+        return TV_STANDS[stand]["pole"]["upper"][1] / 2 + TV_STANDS[stand]["plate"]["t"]
+    if mount == "truss":
+        return TRUSS["chord"] + TV["truss"]["coupler"]["front"] + TV["truss"]["arm"]["t"]
+    return TV["wall"]
+
+
+def tv_rails(spec: dict) -> dict | None:
+    """Szyny VESA na tyle telewizora (jak ``tvRails`` w CRM): pół długości, rozstaw od osi (``s``), szerokość, grubość; ``None`` —
+    bez szyn (ściana, nóżki)."""
+    mount = spec["mount"]
+    r = TV_STANDS[spec["stand"]]["rails"] if mount == "stand" else TV["truss"]["rails"] if mount == "truss" else None
+    if r is None:
+        return None
+    return {"half": min(r["h"], spec["h"] - 0.04) / 2, "s": min(r["spacing"], spec["w"] - 0.1) / 2, "w": r["w"], "t": r["t"]}
+
+
+def tv_tilt_shift(tilt: float, h: float, rails: float, t: float) -> float:
+    """Odsunięcie osi pochyłu od płyty uchwytu (u578, jak ``tvTiltShift`` w CRM): pochylony telewizor (obudowa ``h``) i szyny
+    (``rails`` — długość, ``t`` — grubość) nie wchodzą za płytę uchwytu."""
+    if not tilt:
+        return 0.0
+    a = abs(tilt) * math.pi / 180
+    return max(0.0, rails / 2 * math.sin(a), h / 2 * math.sin(a) - t * math.cos(a))
+
+
+def tv_spec(inches: float, size, library: str | None, mount: str, stand: str, height: float, tilt: float = 0.0,
+            drop: float | None = None) -> dict:
     """Telewizor w elemencie (jak ``tvSpec`` w CRM): obudowa, ustawienie, stojak, środek obudowy nad podstawą (``center``)
-    i w przód od punktu elementu (``x``); wysokość na stojaku — od najniższej belki uchwytu do 5 m (``tv_stand_range``)."""
+    i w przód od punktu elementu (``x``) — przed pochyleniem; wysokość na stojaku — od najniższej belki uchwytu do 5 m
+    (``tv_stand_range``). Na kratownicy (u578) punkt elementu to spód rury, środek ekranu ``drop`` pod osią rury (``None`` —
+    ``tv_truss_drop``). Pochył (u578, ``tilt`` [°], przód w dół +) — wokół osi poprzecznej w (``px``, ``pz``): tył szyn (bez szyn —
+    tył telewizora) na wysokości środka, odsunięty od płyty uchwytu o ``tv_tilt_shift``."""
     if mount not in TV_MOUNTS:
-        raise ValueError("mount musi być 'stand', 'feet' albo 'wall'.")
+        raise ValueError("mount musi być 'stand', 'feet', 'wall' albo 'truss'.")
     if stand not in TV_STANDS:
         raise ValueError("stand musi być 'ava1500' albo 'm1950e'.")
     body = tv_body(inches, size, library)
+    if mount == "feet":
+        center = TV["feet"]["h"] + body["h"] / 2
+        return {**body, "mount": mount, "stand": stand, "center": center, "x": 0.0, "tilt": 0.0, "px": -body["d"] / 2,
+                "pz": center, "drop": 0.0}
+    out_drop = 0.0
     if mount == "stand":
-        S = TV_STANDS[stand]
-        low, high = tv_stand_range(S)
-        center, x = min(high, max(low, height)), _tv_stand_front(S) + body["d"] / 2
+        low, high = tv_stand_range(TV_STANDS[stand])
+        center = min(high, max(low, height))
     elif mount == "wall":
         center = max(body["h"] / 2, min(TV["height"][1], max(TV["height"][0], height)))
-        x = TV["wall"] + body["d"] / 2
     else:
-        center, x = TV["feet"]["h"] + body["h"] / 2, 0.0
-    return {**body, "mount": mount, "stand": stand, "center": center, "x": x}
+        D = TV["truss"]["drop"]
+        out_drop = tv_truss_drop(body["h"]) if drop is None else min(D["max"], max(D["min"], drop))
+        center = TRUSS["chord"] - out_drop
+    face = _tv_face(mount, stand)
+    rails = tv_rails({"mount": mount, "stand": stand, "w": body["w"], "h": body["h"]})
+    t = rails["t"] if rails else 0.0
+    a = min(TV["tilt"][1], max(TV["tilt"][0], tilt))
+    shift = tv_tilt_shift(a, body["h"], 2 * rails["half"] if rails else 0.0, t)
+    return {**body, "mount": mount, "stand": stand, "center": center, "x": face + shift + t + body["d"] / 2, "tilt": a,
+            "px": face + shift, "pz": center, "drop": out_drop}
+
+
+def tv_tilt_matrix(spec: dict) -> np.ndarray:
+    """Pochył telewizora (u578) jako macierz 4 × 4 w układzie elementu: obrót wokół osi poprzecznej przez (``px``, ``pz``), przód
+    w dół + (jak ``item_matrix``) — gotowy model Sony i grafika na szybie."""
+    m = np.eye(4)
+    if not spec["tilt"]:
+        return m
+    a = math.radians(spec["tilt"])
+    c, s = math.cos(a), math.sin(a)
+    m[:3, :3] = [[c, 0, s], [0, 1, 0], [-s, 0, c]]
+    m[:3, 3] = (spec["px"] - c * spec["px"] - s * spec["pz"], 0.0, spec["pz"] + s * spec["px"] - c * spec["pz"])
+    return m
 
 
 def tv_screen_rect(spec: dict) -> tuple[float, float, float, float, float]:
-    """Szyba w układzie elementu (jak ``tvScreenRect`` w CRM): czoło, od lewej do prawej widza, spód i wierzch nad podstawą."""
+    """Szyba w układzie elementu (jak ``tvScreenRect`` w CRM, przed pochyleniem — ``tv_tilt_matrix``): czoło, od lewej do prawej
+    widza, spód i wierzch nad podstawą."""
     return (spec["x"] + spec["glass_x"], spec["sy"] - spec["sw"] / 2, spec["sy"] + spec["sw"] / 2,
             spec["center"] + spec["dz"] - spec["sh"] / 2, spec["center"] + spec["dz"] + spec["sh"] / 2)
 
 
 def tv_body_parts(spec: dict):
     """Obudowa telewizora bez gotowego modelu (jak początek ``tvMeshes`` w CRM): płyta panelu, ramka wokół szyby, szyba
-    i obudowa elektroniki z tyłu; podstawa elementu na z = 0, środek obudowy w (``x``, 0, ``center``)."""
+    i obudowa elektroniki z tyłu; podstawa elementu na z = 0, środek obudowy w (``x``, 0, ``center``), pochylona (u578) wokół osi
+    pochyłu."""
     T = TV
     parts = _Pieces()
     frame = parts.of(T["colors"]["frame"])
@@ -2629,16 +2702,27 @@ def tv_body_parts(spec: dict):
     if d - tp > 0.002:
         bw = T["housing"]["w"] * w / 2
         back.box(X - d / 2, xf - tp, -bw, bw, zb + T["housing"]["z0"] * h, zb + T["housing"]["z1"] * h)
+    parts.rotate_since({}, (spec["px"], 0.0, spec["pz"]), (0.0, 1.0, 0.0), spec["tilt"] * math.pi / 180)
     return parts.done()
 
 
 def tv_mount_parts(spec: dict):
-    """Stojak (nogi z kółkami, belka, kolumny, półka, belka uchwytu, szyny VESA), nóżki albo uchwyt ścienny (jak ``tvMeshes``
-    w CRM, po obudowie); podstawa elementu na z = 0."""
+    """Stojak (nogi z kółkami, belka, kolumny, półka, belka uchwytu, szyny VESA), nóżki, uchwyt ścienny albo uchwyt na
+    kratownicę (u578: półzłącza na rurze, ramiona, szyny VESA) — jak ``tvMeshes`` w CRM, po obudowie; podstawa elementu na z = 0.
+    Pochył (u578): szyny obrócone razem z obudową wokół osi pochyłu, zawias na klocku od płyty uchwytu."""
     T = TV
     parts = _Pieces()
     metal = parts.of(T["colors"]["stand"], "mount")
     X, Z = spec["x"], spec["center"]
+    rails = tv_rails(spec)
+
+    def hinge(face: float, s: float) -> None:
+        if spec["px"] - face < 1e-6:
+            return
+        H = T["hinge"]
+        for sy in (-1, 1):
+            metal.box(face, spec["px"], sy * s - H["w"] / 2, sy * s + H["w"] / 2, Z - H["h"] / 2, Z + H["h"] / 2)
+
     if spec["mount"] == "stand":
         S = TV_STANDS[spec["stand"]]
         C = T["caster"]
@@ -2670,12 +2754,9 @@ def tv_mount_parts(spec: dict):
         if shelf is not None:
             metal.box(sh["x0"], sh["x0"] + sh["d"], -sh["w"] / 2, sh["w"] / 2, shelf - sh["t"], shelf)
         xp = pole["upper"][1] / 2
-        pl, rl = S["plate"], S["rails"]
+        pl = S["plate"]
         metal.box(xp, xp + pl["t"], -pl["w"] / 2, pl["w"] / 2, Z - pl["h"] / 2, Z + pl["h"] / 2)
-        rh = min(rl["h"], spec["h"] - 0.04) / 2
-        rs = min(rl["spacing"], spec["w"] - 0.1) / 2
-        for sy in (-1, 1):
-            metal.box(xp + pl["t"], xp + pl["t"] + rl["t"], sy * rs - rl["w"] / 2, sy * rs + rl["w"] / 2, Z - rh, Z + rh)
+        hinge(xp + pl["t"], rails["s"])
     elif spec["mount"] == "feet":
         F = T["feet"]
         foot = parts.of(T["colors"]["foot"], "mount")
@@ -2683,10 +2764,32 @@ def tv_mount_parts(spec: dict):
         for sy in (-1, 1):
             foot.box(X - F["d"] / 2, X + F["d"] / 2, sy * yf - F["w"] / 2, sy * yf + F["w"] / 2, 0.0, F["plate"])
             foot.box(X - F["neck"] / 2, X + F["neck"] / 2, sy * yf - F["neck"] / 2, sy * yf + F["neck"] / 2, F["plate"], F["h"] + 0.02)
+    elif spec["mount"] == "truss":
+        # Uchwyt na kratownicę (u578): półzłącza na rurze (oś rury w x = 0, z = promień rury nad punktem elementu — spodem rury),
+        # korpus półzłącza w przód, ramiona z płaskownika od półzłączy do zawiasu na wysokości środka ekranu.
+        U = T["truss"]
+        C = U["coupler"]
+        R = TRUSS["chord"]
+        clamp = parts.of(T["colors"]["coupler"], "mount")
+        xa = R + C["front"]
+        for sy in (-1, 1):
+            y = sy * rails["s"]
+            clamp.frustum((0.0, y - C["w"] / 2, R), (0.0, y + C["w"] / 2, R), R + C["ring"], R + C["ring"], 16, True)
+            clamp.box(R, xa, y - C["w"] / 2, y + C["w"] / 2, R - C["h"] / 2, R + C["h"] / 2)
+            metal.box(xa, xa + U["arm"]["t"], y - U["arm"]["w"] / 2, y + U["arm"]["w"] / 2, min(Z - T["hinge"]["h"] / 2, R - C["h"] / 2),
+                      max(Z + T["hinge"]["h"] / 2, R + C["h"] / 2))
+        hinge(xa + U["arm"]["t"], rails["s"])
     else:
         bw = min(T["bracket"]["w"], 0.5 * spec["w"]) / 2
         bh = min(T["bracket"]["h"], 0.5 * spec["h"]) / 2
         metal.box(0.0, T["wall"], -bw, bw, Z - bh, Z + bh)
+        hinge(T["wall"], bw - T["hinge"]["w"] / 2)
+    mark = parts.mark()
+    if rails:
+        for sy in (-1, 1):
+            metal.box(spec["px"], spec["px"] + rails["t"], sy * rails["s"] - rails["w"] / 2, sy * rails["s"] + rails["w"] / 2,
+                      Z - rails["half"], Z + rails["half"])
+    parts.rotate_since(mark, (spec["px"], 0.0, spec["pz"]), (0.0, 1.0, 0.0), spec["tilt"] * math.pi / 180)
     return parts.done()
 
 

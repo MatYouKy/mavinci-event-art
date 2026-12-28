@@ -4395,3 +4395,9 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
   zaktualizowana · Pokaż” albo samoczynne wczytanie nowej wersji (`/bridge/public/visualization-share/state`).
 - CRM i Mac: w panelu „Link dla klienta” linia, co widzi klient; przeliczenie, które przepadło bez błędu (restart serwera), jest
   zlecane jeszcze raz. Mobile: brak edytora wizualizacji — bez zmian.
+
+## u578 — wizualizator: telewizor na kratownicy i pochył telewizora
+
+- Telewizor „Na kratownicy” (uchwyt z półzłączami na rurze, „Środek ekranu pod rurą”, szybkie łączenie z kratownicą) i pochył
+  od −10° do +20° (stojak, ściana, kratownica) — CRM, Mac i pliki wizualizatora; link dla klienta pokazuje to samo.
+  Mobile: brak edytora wizualizacji — bez zmian.

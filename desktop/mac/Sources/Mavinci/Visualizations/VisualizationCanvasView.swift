@@ -1220,9 +1220,15 @@ final class VisualizationSCNView: SCNView {
         if key.dimmed { m.writesToDepthBuffer = false }
         plane.materials = [m]
         let node = SCNNode(geometry: plane)
+        // Płaszczyzna SceneKit patrzy w +Z — obrót tak, by patrzyła w kierunek przodu elementu (prawa strona obrazu po prawej widza);
+        // pochylony telewizor (u578) — najpierw pochył wokół poziomej osi płaszczyzny (przód w dół), potem kierunek przodu.
+        if screen.pitch != 0 {
+            node.transform = SCNMatrix4Mult(SCNMatrix4MakeRotation(CGFloat(screen.pitch * .pi / 180), 1, 0, 0),
+                                            SCNMatrix4MakeRotation(CGFloat(screen.yaw * .pi / 180 + .pi / 2), 0, 1, 0))
+        } else {
+            node.eulerAngles = SCNVector3(x: 0, y: CGFloat(screen.yaw * .pi / 180 + .pi / 2), z: 0)
+        }
         node.position = Self.scn(screen.center.x, screen.center.y, screen.center.z)
-        // Płaszczyzna SceneKit patrzy w +Z — obrót tak, by patrzyła w kierunek przodu elementu (prawa strona obrazu po prawej widza).
-        node.eulerAngles = SCNVector3(x: 0, y: CGFloat(screen.yaw * .pi / 180 + .pi / 2), z: 0)
         node.categoryBitMask = Self.itemMask
         if key.dimmed { node.renderingOrder = 5 }
         return node

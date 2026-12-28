@@ -2172,6 +2172,8 @@ enum VisualizationEditorMode: String, CaseIterable, Identifiable {
                         copy.x = ((item.x + anchor.dx) * 1000).rounded() / 1000
                         copy.y = ((item.y + anchor.dy) * 1000).rounded() / 1000
                         copy.z = ((item.z + anchor.dz) * 1000).rounded() / 1000
+                        // Telewizor na kratownicy (u578) obraca się ekranem od kratownicy (szerokość wzdłuż rury).
+                        if item.id == anchor.id, let rotation = anchor.rotation { copy.rotation = rotation }
                         return copy
                     }
                     let movedName = linked.first(where: { $0.id == anchor.id })?.name ?? ""

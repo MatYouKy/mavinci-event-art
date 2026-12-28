@@ -3421,16 +3421,18 @@ extension SceneStructures {
     /// z wymiarów karty, gdy to korpus (głębokość 1–15 cm — nie karton), albo z przekątnej: ramka 12 mm po bokach i u góry, 22 mm
     /// u dołu, głębokość 7 cm (jak Toshiba 65": korpus 1462 × 843 × 74 mm, ekran 1439 × 809 mm); szyba 2 mm za czołem ramki, płyta
     /// panelu 3 cm, z tyłu obudowa elektroniki. Sony FW-85BZ40L — gotowy model z pliku producenta (`SceneLibrary`).
-    /// Ustawienie: na stojaku (North Bayou AVA1500-60-1P albo Neomounts PLASMA-M1950E), na nóżkach albo na ścianie.
+    /// Ustawienie: na stojaku (North Bayou AVA1500-60-1P albo Neomounts PLASMA-M1950E), na nóżkach, na ścianie albo (u578) na
+    /// kratownicy — uchwyt zamontowany na telewizorze, półzłącza na dolnej rurze. Pochył (u578) — na stojaku, ścianie i kratownicy.
     enum Tv {
         enum Mount: String, CaseIterable, Identifiable {
-            case stand, feet, wall
+            case stand, feet, wall, truss
             var id: String { rawValue }
             var label: String {
                 switch self {
                 case .stand: return "Na stojaku"
                 case .feet: return "Na nóżkach"
                 case .wall: return "Na ścianie"
+                case .truss: return "Na kratownicy"
                 }
             }
         }
@@ -3459,7 +3461,18 @@ extension SceneStructures {
         static let feetH = 0.07, feetD = 0.26, feetW = 0.07, feetPlate = 0.012, feetNeck = 0.03, feetInset = 0.18
         static let casterR = 0.0375, casterW = 0.024, casterFork = 0.04, casterInset = 0.045
         static let frameColor = "#17181b", glassColor = "#0a0b0d", backColor = "#232428", standColor = "#1d1e21", wheelColor = "#0f1012"
-        static let footColor = "#2b2c30"
+        static let footColor = "#2b2c30", couplerColor = "#b9bcc2"
+        /// Pochył (u578, jak `TV.tilt` w CRM): przód w dół +, w górę − [°]; zawias pochyłu — klocek od płyty uchwytu do osi pochyłu.
+        static let tiltRange = -10.0...20.0
+        static let hingeW = 0.03, hingeH = 0.04
+        /// Uchwyt na kratownicę (u578, jak `TV.truss` w CRM) — zamontowany na telewizorze, bez karty w magazynie (typowe wymiary):
+        /// dwa półzłącza 48–51 mm na rurze Ø50 (pierścień 6 mm, szerokość 30 mm, korpus 30 mm w przód od osi rury, wysokość 35 mm),
+        /// ramiona z płaskownika 40 × 8 mm do zawiasu w środku ekranu, szyny VESA (rozstaw 400 mm — Toshiba 65UA2063DG 400 × 200,
+        /// Sony FW-85BZ40L 400 × 400). Środek ekranu pod osią rury 0–3 m, domyślnie wierzch telewizora 5 cm pod rurą (co 1 cm).
+        static let couplerRing = 0.006, couplerW = 0.03, couplerFront = 0.03, couplerH = 0.035
+        static let armW = 0.04, armT = 0.008
+        static let trussRailsH = 0.5, trussRailsSpacing = 0.4, trussRailsW = 0.03, trussRailsT = 0.012
+        static let dropRange = 0.0...3.0, dropGap = 0.05
 
         /// Stojaki z magazynu: North Bayou AVA1500-60-1P — 32–65", środek uchwytu 1120–1520 mm, podstawa 848 × 577 mm, VESA do
         /// 600 × 400; Neomounts PLASMA-M1950E — 60–100", środek uchwytu (VESA) 134–166 cm, podstawa 122 × 71 cm (karta magazynu),
@@ -3494,7 +3507,9 @@ extension SceneStructures {
         }
 
         /// Obudowa, szyba (środek względem środka obudowy: `sy` w lewo, `dz` w górę; `glassX` — czoło szyby od środka obudowy),
-        /// ustawienie, stojak, środek obudowy nad podstawą (`center`) i w przód od punktu elementu (`x`).
+        /// ustawienie, stojak, środek obudowy nad podstawą (`center`) i w przód od punktu elementu (`x`) — przed pochyleniem; pochył
+        /// (u578, `tilt` [°], przód w dół +) wokół osi poprzecznej w (`px`, `pz`): tył szyn (bez szyn — tył telewizora) na wysokości
+        /// środka. Na kratownicy (u578) punkt elementu to spód rury, `drop` — środek ekranu pod osią rury (inne ustawienia — 0).
         struct Spec: Equatable {
             var inches: Double
             var w: Double, h: Double, d: Double
@@ -3504,6 +3519,65 @@ extension SceneStructures {
             var stand: String
             var center: Double
             var x: Double
+            var tilt: Double = 0
+            var px: Double = 0, pz: Double = 0
+            var drop: Double = 0
+        }
+
+        /// Domyślny środek ekranu pod osią rury kratownicy (u578, jak `tvTrussDrop` w CRM): wierzch telewizora 5 cm pod rurą, co 1 cm.
+        static func trussDrop(_ h: Double) -> Double { ((SceneStructures.chord + h / 2 + dropGap) * 100).rounded() / 100 }
+
+        /// Płaszczyzna uchwytu (u578, jak `tvFace` w CRM): przód płyty stojaka, płyty ściennej albo ramion uchwytu na kratownicę.
+        private static func face(_ mount: Mount, _ standKey: String) -> Double {
+            switch mount {
+            case .stand:
+                let S = stand(standKey)
+                return S.upperD / 2 + S.plateT
+            case .truss: return SceneStructures.chord + couplerFront + armT
+            case .wall, .feet: return wall
+            }
+        }
+
+        /// Szyny VESA na tyle telewizora (jak `tvRails` w CRM): pół długości, rozstaw od osi (`s`), szerokość, grubość; `nil` — bez szyn.
+        static func rails(_ spec: Spec) -> (half: Double, s: Double, w: Double, t: Double)? {
+            switch spec.mount {
+            case .stand:
+                let S = stand(spec.stand)
+                return (Swift.min(S.railsH, spec.h - 0.04) / 2, Swift.min(S.railsSpacing, spec.w - 0.1) / 2, S.railsW, S.railsT)
+            case .truss:
+                return (Swift.min(trussRailsH, spec.h - 0.04) / 2, Swift.min(trussRailsSpacing, spec.w - 0.1) / 2, trussRailsW, trussRailsT)
+            case .wall, .feet: return nil
+            }
+        }
+
+        /// Odsunięcie osi pochyłu od płyty uchwytu (u578, jak `tvTiltShift` w CRM): pochylony telewizor (obudowa `h`) i szyny
+        /// (`rails` — długość, `t` — grubość) nie wchodzą za płytę uchwytu.
+        static func tiltShift(_ tilt: Double, h: Double, rails: Double, t: Double) -> Double {
+            guard tilt != 0 else { return 0 }
+            let a = abs(tilt) * .pi / 180
+            return Swift.max(0, rails / 2 * sin(a), h / 2 * sin(a) - t * cos(a))
+        }
+
+        /// Punkt telewizora (x — w przód, z — w górę, układ elementu) po pochyleniu (u578, jak `tvTilted` w CRM).
+        static func tilted(_ spec: Spec, _ x: Double, _ z: Double) -> (x: Double, z: Double) {
+            guard spec.tilt != 0 else { return (x, z) }
+            let a = spec.tilt * .pi / 180
+            let c = cos(a), s = sin(a)
+            let dx = x - spec.px, dz = z - spec.pz
+            return (spec.px + dx * c + dz * s, spec.pz - dx * s + dz * c)
+        }
+
+        /// Obudowa po pochyleniu (u578, jak `tvBodyExtent` w CRM): zakres w przód i w pionie w układzie elementu.
+        static func bodyExtent(_ spec: Spec) -> (x0: Double, x1: Double, z0: Double, z1: Double) {
+            var out = (x0: Double.infinity, x1: -Double.infinity, z0: Double.infinity, z1: -Double.infinity)
+            for x in [spec.x - spec.d / 2, spec.x + spec.d / 2] {
+                for z in [spec.center - spec.h / 2, spec.center + spec.h / 2] {
+                    let p = tilted(spec, x, z)
+                    out.x0 = Swift.min(out.x0, p.x); out.x1 = Swift.max(out.x1, p.x)
+                    out.z0 = Swift.min(out.z0, p.z); out.z1 = Swift.max(out.z1, p.z)
+                }
+            }
+            return out
         }
 
         private static let unitLength = 0.0254 / 337.0.squareRoot()
@@ -3595,46 +3669,69 @@ extension SceneStructures {
             let wanted: Double = rawHeight.map { $0.isFinite ? $0 : heightDefault } ?? heightDefault
             switch spec.mount {
             case .stand:
-                let S = stand(spec.stand)
-                let range = standRange(S)
+                let range = standRange(stand(spec.stand))
                 spec.center = Swift.min(range.upperBound, Swift.max(range.lowerBound, wanted))
-                spec.x = S.upperD / 2 + S.plateT + S.railsT + spec.d / 2
             case .wall:
                 spec.center = Swift.max(spec.h / 2, Swift.min(heightRange.upperBound, Swift.max(heightRange.lowerBound, wanted)))
-                spec.x = wall + spec.d / 2
+            case .truss:
+                // Na kratownicy (u578): środek ekranu `drop` pod osią rury (bez parametru — `trussDrop`).
+                if let given = item.params["drop"]?.number, given.isFinite {
+                    spec.drop = Swift.min(dropRange.upperBound, Swift.max(dropRange.lowerBound, given))
+                } else {
+                    spec.drop = trussDrop(spec.h)
+                }
+                spec.center = SceneStructures.chord - spec.drop
             case .feet:
                 spec.center = feetH + spec.h / 2
                 spec.x = 0
+                spec.px = -spec.d / 2
+                spec.pz = spec.center
+                return spec
             }
+            // Pochył (u578): oś za szynami na wysokości środka, odsunięta od płyty uchwytu.
+            let rail = rails(spec)
+            let t: Double = rail?.t ?? 0
+            if let raw = item.params["tilt"]?.number, raw.isFinite { spec.tilt = Swift.min(tiltRange.upperBound, Swift.max(tiltRange.lowerBound, raw)) }
+            let shift = tiltShift(spec.tilt, h: spec.h, rails: rail.map { 2 * $0.half } ?? 0, t: t)
+            let f = face(spec.mount, spec.stand)
+            spec.x = f + shift + t + spec.d / 2
+            spec.px = f + shift
+            spec.pz = spec.center
             return spec
         }
 
-        /// Szyba w układzie elementu: czoło (w przód), od lewej do prawej widza (`y0` < `y1`), spód i wierzch nad podstawą.
+        /// Szyba w układzie elementu (przed pochyleniem — `tilted`): czoło (w przód), od lewej do prawej widza (`y0` < `y1`), spód
+        /// i wierzch nad podstawą.
         static func screenRect(_ spec: Spec) -> (x: Double, y0: Double, y1: Double, z0: Double, z1: Double) {
             (spec.x + spec.glassX, spec.sy - spec.sw / 2, spec.sy + spec.sw / 2, spec.center + spec.dz - spec.sh / 2, spec.center + spec.dz + spec.sh / 2)
         }
 
-        /// Obrys na rzucie w układzie elementu (x — w przód, y — w lewo): telewizor z podstawą stojaka, nóżkami albo uchwytem.
+        /// Obrys na rzucie w układzie elementu (x — w przód, y — w lewo): telewizor (pochylony — u578) z podstawą stojaka, nóżkami,
+        /// uchwytem ściennym albo półzłączami na rurze kratownicy.
         static func footprint(_ spec: Spec) -> (x0: Double, x1: Double, y0: Double, y1: Double) {
             let hw = spec.w / 2
+            if spec.mount == .feet {
+                let half = Swift.max(feetD, spec.d) / 2
+                return (-half, half, -hw, hw)
+            }
+            let body = bodyExtent(spec)
             switch spec.mount {
             case .stand:
                 let S = stand(spec.stand)
                 let half = Swift.max(hw, S.baseW / 2)
-                return (Swift.min(-S.baseD / 2, spec.x - spec.d / 2), Swift.max(S.baseD / 2, spec.x + spec.d / 2), -half, half)
-            case .feet:
-                let half = Swift.max(feetD, spec.d) / 2
-                return (-half, half, -hw, hw)
-            case .wall:
-                return (0, spec.x + spec.d / 2, -hw, hw)
+                return (Swift.min(-S.baseD / 2, body.x0), Swift.max(S.baseD / 2, body.x1), -half, half)
+            case .truss:
+                let half = Swift.max(hw, (rails(spec)?.s ?? 0) + couplerW / 2)
+                return (-(SceneStructures.chord + couplerRing), body.x1, -half, half)
+            case .wall, .feet:
+                return (0, body.x1, -hw, hw)
             }
         }
 
         /// Stojak z magazynu do listy sprzętu (jak `tvStandCard` w CRM): na stojaku, z kartą stojaka (`stand_id`).
         static func standCard(_ item: SceneItem) -> String? {
             guard item.kind == .tv, let id = item.params["stand_id"]?.string, UUID(uuidString: id) != nil else { return nil }
-            let mount = item.params["mount"]?.string
-            return mount == "feet" || mount == "wall" ? nil : id
+            return (Mount(rawValue: item.params["mount"]?.string ?? "") ?? .stand) == .stand ? id : nil
         }
 
         /// Nazwa telewizora spoza magazynu z przekątnej (jak `tvName` w CRM): „Telewizor 65"”, „Telewizor 65,5"”.
@@ -3644,49 +3741,43 @@ extension SceneStructures {
             return "Telewizor \(text)\""
         }
 
-        /// Wierzch telewizora (albo kolumn stojaka) nad podstawą elementu [m].
+        /// Wierzch telewizora (pochylonego — u578), kolumn stojaka albo półzłączy na rurze kratownicy nad podstawą elementu [m].
         static func top(_ spec: Spec) -> Double {
-            let plate: Double = spec.mount == .stand ? spec.center + stand(spec.stand).plateH / 2 : 0
-            return Swift.max(spec.center + spec.h / 2, plate)
+            let body = bodyExtent(spec).z1
+            switch spec.mount {
+            case .stand: return Swift.max(body, spec.center + stand(spec.stand).plateH / 2)
+            case .truss: return Swift.max(body, 2 * SceneStructures.chord + couplerRing)
+            case .wall, .feet: return Swift.max(body, 0)
+            }
         }
     }
 
     /// Siatki telewizora (u460, jak `tvMeshes` w CRM) w układzie elementu (podstawa na z = 0): obudowa z ramką, szyba i obudowa
-    /// elektroniki (bez gotowego modelu), potem stojak, nóżki albo uchwyt ścienny. Pierwsza część — ramka (bez modelu) albo stojak.
+    /// elektroniki (bez gotowego modelu), stojak, nóżki, uchwyt ścienny albo uchwyt na kratownicę (u578: półzłącza na rurze, ramiona,
+    /// szyny VESA). Pochył (u578): obudowa i szyny obrócone wokół osi pochyłu, zawias na klocku od płyty uchwytu. Pierwsza część —
+    /// ramka (bez modelu) albo uchwyt.
     static func tv(_ spec: Tv.Spec) -> [StructureMesh] {
         func k(_ v: Double) -> Int { Int((v * 1e6).rounded(.toNearestOrAwayFromZero)) }
         let body = "\(spec.model ? 1 : 0):\(k(spec.w)):\(k(spec.h)):\(k(spec.d)):\(k(spec.sw)):\(k(spec.sh)):\(k(spec.sy)):\(k(spec.dz))"
-        let id = "tv:\(body):\(spec.mount.rawValue):\(spec.mount == .stand ? spec.stand : ""):\(k(spec.center)):\(k(spec.x))"
+        let id = "tv:\(body):\(spec.mount.rawValue):\(spec.mount == .stand ? spec.stand : ""):\(k(spec.center)):\(k(spec.x)):\(k(spec.tilt)):\(k(spec.px))"
         return cached(id) {
             let T = Tv.self
             let parts = Pieces("prop:\(id)")
             let X = spec.x, Z = spec.center
-            if !spec.model {
-                let frame = parts.of(T.frameColor)
-                let glass = parts.of(T.glassColor)
-                let back = parts.of(T.backColor)
-                let hw = spec.w / 2
-                let xf = X + spec.d / 2
-                let tp = Swift.min(spec.d, T.panel)
-                let xg = xf - T.recess
-                let xb = xg - T.glass
-                let zb = Z - spec.h / 2, zt = Z + spec.h / 2
-                let ys0 = spec.sy - spec.sw / 2, ys1 = spec.sy + spec.sw / 2
-                let zs0 = Z + spec.dz - spec.sh / 2, zs1 = Z + spec.dz + spec.sh / 2
-                // Płyta panelu za szybą, ramka wokół szyby (od szyby do czoła), szyba 2 mm za czołem ramki.
-                frame.box(xf - tp, xb, -hw, hw, zb, zt)
-                frame.box(xb, xf, -hw, hw, zs1, zt)
-                frame.box(xb, xf, -hw, hw, zb, zs0)
-                frame.box(xb, xf, -hw, ys0, zs0, zs1)
-                frame.box(xb, xf, ys1, hw, zs0, zs1)
-                glass.box(xb, xg, ys0, ys1, zs0, zs1)
-                // Obudowa elektroniki z tyłu (dolne dwie trzecie, środek szerokości).
-                if spec.d - tp > 0.002 {
-                    let bw = T.housingW * spec.w / 2
-                    back.box(X - spec.d / 2, xf - tp, -bw, bw, zb + T.housingZ0 * spec.h, zb + T.housingZ1 * spec.h)
+            // Kolejność części jak dotąd (obudowa, potem uchwyt); najpierw to, co się nie pochyla (stojak, płyty, ramiona, zawiasy),
+            // potem obudowa i szyny VESA — obrócone razem wokół osi pochyłu.
+            let frame: Piece? = spec.model ? nil : parts.of(T.frameColor)
+            let glass: Piece? = spec.model ? nil : parts.of(T.glassColor)
+            let back: Piece? = spec.model ? nil : parts.of(T.backColor)
+            let metal = parts.of(T.standColor, "mount")
+            let rails = T.rails(spec)
+            // Zawias pochyłu: klocki od płyty uchwytu do osi pochyłu (w osi szyn; uchwyt ścienny — przy brzegach płyty).
+            func hinge(_ face: Double, _ s: Double) {
+                guard spec.px - face >= 1e-6 else { return }
+                for sy in [-1.0, 1.0] {
+                    metal.box(face, spec.px, sy * s - T.hingeW / 2, sy * s + T.hingeW / 2, Z - T.hingeH / 2, Z + T.hingeH / 2)
                 }
             }
-            let metal = parts.of(T.standColor, "mount")
             switch spec.mount {
             case .stand:
                 let S = T.stand(spec.stand)
@@ -3721,14 +3812,10 @@ extension SceneStructures {
                 if let shelf = T.standShelf(S, center: Z, h: spec.h) {
                     metal.box(S.shelfX0, S.shelfX0 + S.shelfD, -S.shelfW / 2, S.shelfW / 2, shelf - S.shelfT, shelf)
                 }
-                // Belka uchwytu na kolumnach i szyny VESA do telewizora (nie dłuższe niż telewizor).
+                // Belka uchwytu na kolumnach (szyny VESA do telewizora — z obudową, nie dłuższe niż telewizor).
                 let xp = S.upperD / 2
                 metal.box(xp, xp + S.plateT, -S.plateW / 2, S.plateW / 2, Z - S.plateH / 2, Z + S.plateH / 2)
-                let rh = Swift.min(S.railsH, spec.h - 0.04) / 2
-                let rs = Swift.min(S.railsSpacing, spec.w - 0.1) / 2
-                for sy in [-1.0, 1.0] {
-                    metal.box(xp + S.plateT, xp + S.plateT + S.railsT, sy * rs - S.railsW / 2, sy * rs + S.railsW / 2, Z - rh, Z + rh)
-                }
+                if let rails { hinge(xp + S.plateT, rails.s) }
             case .feet:
                 // Dwie nóżki: stopka na podłożu i łącznik do spodu telewizora.
                 let foot = parts.of(T.footColor, "mount")
@@ -3737,12 +3824,58 @@ extension SceneStructures {
                     foot.box(X - T.feetD / 2, X + T.feetD / 2, sy * yf - T.feetW / 2, sy * yf + T.feetW / 2, 0, T.feetPlate)
                     foot.box(X - T.feetNeck / 2, X + T.feetNeck / 2, sy * yf - T.feetNeck / 2, sy * yf + T.feetNeck / 2, T.feetPlate, T.feetH + 0.02)
                 }
+            case .truss:
+                // Uchwyt na kratownicę (u578): półzłącza na rurze (oś rury w x = 0, z = promień rury nad punktem elementu — spodem
+                // rury), korpus półzłącza w przód, ramiona z płaskownika od półzłączy do zawiasu na wysokości środka ekranu.
+                guard let rails else { break }
+                let R = SceneStructures.chord
+                let clamp = parts.of(T.couplerColor, "mount")
+                let xa = R + T.couplerFront
+                for sy in [-1.0, 1.0] {
+                    let y = sy * rails.s
+                    clamp.frustum(SIMD3(0, y - T.couplerW / 2, R), SIMD3(0, y + T.couplerW / 2, R), R + T.couplerRing, R + T.couplerRing, 16, caps: true)
+                    clamp.box(R, xa, y - T.couplerW / 2, y + T.couplerW / 2, R - T.couplerH / 2, R + T.couplerH / 2)
+                    metal.box(xa, xa + T.armT, y - T.armW / 2, y + T.armW / 2, Swift.min(Z - T.hingeH / 2, R - T.couplerH / 2),
+                              Swift.max(Z + T.hingeH / 2, R + T.couplerH / 2))
+                }
+                hinge(xa + T.armT, rails.s)
             case .wall:
                 // Uchwyt ścienny płaski: płyta od ściany do tyłu telewizora.
                 let bw = Swift.min(T.bracketW, 0.5 * spec.w) / 2
                 let bh = Swift.min(T.bracketH, 0.5 * spec.h) / 2
                 metal.box(0, T.wall, -bw, bw, Z - bh, Z + bh)
+                hinge(T.wall, bw - T.hingeW / 2)
             }
+            let mark = parts.mark()
+            if let frame, let glass, let back {
+                let hw = spec.w / 2
+                let xf = X + spec.d / 2
+                let tp = Swift.min(spec.d, T.panel)
+                let xg = xf - T.recess
+                let xb = xg - T.glass
+                let zb = Z - spec.h / 2, zt = Z + spec.h / 2
+                let ys0 = spec.sy - spec.sw / 2, ys1 = spec.sy + spec.sw / 2
+                let zs0 = Z + spec.dz - spec.sh / 2, zs1 = Z + spec.dz + spec.sh / 2
+                // Płyta panelu za szybą, ramka wokół szyby (od szyby do czoła), szyba 2 mm za czołem ramki.
+                frame.box(xf - tp, xb, -hw, hw, zb, zt)
+                frame.box(xb, xf, -hw, hw, zs1, zt)
+                frame.box(xb, xf, -hw, hw, zb, zs0)
+                frame.box(xb, xf, -hw, ys0, zs0, zs1)
+                frame.box(xb, xf, ys1, hw, zs0, zs1)
+                glass.box(xb, xg, ys0, ys1, zs0, zs1)
+                // Obudowa elektroniki z tyłu (dolne dwie trzecie, środek szerokości).
+                if spec.d - tp > 0.002 {
+                    let bw = T.housingW * spec.w / 2
+                    back.box(X - spec.d / 2, xf - tp, -bw, bw, zb + T.housingZ0 * spec.h, zb + T.housingZ1 * spec.h)
+                }
+            }
+            // Szyny VESA na tyle telewizora (nie dłuższe niż telewizor), od osi pochyłu.
+            if let rails {
+                for sy in [-1.0, 1.0] {
+                    metal.box(spec.px, spec.px + rails.t, sy * rails.s - rails.w / 2, sy * rails.s + rails.w / 2, Z - rails.half, Z + rails.half)
+                }
+            }
+            parts.rotateSince(mark, pivot: SIMD3(spec.px, 0, spec.pz), axis: SIMD3(0, 1, 0), angle: spec.tilt * .pi / 180)
             return parts.done()
         }
     }

@@ -47,7 +47,7 @@ KINDS = {
     "prop",        # inny element: prostopadłościan z wymiarów sprzętu
     "mirror_ball", # kula lustrzana z silnikiem (u452)
     "stanchion",   # słupki z kordonem (u454)
-    "tv",          # telewizor na stojaku, nóżkach albo ścianie (u460)
+    "tv",          # telewizor na stojaku, nóżkach, ścianie (u460) albo kratownicy (u578), z pochyłem (u578)
     "furniture",   # meble sceniczne i parawany (u471)
     "person",      # postać na scenie z instrumentem (u472)
     "projection_screen",  # ekran projekcyjny zwijany z sufitu (u475)

@@ -27,7 +27,7 @@ from mavinci_cad.export_mapp import (MAPP_FLOWN, MAPP_GROUNDSTACK, MAPP_INDIVIDU
 from mavinci_cad.export_mapp_project import (STANDING_EAR_M, SEATED_EAR_M, _area, _clean, _convex_parts, _is_convex, assign_outputs,
                                              audience_zones, export_mapp_project, loudspeaker_xml, microphones, output_labels,
                                              validate_mapp_project)
-from mavinci_cad.geometry import _picture_front, expand_scene, venue_parts
+from mavinci_cad.geometry import _picture_front, _tv_spec, expand_scene, venue_parts
 from mavinci_cad.layout import RoundTable, layout_round_tables, min_center_distance
 from mavinci_cad import meyer
 from mavinci_cad.rooms import load_object, venue_for
@@ -3067,6 +3067,68 @@ def test_tv():
     assert m0[2] == pytest.approx(0.76, abs=1e-9) and b0[2] == pytest.approx(0.76 + T["feet"]["h"], abs=1e-9)
     for bad in ({"diagonal": 9}, {"mount": "ceiling"}, {"stand": "x"}, {"height": 6}):
         scene.items[3].params = {"diagonal": 43, "mount": "feet", **bad}
+        with pytest.raises(ValueError):
+            expand_scene(scene)
+
+
+def test_tv_tilt_truss():
+    """Telewizor na kratownicy i pochył (u578, jak ``tvSpec`` / ``tvMeshes`` w CRM): Toshiba 65" na uchwycie z półzłączami na dolnej
+    rurze (punkt elementu — spód rury), domyślnie wierzch telewizora 5 cm pod rurą, pochylony 10° w dół wokół osi za szynami VESA —
+    nic nie wchodzi za ramiona uchwytu; Sony na stojaku pochylony 8° w górę (gotowy model i grafika macierzą); złe wartości — błąd."""
+    from mavinci_cad import structures
+
+    T = structures.TV
+    R = structures.TRUSS["chord"]
+    toshiba = CatalogEntry(key="t", name='Telewizor TV TOSHIBA 65"', brand="TOSHIBA", model='65"',
+                           size_m={"w": 1.462, "d": 0.074, "h": 0.843})
+    sony = CatalogEntry(key="s", name='Telewizor TV SONY BRAVIA 85"', brand="SONY", model="FW-85BZ40L",
+                        size_m={"w": 2.036, "d": 0.258, "h": 1.239})
+    assert structures.tv_truss_drop(0.843) == 0.5  # 2,5 + 42,15 + 5 cm → 50 cm
+    scene = Scene(name="tv", catalog={"t": toshiba, "s": sony})
+    scene.add(Item("tv", "Rura", x=1.0, z=2.855, catalog="t", params={"mount": "truss"}))
+    scene.add(Item("tv", "Pochył", x=4.0, z=2.855, catalog="t", params={"mount": "truss", "tilt": 10, "drop": 0.6}))
+    scene.add(Item("tv", "Sony", x=8.0, catalog="s", params={"mount": "stand", "stand": "m1950e", "height": 1.6, "tilt": -8}))
+    parts, geo = expand_scene(scene)
+    boxes, names = {}, {}
+    for part in parts:
+        mesh = geo.mesh(part.geom_key).copy()
+        mesh.apply_transform(part.matrix)
+        boxes.setdefault(part.item.name, []).append(mesh)
+        names.setdefault(part.item.name, []).append(part.name)
+    assert names["Rura"] == ['TOSHIBA 65"', "Uchwyt telewizora na kratownicę"]
+    face = R + T["truss"]["coupler"]["front"] + T["truss"]["arm"]["t"]
+    rt = T["truss"]["rails"]["t"]
+    body, mount = (m.bounds for m in boxes["Rura"])
+    assert body[0] == pytest.approx((1.0 + face + rt, -0.731, 2.855 + R - 0.5 - 0.4215), abs=1e-6)
+    assert body[1] == pytest.approx((1.0 + face + rt + 0.074, 0.731, 2.855 + R - 0.5 + 0.4215), abs=1e-6)
+    assert 0.05 <= 2.855 - body[1][2] < 0.055  # wierzch ok. 5 cm pod spodem rury (środek co 1 cm)
+    ring = R + T["truss"]["coupler"]["ring"]
+    assert mount[0][0] == pytest.approx(1.0 - ring, abs=1e-6) and mount[1][2] == pytest.approx(2.855 + R + ring, abs=1e-6)
+    # Pochył 10° w dół: obudowa i szyny obrócone wokół osi za szynami, odsuniętej od ramion tak, by nic nie weszło za nie.
+    spec = structures.tv_spec(65, toshiba.size_m, None, "truss", "ava1500", 1.5, 10.0, 0.6)
+    a = math.radians(10)
+    shift = max(0.25 * math.sin(a), 0.4215 * math.sin(a) - rt * math.cos(a))
+    assert spec["px"] == pytest.approx(face + shift) and spec["pz"] == pytest.approx(R - 0.6)
+    tilted, holder = boxes["Pochył"]
+    assert tilted.vertices[:, 0].min() >= 4.0 + face - 1e-9
+    rails = holder.vertices[holder.vertices[:, 0] > 4.0 + face + 1e-6]
+    assert rails[:, 0].min() >= 4.0 + face - 1e-9 and (holder.vertices[:, 0] >= 4.0 - ring - 1e-9).all()
+    corners = [structures.tv_tilt_matrix(spec) @ (x, 0.0, z, 1.0) for x in (spec["x"] - 0.037, spec["x"] + 0.037)
+               for z in (spec["center"] - 0.4215, spec["center"] + 0.4215)]
+    assert tilted.bounds[1][0] == pytest.approx(4.0 + max(c[0] for c in corners), abs=1e-6)
+    assert tilted.bounds[0][2] == pytest.approx(2.855 + min(c[2] for c in corners), abs=1e-6)
+    # Szyba pochylona: normalna przodu w dół o 10°.
+    glass = [f for f, c in zip(tilted.face_normals, tilted.visual.face_colors) if tuple(c[:3]) == (10, 11, 13)]
+    assert tuple(max(glass, key=lambda n: n[0])) == pytest.approx((math.cos(a), 0.0, -math.sin(a)), abs=1e-6)
+    # Sony: gotowy model pochylony 8° w górę na stojaku Neomounts (szyny i model razem, środek obudowy wokół osi pochyłu).
+    sony_spec = _tv_spec(scene.items[2], sony)
+    assert sony_spec["tilt"] == -8.0 and sony_spec["px"] > sony_spec["x"] - sony_spec["d"] / 2 - 0.02
+    model = boxes["Sony"][0]
+    cx, _, cz, _ = structures.tv_tilt_matrix(sony_spec) @ (sony_spec["x"], 0.0, sony_spec["center"], 1.0)
+    assert (model.bounds[0][0] + model.bounds[1][0]) / 2 == pytest.approx(8.0 + cx, abs=0.02)
+    assert (model.bounds[0][2] + model.bounds[1][2]) / 2 == pytest.approx(cz, abs=0.02)
+    for bad in ({"tilt": 25}, {"tilt": -11}, {"drop": 3.5}, {"drop": -0.1}):
+        scene.items[1].params = {"mount": "truss", **bad}
         with pytest.raises(ValueError):
             expand_scene(scene)
 

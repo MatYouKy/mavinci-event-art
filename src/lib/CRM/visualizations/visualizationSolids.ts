@@ -26,7 +26,7 @@ import {
   DJ_BOOTH, djBoothLook, djBoothMeshes, fixtureLook, fixtureMeshes, fixtureSpec, horizonMeshes, liftMeshes, mirrorBallMeshes, poleMeshes, stairsMeshes, stanchionMeshes,
   barStandOffset, fixtureKind, fixtureMount, matrixPanelMeshes, matrixWallOf, matrixWallPanels,
   stanchionOf, standMeshes, trussMeshes, type StairsCover,
-  trussCornerMeshes, trussTowerMeshes, tvMeshes, tvScreenRect,
+  trussCornerMeshes, trussTowerMeshes, tvMeshes, tvScreenRect, tvTilted,
 } from './visualizationStructures';
 import { fixtureAim } from './visualizationLights';
 import { furnitureMeshes, furnitureOf } from './visualizationFurniture';
@@ -514,20 +514,21 @@ export function sceneItemSolids(
       parts(rollScreenMeshes(rollScreenOf(item), item.z), 0, 0, item.z);
       break;
     case 'tv': {
-      // Telewizor (u460): obudowa z ramką i szybą (Sony — gotowy model z pliku producenta, gdy wczytany) na stojaku, nóżkach
-      // albo uchwycie ściennym; pierwsza część — obudowa.
+      // Telewizor (u460): obudowa z ramką i szybą (Sony — gotowy model z pliku producenta, gdy wczytany) na stojaku, nóżkach,
+      // uchwycie ściennym albo na kratownicy (u578), pochylona o `tilt` wokół osi pochyłu; pierwsza część — obudowa.
       const spec = tvOf(item, entry);
       const model = spec.model ? libraryModel(entry, 'prop') : null;
       const library = model ? libraryMeshes(model) : [];
+      const [bx, bz] = tvTilted(spec, spec.x, spec.center);
       if (library.length) {
-        const center: [number, number, number] = [item.x + spec.x * c, item.y + spec.x * s, item.z + spec.center];
+        const center: [number, number, number] = [item.x + bx * c, item.y + bx * s, item.z + bz];
         library.forEach((mesh, i) => out.push({
-          shape: 'box', center, size: [spec.d, spec.w, spec.h], yaw: item.rotation, pitch: 0, color: mesh.color, opacity: 1,
+          shape: 'box', center, size: [spec.d, spec.w, spec.h], yaw: item.rotation, pitch: spec.tilt, color: mesh.color, opacity: 1,
           mesh: { key: mesh.key, part: mesh, origin: center }, detail: i > 0,
         }));
       } else if (spec.model) {
         // Model jeszcze się wczytuje — obudowa jako prostopadłościan.
-        add('box', spec.x, 0, item.z + spec.center, spec.d, spec.w, spec.h, '#17181b');
+        add('box', bx, 0, item.z + bz, spec.d, spec.w, spec.h, '#17181b', { pitch: spec.tilt });
       }
       parts(tvMeshes(spec), 0, 0, item.z, spec.model);
       break;
@@ -795,14 +796,18 @@ export function itemScreen(item: SceneItem, entry: SceneCatalogEntry | null): {
     const at = (ly: number, lz: number): [number, number, number] => [item.x + fx * c - ly * s, item.y + fx * s + ly * c, item.z + lz];
     return { corners: [at(r.y0, r.z0), at(r.y1, r.z0), at(r.y1, r.z1), at(r.y0, r.z1)], width: r.y1 - r.y0, height: r.z1 - r.z0 };
   }
-  // Telewizor (u460): grafika na szybie (w ramce).
+  // Telewizor (u460): grafika na szybie (w ramce), pochylona razem z telewizorem (u578).
   if (item.kind === 'tv') {
-    const r = tvScreenRect(tvOf(item, entry));
+    const spec = tvOf(item, entry);
+    const r = tvScreenRect(spec);
     const t = (item.rotation * Math.PI) / 180;
     const c = Math.cos(t);
     const s = Math.sin(t);
     const fx = r.x + SCREEN_GAP_M;
-    const at = (ly: number, lz: number): [number, number, number] => [item.x + fx * c - ly * s, item.y + fx * s + ly * c, item.z + lz];
+    const at = (ly: number, lz: number): [number, number, number] => {
+      const [lx, z] = tvTilted(spec, fx, lz);
+      return [item.x + lx * c - ly * s, item.y + lx * s + ly * c, item.z + z];
+    };
     return { corners: [at(r.y0, r.z0), at(r.y1, r.z0), at(r.y1, r.z1), at(r.y0, r.z1)], width: r.y1 - r.y0, height: r.z1 - r.z0 };
   }
   const solid = sceneItemSolids(item, entry)[0];

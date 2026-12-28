@@ -45,7 +45,7 @@ import {
   portmanModel,
   stanchionLength, stanchionOf, towerHeight, towerSegmentKey, type StairsCover, type TowerBase, type TrussBase,
   TRUSS_CORNER, trussCornerPoint, type TrussCornerKind, type TrussCornerPlane,
-  TV, TV_STANDS, tvCardInches, tvFootprint, tvSpec, tvTop, type TvLibrary, type TvSpec, DJ_BOOTH, djBoothLook,
+  TV, TV_STANDS, tvCardInches, tvFootprint, tvMountOf, tvRails, tvSpec, tvTop, type TvLibrary, type TvSpec, DJ_BOOTH, djBoothLook,
 } from './visualizationStructures';
 
 export const VISUALIZATION_SCENE_FORMAT = 'mavinci-wizualizacja';
@@ -1469,7 +1469,7 @@ export function moveTrussUnit(items: SceneItem[], ids: ReadonlySet<string>, link
  */
 export function linkAnchor(
   a: SceneItem, b: SceneItem, entryOf: (item: SceneItem) => SceneCatalogEntry | null,
-): { id: string; dx: number; dy: number; dz: number; text: string } | null {
+): { id: string; dx: number; dy: number; dz: number; text: string; rotation?: number } | null {
   if (a.kind === 'scenery' && b.kind === 'scenery') return sceneryAnchor(a, b);
   // Sztyca w subwooferze (u438): głośnik na podłodze (też LINA na jarzmie albo uchwycie U z adapterem) staje spodem na wierzchu
   // sztycy, w jej osi.
@@ -1485,6 +1485,29 @@ export function linkAnchor(
   }
   for (const [truss, other] of [[a, b], [b, a]] as const) {
     if (truss.kind !== 'truss' || other.kind === 'truss') continue;
+    // Telewizor na kratownicy (u578): półzłącza uchwytu na dolnej rurze kratownicy poziomej po stronie, w którą patrzy ekran
+    // (kierunek telewizora — prostopadle do kratownicy, szerokość wzdłuż rury), w obrębie odcinków; inne ustawienia — bez zmian.
+    if (other.kind === 'tv') {
+      if (tvMountOf(other.params) !== 'truss' || trussCornerOf(truss) || isTrussTower(truss)) return null;
+      const size = entryOf(truss)?.size_m ?? DEFAULT_SIZE;
+      const r = (truss.rotation * Math.PI) / 180;
+      const c = Math.cos(r);
+      const s = Math.sin(r);
+      const facing = Math.cos(((other.rotation - truss.rotation) * Math.PI) / 180) >= 0 ? 1 : -1;
+      const spec = tvOf(other, entryOf(other));
+      const reach = Math.max(0, trussLineLength(truss.params, size.d) / 2 - (tvRails(spec)?.s ?? 0) - TV.truss.coupler.w / 2);
+      const along = Math.max(-reach, Math.min(reach, -(other.x - truss.x) * s + (other.y - truss.y) * c));
+      const across = facing * (size.w / 2 - TRUSS.chord);
+      const z = truss.z - size.w / 2;
+      const rotation = normalizeDegrees(truss.rotation + (facing > 0 ? 0 : 180));
+      const dx = round(truss.x + across * c - along * s - other.x);
+      const dy = round(truss.y + across * s + along * c - other.y);
+      const dz = round(z - other.z);
+      const turn = normalizeDegrees(rotation - other.rotation) !== 0;
+      return dx || dy || dz || turn
+        ? { id: other.id, dx, dy, dz, ...(turn ? { rotation } : {}), text: `na uchwycie na kratownicy (rura na ${round(z, 2).toLocaleString('pl-PL')} m)` }
+        : null;
+    }
     // Głośnik — ustawienie dozwolone dla karty (u440: subwoofer ze starszej sceny „na statywie” — na podłodze).
     const stack = other.kind === 'speaker' ? speakerStackOf(other, entryOf(other)) : '';
     const mount = other.kind === 'fixture' ? (other.params.mount === 'hanging' ? 'hanging' : other.params.mount === 'stand' ? 'stand' : 'standing')
@@ -2384,7 +2407,7 @@ export const tvName = (inches: number) => `Telewizor ${String(Math.round(inches 
 /** Stojak telewizora z magazynu do listy sprzętu: na stojaku, z kartą stojaka (`stand_id`). */
 export function tvStandCard(item: Pick<SceneItem, 'kind' | 'params'>): string | null {
   const id = item.params.stand_id;
-  return item.kind === 'tv' && item.params.mount !== 'feet' && item.params.mount !== 'wall' && typeof id === 'string' && UUID.test(id) ? id : null;
+  return item.kind === 'tv' && tvMountOf(item.params) === 'stand' && typeof id === 'string' && UUID.test(id) ? id : null;
 }
 
 // MARK: Podłoga ze zdjęcia i nawierzchnia parkietu (u407)
@@ -3605,7 +3628,8 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
       if (source.rolled === true) params.rolled = true;
     }
     if (kind === 'tv') {
-      // Telewizor (u460): przekątna bez karty ["], ustawienie, stojak (i jego karta z magazynu), wysokość środka ekranu [m].
+      // Telewizor (u460): przekątna bez karty ["], ustawienie, stojak (i jego karta z magazynu), wysokość środka ekranu [m];
+      // u578 — na kratownicy (środek ekranu pod osią rury [m]) i pochył [°].
       const given = (key: string) => source[key] !== undefined && source[key] !== null && source[key] !== '';
       if (given('diagonal')) {
         const n = Number(source.diagonal);
@@ -3615,7 +3639,9 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
         params.diagonal = round(n, 1);
       }
       if (given('mount')) {
-        if (source.mount !== 'stand' && source.mount !== 'feet' && source.mount !== 'wall') return { scene: null, error: `${info.label}: nieznane ustawienie.` };
+        if (source.mount !== 'stand' && source.mount !== 'feet' && source.mount !== 'wall' && source.mount !== 'truss') {
+          return { scene: null, error: `${info.label}: nieznane ustawienie.` };
+        }
         params.mount = source.mount;
       }
       if (given('stand')) {
@@ -3632,6 +3658,20 @@ export function checkVisualizationScene(input: unknown): SceneCheck {
           return { scene: null, error: `${info.label}: wysokość środka ekranu od ${TV.height.min} do ${TV.height.max} m.` };
         }
         params.height = round(n, 3);
+      }
+      if (given('drop')) {
+        const n = Number(source.drop);
+        if (!Number.isFinite(n) || n < TV.truss.drop.min || n > TV.truss.drop.max) {
+          return { scene: null, error: `${info.label}: środek ekranu pod rurą kratownicy od ${TV.truss.drop.min} do ${TV.truss.drop.max} m.` };
+        }
+        params.drop = round(n, 3);
+      }
+      if (given('tilt')) {
+        const n = Number(source.tilt);
+        if (!Number.isFinite(n) || n < TV.tilt.min || n > TV.tilt.max) {
+          return { scene: null, error: `${info.label}: pochył od ${TV.tilt.min}° (w górę) do ${TV.tilt.max}° (w dół).` };
+        }
+        if (n !== 0) params.tilt = round(n, 2);
       }
     }
     if (kind === 'fixture') {
@@ -4409,10 +4449,13 @@ export function cadScene(
         break;
       }
       case 'tv': {
-        // Telewizor (u460): przekątna (z karty albo z parametru), ustawienie, stojak i wysokość środka ekranu (`structures.tv_parts`).
+        // Telewizor (u460): przekątna (z karty albo z parametru), ustawienie, stojak i wysokość środka ekranu (`structures.tv_spec`);
+        // u578 — na kratownicy środek ekranu pod osią rury (`drop`), pochył (`tilt`, przód w dół +).
         const spec = tvOf(item, entry);
         Object.assign(params, { diagonal: round(spec.inches, 3), mount: spec.mount, stand: spec.stand });
-        if (spec.mount !== 'feet') params.height = round(spec.center, 4);
+        if (spec.mount === 'stand' || spec.mount === 'wall') params.height = round(spec.center, 4);
+        if (spec.mount === 'truss') params.drop = round(spec.drop, 4);
+        if (spec.tilt) params.tilt = round(spec.tilt, 3);
         break;
       }
       case 'dj_booth': {
