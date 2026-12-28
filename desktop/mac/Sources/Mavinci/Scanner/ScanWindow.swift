@@ -467,13 +467,11 @@ private struct ScanEventReply: Decodable {
                 Divider()
             }
             Group {
+                // Powiększanie, przesuwanie i dwuklik 2× / dopasuj (u577).
                 if let pdf = model.pdf {
-                    ChatPDFView(document: pdf)
+                    ZoomableDocumentPreview(pdf: pdf, images: [])
                 } else if let image = model.image {
-                    ScrollView {
-                        Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity)
-                            .shadow(color: .black.opacity(0.25), radius: 6, y: 2).padding(16)
-                    }
+                    ZoomableDocumentPreview(pdf: nil, images: [image])
                 } else {
                     emptyScan
                 }

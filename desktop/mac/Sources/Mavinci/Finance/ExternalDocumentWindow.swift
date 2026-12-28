@@ -159,18 +159,11 @@ import UniformTypeIdentifiers
                 Divider()
             }
             Group {
+                // Powiększanie, przesuwanie i dwuklik 2× / dopasuj (u577) — skan, zdjęcie i PDF.
                 if let pdf = model.pdf {
-                    ChatPDFView(document: pdf)
+                    ZoomableDocumentPreview(pdf: pdf, images: [])
                 } else if !model.images.isEmpty {
-                    ScrollView {
-                        VStack(spacing: 14) {
-                            ForEach(Array(model.images.enumerated()), id: \.offset) { _, image in
-                                Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity)
-                                    .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
-                            }
-                        }
-                        .padding(16)
-                    }
+                    ZoomableDocumentPreview(pdf: nil, images: model.images)
                 } else {
                     VStack(spacing: 0) {
                         if let name = model.existingFileName { existingFile(name) }

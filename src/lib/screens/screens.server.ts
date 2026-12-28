@@ -4,7 +4,7 @@ import type { NativeContext } from '@/lib/native/auth';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin.server';
 import { weeklyOverview } from '@/lib/weekly/weekly.server';
 import { weekStart } from '@/lib/weekly/weeklyShared';
-import { screenOnline, screenSettings, type ScreenMode, type ScreenSummary } from './screenShared';
+import { SCREEN_TOPIC, screenOnline, screenSettings, type ScreenMode, type ScreenSummary } from './screenShared';
 import { whiteboardOrder, whiteboardSanitizeElement, type WhiteboardElement } from '@/lib/whiteboards/whiteboardShared';
 
 /*
@@ -177,6 +177,34 @@ export async function screenFile(body: Row) {
   return { file: { id: data.file_id, mimeType: data.mime_type, dataURL: data.data_url, created: Date.parse(String(data.created_at)) || Date.now() } };
 }
 
+/**
+ * Sygnał dla telewizora z serwera (REST Realtime, klucz serwisowy) — ekran od razu wczytuje nowy stan. Dzięki temu
+ * przełączenie z aplikacji na Maca (bez kanału Realtime) działa tak samo szybko jak z CRM; bez sygnału ekran i tak
+ * odświeża się sam (co ~10 s stan, co minutę weekly).
+ */
+export async function screenSignal(liveKeys: string[], event: 'control' | 'weekly'): Promise<void> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const keys = Array.from(new Set(liveKeys.filter(Boolean)));
+  if (!url || !key || !keys.length) return;
+  try {
+    await fetch(`${url.replace(/\/$/, '')}/realtime/v1/api/broadcast`, {
+      method: 'POST',
+      headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: keys.map((liveKey) => ({ topic: SCREEN_TOPIC(liveKey), event, payload: { at: Date.now() }, private: true })) }),
+      signal: AbortSignal.timeout(3000),
+    });
+  } catch (error) {
+    console.warn('[screens] sygnał dla ekranu', error);
+  }
+}
+
+/** Ekrany pokazujące weekly — po zmianie celów, kroków albo notatek (z CRM i z aplikacji). */
+export async function signalWeeklyScreens(): Promise<void> {
+  const { data } = await admin().from('display_screens').select('live_key').eq('mode', 'weekly').not('paired_at', 'is', null).is('revoked_at', null);
+  await screenSignal(((data || []) as Row[]).map((row) => String(row.live_key)), 'weekly');
+}
+
 // ─── CRM: lista, parowanie, przełączanie ──────────────────────────────────────────────────────────────────────────────
 
 async function requireActive(ctx: NativeContext) {
@@ -279,6 +307,7 @@ export async function screenShow(ctx: NativeContext, body: Row) {
   const { data, error } = await admin().from('display_screens').update(patch).eq('id', id).not('paired_at', 'is', null).is('revoked_at', null).select('live_key');
   check(error, 'Nie udało się przełączyć ekranu.');
   if (!data?.length) throw new ScreenError('Nie znaleziono ekranu.', 404);
+  await screenSignal([String(data[0].live_key)], 'control');
   return { ok: true, liveKey: String(data[0].live_key) };
 }
 
@@ -301,6 +330,7 @@ export async function screenSaveSettings(ctx: NativeContext, body: Row) {
   const { data, error } = await admin().from('display_screens')
     .update({ settings, updated_by: ctx.employee.id, updated_at: new Date().toISOString() }).eq('id', id).select('live_key').maybeSingle();
   check(error, 'Nie udało się zapisać ustawień ekranu.');
+  if (data?.live_key) await screenSignal([String(data.live_key)], 'control');
   return { ok: true, settings, liveKey: data?.live_key ? String(data.live_key) : null };
 }
 

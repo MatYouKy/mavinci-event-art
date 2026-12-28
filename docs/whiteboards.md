@@ -101,3 +101,11 @@ POST `create {title?, visibility?, meetingId?, eventId?, reuse?}`, `save {id, el
 - Baza usuwa ślady usuniętych elementów starsze niż 30 dni (pole `updated`).
 - Migracja `20261227210000_whiteboard_index_guard.sql` naprawia zapisane tablice (bez klucza, wersja +1).
 - Test: `tests/whiteboard-merge.test.mts`.
+
+## Ekrany TV — instrukcja i sygnał z serwera (u576)
+
+- Instrukcja „Jak podłączyć ekran” (Sony Bravia — aplikacja `tv/android` albo przeglądarka; Samsung / LG — przeglądarka; Android TV,
+  Fire TV, mini‑komputer w trybie kiosku; ustawienia i rozwiązywanie problemów): `src/lib/screens/screensHelp.ts`, okno „?” w CRM
+  i na Macu.
+- `screenSignal(liveKeys, event)` w `src/lib/screens/screens.server.ts` wysyła sygnał na kanał ekranu przez REST Realtime
+  (klucz serwisowy) po `show` i `settings`; `signalWeeklyScreens()` — po zapisie weekly (kierunek, cele, kroki, notatki).

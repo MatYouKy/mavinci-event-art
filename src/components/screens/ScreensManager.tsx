@@ -3,7 +3,9 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, Link2, Loader2, Moon, PenTool, Sun, Target, Trash2, Tv } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleHelp, Clock, Link2, Loader2, Moon, PenTool, Sun, Target, Trash2, Tv } from 'lucide-react';
+import EventStepDialog from '@/components/crm/events/steps/EventStepDialog';
+import { SCREENS_HELP } from '@/lib/screens/screensHelp';
 import { useSnackbar } from '@/contexts/SnackbarContext';
 import type { ScreenSettings, ScreenSummary } from '@/lib/screens/screenShared';
 import type { WhiteboardSummary } from '@/lib/whiteboards/whiteboardShared';
@@ -87,6 +89,7 @@ export default function ScreensManager() {
   const [busy, setBusy] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ device: string; ip: string | null; sameNetwork: boolean } | { error: string } | null>(null);
   const [otherNetwork, setOtherNetwork] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   // Zanim administrator sparuje ekran: co to za urządzenie i czy stoi w tej samej sieci (chroni przed podsuniętym kodem).
   useEffect(() => {
@@ -142,6 +145,10 @@ export default function ScreensManager() {
       <div>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="flex items-center gap-2 text-2xl font-light text-[#e5e4e2]"><Tv className="h-6 w-6 text-[#d3bb73]" />Ekrany TV</h1>
+          <button type="button" onClick={() => setHelpOpen(true)} aria-label="Instrukcja: jak podłączyć ekran (Sony Bravia, Samsung, inne)"
+            title="Jak podłączyć ekran" className="rounded-full p-1 text-[#e5e4e2]/35 transition-colors hover:bg-white/5 hover:text-[#d3bb73]">
+            <CircleHelp className="h-4 w-4" />
+          </button>
           <Link href="/crm/weekly?goal=new" className="ml-auto inline-flex items-center gap-2 rounded-lg bg-[#d3bb73] px-4 py-2 text-sm text-[#1c1f33] hover:bg-[#d3bb73]/90">
             <Target className="h-4 w-4" />Dodaj cel na weekly
           </Link>
@@ -247,6 +254,18 @@ export default function ScreensManager() {
           ))}
         </div>
       )}
+      <EventStepDialog open={helpOpen} wide title="Jak podłączyć ekran" description="Sony Bravia, Samsung, LG i inne ekrany — parowanie, instalacja i rozwiązywanie problemów." onClose={() => setHelpOpen(false)}>
+        <div className="space-y-5">
+          {SCREENS_HELP.map((section) => (
+            <section key={section.title}>
+              <h3 className="mb-1.5 text-sm font-medium text-[#d3bb73]">{section.title}</h3>
+              <ol className="list-decimal space-y-1 pl-5 text-sm text-[#e5e4e2]/80 marker:text-[#e5e4e2]/35">
+                {section.items.map((item) => <li key={item}>{item}</li>)}
+              </ol>
+            </section>
+          ))}
+        </div>
+      </EventStepDialog>
       <p className="text-xs text-[#e5e4e2]/40">Tablice: <Link href="/crm/whiteboards" className="text-[#d3bb73] hover:underline">lista tablic</Link> · <Link href="/crm/weekly" className="text-[#d3bb73] hover:underline">Weekly</Link></p>
     </main>
   );

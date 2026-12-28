@@ -1912,3 +1912,23 @@ Zasady w bazie (migracja `20261203100000_event_steps_relay.sql`, opis: `docs/mob
   status `cancelled`. RPC `get_event_cancellation`, `cancel_event`, `set_event_cancellation_fee`, `restore_cancelled_event` są dostępne
   przez op `rpc` karty wydarzenia — natywne okno do zrobienia.
 - Wizja lokalna (`event_site_visits`, docs/event-site-visit.md) — widok natywny do zrobienia; do tego czasu w CRM.
+
+## Tablice → Weekly i Ekrany TV (u576)
+
+- **Weekly** (`Whiteboards/WeeklyView.swift`, `/crm/weekly`): tydzień z przełączaniem, kierunek firmy (wizja, misja, wartości — edycja
+  dla uprawnionych), cele z postępem, krokami (odhaczanie zamyka zadanie, „Dodaj krok” tworzy zadanie firmowe, odpinanie), edycja
+  celu z „Pokazuj na ekranie TV”, notatki i decyzje tygodnia, przegląd tygodnia (klik otwiera rekord), uczestnicy weekly (podgląd
+  bez zmian) i „Pokaż na TV”. Uczestnicy widzą wszystko tylko do odczytu — reguły w bazie (`can_view_weekly`, `can_manage_goals`).
+  Brak względem CRM: „Tryb spotkania” (pełny ekran na rzutnik) i ręczna kolejność celów — w CRM.
+- **Ekrany TV** (`Whiteboards/ScreensView.swift`, `/crm/screens`): lista telewizorów (włączony, co pokazuje), przełączanie zegar /
+  weekly / tablica (każdy pracownik), parowanie kodem z podglądem urządzenia i sieci, nazwa, odłączanie, motyw i tempo przewijania
+  weekly (administrator). Ikona „?” — instrukcja podłączania (Sony Bravia, Samsung, LG, inne), ta sama treść co w CRM
+  (`src/lib/screens/screensHelp.ts` → `ScreensHelp.sections`; zmiana instrukcji = zmiana obu miejsc).
+- Telewizor przełącza się od razu także po zmianie z Maca: serwer wysyła ekranowi sygnał (`screenSignal`, `signalWeeklyScreens`).
+
+## u577 — powiększanie podglądu dokumentu
+
+- `Scanner/ZoomableDocumentPreview.swift`: wspólny podgląd skanu / zdjęć / PDF z powiększaniem — szczypanie, ⌘ + kółko,
+  przyciski − / % / + / „Dopasuj” (⌘− / ⌘+ / ⌘0), przesuwanie przeciąganiem (łapka) i dwoma palcami,
+  dwuklik — 2× w miejscu kliknięcia / powrót do dopasowania.
+- Używany w oknie „Dodaj dokument spoza KSeF” (`Finance/ExternalDocumentWindow.swift`) i w oknie skanera (`Scanner/ScanWindow.swift`).

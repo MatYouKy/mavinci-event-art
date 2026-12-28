@@ -3,6 +3,7 @@ import {
   WeeklyError, weeklyDirectionSave, weeklyGoalArchive, weeklyGoalOrder, weeklyGoalSave, weeklyMemberSave, weeklyNotesSave, weeklyOverview, weeklyStepLink,
   weeklyStepUnlink,
 } from '@/lib/weekly/weekly.server';
+import { signalWeeklyScreens } from '@/lib/screens/screens.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,17 +43,22 @@ export async function POST(request: Request) {
     return failure('Nieprawidłowe dane.');
   }
   try {
-    switch (String(body.op || '')) {
-      case 'direction': return nativeJson(await weeklyDirectionSave(ctx, body));
-      case 'goalSave': return nativeJson(await weeklyGoalSave(ctx, body));
-      case 'goalArchive': return nativeJson(await weeklyGoalArchive(ctx, body));
-      case 'goalOrder': return nativeJson(await weeklyGoalOrder(ctx, body));
-      case 'stepLink': return nativeJson(await weeklyStepLink(ctx, body));
-      case 'stepUnlink': return nativeJson(await weeklyStepUnlink(ctx, body));
-      case 'notes': return nativeJson(await weeklyNotesSave(ctx, body));
+    const op = String(body.op || '');
+    let result: unknown;
+    switch (op) {
+      case 'direction': result = await weeklyDirectionSave(ctx, body); break;
+      case 'goalSave': result = await weeklyGoalSave(ctx, body); break;
+      case 'goalArchive': result = await weeklyGoalArchive(ctx, body); break;
+      case 'goalOrder': result = await weeklyGoalOrder(ctx, body); break;
+      case 'stepLink': result = await weeklyStepLink(ctx, body); break;
+      case 'stepUnlink': result = await weeklyStepUnlink(ctx, body); break;
+      case 'notes': result = await weeklyNotesSave(ctx, body); break;
       case 'member': return nativeJson(await weeklyMemberSave(ctx, body));
       default: return failure('Nieznana operacja.');
     }
+    // Ekrany TV z weekly odświeżają się od razu — także po zmianie z aplikacji na Maca (u576).
+    await signalWeeklyScreens().catch(() => undefined);
+    return nativeJson(result);
   } catch (error) {
     return handle(error, 'Nie udało się zapisać zmian.');
   }
