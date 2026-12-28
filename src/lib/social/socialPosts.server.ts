@@ -745,12 +745,15 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
 
   const places = await placesFor(ctx, companyId);
   let event: SocialPostDetail['event'] = null;
+  /** Lokalizacja eventu w CRM — miejsce z listy powiązane z nią (u576) jest podpowiedzią przed dopasowaniem po nazwie. */
+  let eventLocationId: string | null = null;
   if (isUuid(row.event_id)) {
     const { data: eventData } = await ctx.supabase.from('events')
-      .select('id, name, event_date, location, organization:organizations!events_organization_id_fkey(name, alias), venue:locations(name, city)')
+      .select('id, name, event_date, location, location_id, organization:organizations!events_organization_id_fkey(name, alias), venue:locations(name, city)')
       .eq('id', row.event_id).maybeSingle();
     const data = eventData as Row | null;
     if (data) {
+      eventLocationId = uuidOrNull(data.location_id);
       const venue = isObject(data.venue) ? data.venue : null;
       event = {
         id: String(data.id),
@@ -880,7 +883,8 @@ export async function socialPost(ctx: NativeContext, id: string): Promise<Social
     publicationText: socialPublicationText(text(row.caption), hashtags),
     settings: settingsDTO(settings.data as Row | null),
     places,
-    placeSuggestion: row.location_page_id ? null : suggestedPlace(places, event?.location),
+    placeSuggestion: row.location_page_id ? null
+      : places.find((place) => Boolean(eventLocationId) && place.locationId === eventLocationId) || suggestedPlace(places, event?.location),
     appearance,
   };
 }
@@ -2231,17 +2235,42 @@ export async function socialPlaces(ctx: NativeContext, params: URLSearchParams) 
 
 /**
  * Nowe miejsce: link albo numer ID strony na Facebooku i nazwa (bez nazwy — nazwa strony z Facebooka). Ta sama strona
- * jeszcze raz — aktualizacja nazwy i adresu. Dodaje każdy, kto tworzy posty marki.
+ * jeszcze raz — aktualizacja nazwy i adresu. Dodaje każdy, kto tworzy posty marki. Od u576: `locationId` — lokalizacja
+ * z CRM, której to strona (jedna strona na lokalizację w marce; poprzednie powiązanie znika), `instagram` — konto miejsca
+ * na Instagramie (puste — bez konta; brak klucza — bez zmiany).
  */
 export async function savePlace(ctx: NativeContext, body: Row) {
   const companyId = uuidOrNull(body.companyId);
   if (!companyId) fail('Wybierz markę.');
   await requireAccess(ctx, companyId, 'create');
+  let locationId: string | null = null;
+  let locationName = '';
+  if (body.locationId !== undefined && body.locationId !== null && text(body.locationId)) {
+    locationId = uuidOrNull(body.locationId);
+    if (!locationId) fail('Nie znaleziono lokalizacji.', 404);
+    const { data: location } = await ctx.supabase.from('locations').select('id, name, city').eq('id', locationId).maybeSingle();
+    if (!location) fail('Nie znaleziono lokalizacji.', 404);
+    locationName = [text((location as Row).name).trim(), text((location as Row).city).trim()].filter(Boolean).join(', ');
+  }
+  let instagram: string | null | undefined;
+  if (body.instagram !== undefined) {
+    const raw = text(body.instagram).trim();
+    instagram = raw ? socialUsername(raw) : null;
+    if (raw && !instagram) fail(`„${raw.slice(0, 60)}” to nie jest nazwa konta Instagram.`);
+  }
   const page = await resolveFacebookPage(companyId, text(body.facebook));
-  const name = (text(body.name).trim().replace(/\s+/g, ' ') || page.name || '').slice(0, SOCIAL_TAG_LIMITS.placeName);
+  const name = (text(body.name).trim().replace(/\s+/g, ' ') || page.name || locationName || '').slice(0, SOCIAL_TAG_LIMITS.placeName);
   if (!name) fail('Podaj nazwę miejsca, np. „Hotel Gołębiewski, Karpacz”.');
+  if (locationId) {
+    // Jedna strona na lokalizację z CRM w marce — wcześniejsze powiązanie z inną stroną znika.
+    const { error: unlinkError } = await ctx.supabase.from('social_places').update({ location_id: null })
+      .eq('company_id', companyId).eq('location_id', locationId).neq('page_id', page.pageId);
+    check(unlinkError, 'Nie udało się zapisać miejsca.');
+  }
   const { data, error } = await ctx.supabase.from('social_places').upsert({
     company_id: companyId, name, page_id: page.pageId, address: page.address, has_location: page.hasLocation,
+    ...(locationId ? { location_id: locationId } : {}),
+    ...(instagram !== undefined ? { instagram_username: instagram } : {}),
   }, { onConflict: 'company_id,page_id' }).select(PLACE_FIELDS).single();
   check(error, 'Nie udało się zapisać miejsca.');
   return { place: placeDTO(data as Row), places: await placesFor(ctx, companyId) };
@@ -2249,8 +2278,9 @@ export async function savePlace(ctx: NativeContext, body: Row) {
 
 /**
  * Podpowiedzi lokalizacji (u504) — pole „Szukaj miejsca”: miejsca z listy marki i z wcześniejszych postów pasujące do
- * wpisanej nazwy lub adresu, strony miejsc z Facebooka (gdy Meta udostępnia wyszukiwanie) albo — dla wklejonego linku
- * lub numeru ID — ta strona. Wybór miejsca spoza listy zapisuje je na liście marki (`placeSave`).
+ * wpisanej nazwy lub adresu, lokalizacje z CRM (u576 — bez strony na Facebooku: przy wyborze link albo ID strony wklejany
+ * raz), strony miejsc z Facebooka (gdy Meta udostępnia wyszukiwanie) albo — dla wklejonego linku lub numeru ID — ta strona.
+ * Wybór miejsca spoza listy zapisuje je na liście marki (`placeSave`, z powiązaniem z lokalizacją CRM).
  */
 export async function socialPlaceSearch(ctx: NativeContext, params: URLSearchParams): Promise<SocialPlaceSearch> {
   const companies = await socialCompanies(ctx);
@@ -2261,6 +2291,7 @@ export async function socialPlaceSearch(ctx: NativeContext, params: URLSearchPar
   const saved = await placesFor(ctx, company.id);
   const savedSuggestion = (place: SocialPlace): SocialPlaceSuggestion => ({
     pageId: place.pageId, name: place.name, address: place.address, hasLocation: place.hasLocation, source: 'saved', placeId: place.id,
+    locationId: place.locationId,
   });
 
   // Wklejony link albo numer ID strony — jedna podpowiedź (z listy, jeśli już tam jest).
@@ -2270,7 +2301,7 @@ export async function socialPlaceSearch(ctx: NativeContext, params: URLSearchPar
     return {
       places: [known ? savedSuggestion(known) : {
         pageId: page.pageId, name: page.name || `Strona ${page.pageId}`, address: page.address, hasLocation: page.hasLocation,
-        source: 'link', placeId: null,
+        source: 'link', placeId: null, locationId: null,
       }],
       facebook: { available: true, problem: null },
     };
@@ -2282,11 +2313,36 @@ export async function socialPlaceSearch(ctx: NativeContext, params: URLSearchPar
   for (const row of (usedRows || []) as Row[]) {
     const pageId = text(row.location_page_id);
     if (!/^[0-9]{5,25}$/.test(pageId) || used.has(pageId) || saved.some((place) => place.pageId === pageId)) continue;
-    used.set(pageId, { pageId, name: text(row.location_name) || 'Lokalizacja', address: '', hasLocation: null, source: 'used', placeId: null });
+    used.set(pageId, {
+      pageId, name: text(row.location_name) || 'Lokalizacja', address: '', hasLocation: null, source: 'used', placeId: null, locationId: null,
+    });
   }
   const key = searchKey(query);
-  const matches = (item: SocialPlaceSuggestion) => !key || searchKey(`${item.name} ${item.address}`).includes(key);
+
+  // Lokalizacje z CRM (u576) — hotele, sale i plenery, z którymi pracujemy. Te ze stroną na liście marki podpowiadamy jako
+  // miejsce z listy (szukane też po nazwie i mieście z CRM), pozostałe — do jednorazowego wklejenia strony na Facebooku.
+  const { data: locationRows, error: locationsError } = await ctx.supabase.from('locations')
+    .select('id, name, city, address, formatted_address').order('name').limit(1000);
+  if (locationsError) console.error('[social-places] locations', locationsError.message);
+  const crm = ((locationRows || []) as Row[]).map((row) => {
+    const name = text(row.name).trim().replace(/\s+/g, ' ');
+    const city = text(row.city).trim();
+    const address = text(row.formatted_address).trim() || [text(row.address).trim(), city].filter(Boolean).join(', ');
+    return { id: text(row.id), name, city, address, key: searchKey(`${name} ${city} ${address}`) };
+  }).filter((row) => row.id && row.name);
+  const crmKeys = new Map(crm.map((row) => [row.id, row.key]));
+  const matches = (item: SocialPlaceSuggestion) => !key
+    || searchKey(`${item.name} ${item.address}`).includes(key) || Boolean(item.locationId && crmKeys.get(item.locationId)?.includes(key));
   const places = [...saved.map(savedSuggestion), ...used.values()].filter(matches);
+  if (key.length >= 2) {
+    for (const row of crm) {
+      if (!row.key.includes(key) || saved.some((place) => place.locationId === row.id)) continue;
+      places.push({
+        pageId: '', name: row.city && !searchKey(row.name).includes(searchKey(row.city)) ? `${row.name}, ${row.city}` : row.name,
+        address: row.address, hasLocation: null, source: 'crm', placeId: null, locationId: row.id,
+      });
+    }
+  }
 
   let facebook: SocialPlaceSearch['facebook'] = { available: true, problem: null };
   if (key.length >= 3) {
@@ -2294,19 +2350,20 @@ export async function socialPlaceSearch(ctx: NativeContext, params: URLSearchPar
     facebook = { available: found.available, problem: found.problem };
     for (const page of found.places) {
       if (places.some((item) => item.pageId === page.pageId)) continue;
-      places.push({ ...page, source: 'facebook', placeId: null });
+      places.push({ ...page, source: 'facebook', placeId: null, locationId: null });
     }
   }
   return { places: places.slice(0, 20), facebook };
 }
 
 const ACCOUNT_SOURCE_RANK: Record<SocialAccountSource, number> = {
-  instagram: 0, event: 1, used: 2, mentioned: 3, contact: 4, brand: 5, team: 6, commented: 7,
+  instagram: 0, event: 1, place: 2, used: 3, mentioned: 4, contact: 5, brand: 6, team: 7, commented: 8,
 };
 
 /**
  * Podpowiedzi kont Instagram (u504) — współtwórcy, oznaczenia na zdjęciach i w relacji, @wzmianki w opisie. Instagram nie
- * udostępnia wyszukiwarki kont, więc podpowiadamy konta, które znamy: z eventu posta (kontakt i osoby organizacji), oznaczane
+ * udostępnia wyszukiwarki kont, więc podpowiadamy konta, które znamy: konta miejsc z listy marki (u576 — także po nazwie
+ * miejsca), z eventu posta (kontakt i osoby organizacji), oznaczane
  * wcześniej w postach marki, konta, które oznaczyły markę, kontakty CRM, nasze marki, zespół i autorów komentarzy. Pełna nazwa
  * (od 3 znaków, `lookup=1`) — sprawdzenie w Instagramie (`business_discovery`: nazwa, zdjęcie, obserwujący kont firmowych
  * i twórców); `unknown` — Instagram nie zna takiego konta firmowego ani twórcy.
@@ -2340,7 +2397,7 @@ export async function socialAccountSearch(ctx: NativeContext, params: URLSearchP
   const event = eventId
     ? ((await ctx.supabase.from('events').select('organization_id, contact_person_id').eq('id', eventId).maybeSingle()).data as Row | null)
     : null;
-  const [eventContact, eventPeople, posts, mentions, comments, contacts, people, team, brands] = await Promise.all([
+  const [eventContact, eventPeople, posts, mentions, comments, contacts, people, team, brands, placeAccounts] = await Promise.all([
     uuidOrNull(event?.contact_person_id)
       ? ctx.supabase.from('contacts').select('instagram_url, full_name').eq('id', uuidOrNull(event?.contact_person_id) as string).maybeSingle()
       : Promise.resolve({ data: null }),
@@ -2358,9 +2415,12 @@ export async function socialAccountSearch(ctx: NativeContext, params: URLSearchP
     ctx.supabase.from('contact_persons').select('instagram_url, full_name').not('instagram_url', 'is', null).neq('instagram_url', '').limit(300),
     ctx.supabase.from('employees').select('instagram_url, name, surname').not('instagram_url', 'is', null).neq('instagram_url', '').limit(200),
     ctx.supabase.from('my_companies').select('id, instagram_url, name').not('instagram_url', 'is', null).neq('instagram_url', '').limit(50),
+    // Konta miejsc z listy marki (u576) — szukane także po nazwie miejsca („przystań” → konto hotelu).
+    ctx.supabase.from('social_places').select('name, instagram_username').eq('company_id', company.id).not('instagram_username', 'is', null).limit(300),
   ]);
   const rows = (result: { data: unknown }) => (Array.isArray(result.data) ? result.data : result.data ? [result.data] : []) as Row[];
 
+  for (const row of rows(placeAccounts)) add(row.instagram_username, 'place', row.name);
   for (const row of rows(eventContact)) add(row.instagram_url, 'event', row.full_name);
   for (const row of rows(eventPeople)) add(row.instagram_url, 'event', row.full_name);
   for (const row of rows(posts)) {

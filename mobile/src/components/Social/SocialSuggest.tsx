@@ -1,20 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Image, StyleSheet, Text, TextInput, TouchableOpacity, View,
+  ActivityIndicator, Image, Linking, StyleSheet, Text, TextInput, TouchableOpacity, View,
   type NativeSyntheticEvent, type StyleProp, type TextInputSelectionChangeEventData, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { colors, spacing, borderRadius, typography } from '../../theme';
 import {
-  SOCIAL_ACCOUNT_SOURCES, socialFollowers, socialInsertMention, socialMentionAt, socialUsername, type SocialAccountSearch,
-  type SocialAccountSuggestion, type SocialPlaceSearch, type SocialPlaceSuggestion,
+  SOCIAL_ACCOUNT_SEARCH_HINT, SOCIAL_ACCOUNT_SOURCES, SOCIAL_PLACE_PAGE_HINT, socialFollowers, socialInsertMention, socialMentionAt,
+  socialPlaceKey, socialPlaceNeedsPage, socialUnknownAccountText, socialUsername, type SocialAccountSearch, type SocialAccountSuggestion,
+  type SocialPlaceSearch, type SocialPlaceSuggestion,
 } from '../../lib/socialShared';
 import { socialErrorMessage, socialGet } from '../../lib/socialApi';
 
 /*
  * Podpowiedzi przy oznaczeniach i opisie posta (u504) — jak w CRM (`SocialSuggest.tsx`) i na Macu: konta Instagram
  * (współtwórcy, oznaczenia na zdjęciach i w relacji, @wzmianki w opisie) oraz miejsca (lokalizacja: lista marki, wcześniejsze
- * posty, strony z Facebooka, wklejony link). Lista pod polem, dotknięcie wstawia. Serwer: `op=accountSearch | placeSearch`.
+ * posty, Lokalizacje CRM — u576, strony z Facebooka, wklejony link). Lista pod polem, dotknięcie wstawia. Serwer:
+ * `op=accountSearch | placeSearch`. Instagram nie udostępnia wyszukiwarki kont — bez podpowiedzi stopka mówi, że trzeba wpisać
+ * pełną nazwę.
  */
 
 const DELAY = 300;
@@ -34,11 +37,14 @@ async function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
 function useAccounts(companyId: string, eventId: string | null, query: string | null) {
   const ticket = useRef(0);
   const [result, setResult] = useState<SocialAccountSearch>({ accounts: [], unknown: null });
+  /** Fragment, dla którego przyszła odpowiedź — stopka „brak podpowiedzi” dopiero po odpowiedzi na wpisany tekst. */
+  const [answered, setAnswered] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     if (query === null) {
       ticket.current += 1;
       setResult({ accounts: [], unknown: null });
+      setAnswered(null);
       setLoading(false);
       return undefined;
     }
@@ -50,7 +56,9 @@ function useAccounts(companyId: string, eventId: string | null, query: string | 
       void cached(`a|${companyId}|${eventId || ''}|${query.toLowerCase()}|${lookup ? 1 : 0}`, () => socialGet<SocialAccountSearch>('accountSearch', {
         company: companyId, event: eventId, q: query, lookup: lookup ? '1' : null,
       })).then((value) => {
-        if (current === ticket.current) setResult(value);
+        if (current !== ticket.current) return;
+        setResult(value);
+        setAnswered(query);
       }).catch(() => {
         if (current === ticket.current) setResult({ accounts: [], unknown: null });
       }).finally(() => {
@@ -59,10 +67,10 @@ function useAccounts(companyId: string, eventId: string | null, query: string | 
     }, DELAY);
     return () => clearTimeout(timer);
   }, [companyId, eventId, query]);
-  return { ...result, loading };
+  return { ...result, answered, loading };
 }
 
-function AccountList({ accounts, unknown, onPick }: { accounts: SocialAccountSuggestion[]; unknown: string | null; onPick: (username: string) => void }) {
+function AccountList({ accounts, footer, onPick }: { accounts: SocialAccountSuggestion[]; footer: string | null; onPick: (username: string) => void }) {
   return (
     <View style={styles.list} accessibilityLabel="Podpowiedzi kont Instagram">
       {accounts.map((account, index) => {
@@ -81,7 +89,7 @@ function AccountList({ accounts, unknown, onPick }: { accounts: SocialAccountSug
           </TouchableOpacity>
         );
       })}
-      {unknown ? <Text style={[styles.footer, accounts.length > 0 && styles.rowBorder]}>@{unknown} — Instagram nie zna takiego konta firmowego ani twórcy.</Text> : null}
+      {footer ? <Text style={[styles.footer, accounts.length > 0 && styles.rowBorder]}>{footer}</Text> : null}
     </View>
   );
 }
@@ -103,7 +111,10 @@ export function SocialAccountField({
 }) {
   const [value, setValue] = useState('');
   const [focused, setFocused] = useState(false);
-  const { accounts, unknown, loading } = useAccounts(companyId, eventId, focused ? value.trim() : null);
+  const query = value.trim();
+  const { accounts, unknown, answered, loading } = useAccounts(companyId, eventId, focused ? query : null);
+  const footer = unknown ? socialUnknownAccountText(unknown)
+    : query.length >= 2 && answered === query && !accounts.length ? SOCIAL_ACCOUNT_SEARCH_HINT : null;
 
   const add = (raw: string) => {
     if (!raw.trim()) return;
@@ -122,23 +133,31 @@ export function SocialAccountField({
         </TouchableOpacity>
       </View>
       {focused && loading && !accounts.length ? <ActivityIndicator style={styles.loader} color={colors.primary.gold} size="small" /> : null}
-      {focused && (accounts.length > 0 || unknown) ? <AccountList accounts={accounts} unknown={unknown} onPick={add} /> : null}
+      {focused && (accounts.length > 0 || footer) ? <AccountList accounts={accounts} footer={footer} onPick={add} /> : null}
     </View>
   );
 }
 
 const PLACE_SOURCES: Record<SocialPlaceSuggestion['source'], string> = {
-  saved: 'Lista marki', used: 'Wcześniej', facebook: 'Facebook', link: 'Z linku',
+  saved: 'Lista marki', used: 'Wcześniej', crm: 'Lokalizacje', facebook: 'Facebook', link: 'Z linku',
 };
 
-/** Pole lokalizacji: wyszukiwanie miejsca po nazwie lub adresie albo wklejony link / numer ID strony na Facebooku. */
+/**
+ * Pole lokalizacji: wyszukiwanie miejsca po nazwie lub adresie albo wklejony link / numer ID strony na Facebooku. Lokalizacja
+ * z CRM bez strony (u576) — zamiast pola krótki formularz: link albo ID strony na Facebooku (raz) i konto na Instagramie.
+ * `onPick` — `false`: zapis się nie udał (formularz zostaje).
+ */
 export function SocialPlaceField({ companyId, onPick, inputStyle }: {
   companyId: string;
-  onPick: (place: SocialPlaceSuggestion) => void;
+  onPick: (place: SocialPlaceSuggestion, instagram?: string) => boolean | void | Promise<boolean | void>;
   inputStyle: StyleProp<TextStyle>;
 }) {
   const ticket = useRef(0);
   const [value, setValue] = useState('');
+  const [linking, setLinking] = useState<SocialPlaceSuggestion | null>(null);
+  const [pageInput, setPageInput] = useState('');
+  const [accountInput, setAccountInput] = useState('');
+  const [saving, setSaving] = useState(false);
   const [focused, setFocused] = useState(false);
   const [result, setResult] = useState<SocialPlaceSearch | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -173,8 +192,66 @@ export function SocialPlaceField({ companyId, onPick, inputStyle }: {
   }, [companyId, query, focused]);
 
   const places = result?.places || [];
-  const problem = failure || (query.length >= 3 && result?.facebook.problem) || null;
-  const empty = query.length >= 2 && !loading && !places.length && !problem ? 'Brak takiego miejsca na liście — wklej link do jego strony na Facebooku.' : null;
+  // Brak wyszukiwania stron na Facebooku — wyjaśnienie tylko, gdy nic nie znaleźliśmy.
+  const problem = failure || (!places.length && query.length >= 3 && result?.facebook.problem) || null;
+  const empty = query.length >= 2 && !loading && !places.length && !problem ? 'Brak takiego miejsca — wklej link do jego strony na Facebooku.' : null;
+
+  const pick = (place: SocialPlaceSuggestion) => {
+    setValue('');
+    if (socialPlaceNeedsPage(place)) {
+      setLinking(place);
+      setPageInput('');
+      setAccountInput('');
+      return;
+    }
+    void onPick(place);
+  };
+
+  const saveLinked = async () => {
+    if (!linking || !pageInput.trim() || saving) return;
+    setSaving(true);
+    try {
+      const done = await onPick({ ...linking, pageId: pageInput.trim() }, accountInput.trim());
+      if (done !== false) setLinking(null);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (linking) {
+    return (
+      <View style={[styles.list, styles.linkForm]}>
+        <View style={styles.inputRow}>
+          <Feather name="map-pin" size={15} color={colors.primary.gold} style={styles.icon} />
+          <View style={styles.texts}>
+            <Text style={styles.name} numberOfLines={1}>{linking.name}</Text>
+            {linking.address ? <Text style={styles.detail} numberOfLines={1}>{linking.address}</Text> : null}
+          </View>
+          <TouchableOpacity onPress={() => setLinking(null)} disabled={saving} accessibilityRole="button" accessibilityLabel="Anuluj" hitSlop={8}>
+            <Feather name="x" size={16} color={colors.text.tertiary} />
+          </TouchableOpacity>
+        </View>
+        <TextInput value={pageInput} onChangeText={setPageInput} style={inputStyle} autoCapitalize="none" autoCorrect={false} autoComplete="off"
+          autoFocus editable={!saving} placeholder="Link albo ID strony na Facebooku" placeholderTextColor={colors.text.tertiary}
+          accessibilityLabel="Link albo ID strony miejsca na Facebooku" returnKeyType="next" />
+        <TextInput value={accountInput} onChangeText={setAccountInput} style={inputStyle} autoCapitalize="none" autoCorrect={false} autoComplete="off"
+          editable={!saving} placeholder="@konto miejsca na Instagramie (opcjonalnie)" placeholderTextColor={colors.text.tertiary}
+          accessibilityLabel="Konto miejsca na Instagramie" returnKeyType="done" onSubmitEditing={() => void saveLinked()} />
+        <Text style={styles.detail}>{SOCIAL_PLACE_PAGE_HINT}</Text>
+        <View style={styles.linkActions}>
+          <TouchableOpacity accessibilityRole="link" onPress={() => void Linking.openURL(`https://www.facebook.com/search/pages/?q=${encodeURIComponent(linking.name)}`)}>
+            <Text style={styles.kind}>Znajdź na Facebooku</Text>
+          </TouchableOpacity>
+          <View style={{ flex: 1 }} />
+          {saving ? <ActivityIndicator color={colors.primary.gold} size="small" /> : null}
+          <TouchableOpacity style={[styles.saveButton, (!pageInput.trim() || saving) && styles.disabled]} disabled={!pageInput.trim() || saving}
+            accessibilityRole="button" accessibilityLabel="Zapisz miejsce" onPress={() => void saveLinked()}>
+            <Text style={styles.saveText}>Zapisz miejsce</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.field}>
@@ -185,8 +262,8 @@ export function SocialPlaceField({ companyId, onPick, inputStyle }: {
       {focused && (places.length > 0 || problem || empty) ? (
         <View style={styles.list} accessibilityLabel="Podpowiedzi miejsc">
           {places.map((place, index) => (
-            <TouchableOpacity key={place.pageId} accessibilityRole="button" accessibilityLabel={place.name} style={[styles.row, index > 0 && styles.rowBorder]}
-              onPress={() => { setValue(''); onPick(place); }}>
+            <TouchableOpacity key={socialPlaceKey(place)} accessibilityRole="button" accessibilityLabel={place.name} style={[styles.row, index > 0 && styles.rowBorder]}
+              onPress={() => pick(place)}>
               <Feather name="map-pin" size={15} color={colors.primary.gold} style={styles.icon} />
               <View style={styles.texts}>
                 <Text style={styles.name} numberOfLines={1}>{place.name}</Text>
@@ -240,7 +317,7 @@ export function SocialCaptionField({
           setCaret(event.nativeEvent.selection.end);
         }}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
-      {mention && accounts.length > 0 ? <AccountList accounts={accounts} unknown={null} onPick={choose} /> : null}
+      {mention && accounts.length > 0 ? <AccountList accounts={accounts} footer={null} onPick={choose} /> : null}
     </View>
   );
 }
@@ -265,4 +342,8 @@ const styles = StyleSheet.create({
   kind: { color: colors.primary.gold, fontSize: 10 },
   footer: { color: colors.text.tertiary, fontSize: 11, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm },
   disabled: { opacity: 0.4 },
+  linkForm: { padding: spacing.sm, gap: spacing.sm, marginTop: 0 },
+  linkActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  saveButton: { backgroundColor: colors.primary.gold, borderRadius: borderRadius.md, paddingVertical: spacing.xs, paddingHorizontal: spacing.md },
+  saveText: { color: colors.background.primary, fontSize: typography.fontSizes.sm, fontWeight: '600' },
 });

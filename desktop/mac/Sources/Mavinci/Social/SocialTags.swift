@@ -57,6 +57,10 @@ struct SocialPlace: Codable, Hashable, Identifiable {
     var address: String
     /// `false` — strona bez adresu (Instagram jej nie przyjmie); `nil` — nie sprawdzono.
     var hasLocation: Bool?
+    /// Lokalizacja z CRM, której to strona (u576).
+    var locationId: String?
+    /// Konto miejsca na Instagramie (u576) — podpowiedź przy oznaczaniu kont.
+    var instagramUsername: String?
 }
 
 struct SocialPlacesReply: Codable {
@@ -64,23 +68,28 @@ struct SocialPlacesReply: Codable {
     var place: SocialPlace?
 }
 
-/// Podpowiedź lokalizacji (`placeSearch`): z listy marki, z wcześniejszego posta, ze stron na Facebooku albo z wklejonego linku.
+/// Podpowiedź lokalizacji (`placeSearch`): z listy marki, z wcześniejszego posta, z Lokalizacji CRM (u576 — bez strony na
+/// Facebooku `pageId` jest puste), ze stron na Facebooku albo z wklejonego linku.
 struct SocialPlaceSuggestion: Codable, Hashable, Identifiable {
     var pageId: String
     var name: String
     var address: String
     /// `false` — strona bez adresu (Instagram nie przyjmie lokalizacji); `nil` — nie sprawdzono.
     var hasLocation: Bool?
-    /// `saved` | `used` | `facebook` | `link`
+    /// `saved` | `used` | `crm` | `facebook` | `link`
     var source: String
     /// Wpis na liście miejsc marki; `nil` — miejsca nie ma jeszcze na liście.
     var placeId: String?
-    var id: String { pageId }
+    /// Lokalizacja z CRM, której dotyczy podpowiedź (u576).
+    var locationId: String?
+    /// Jak `socialPlaceKey`: strona na Facebooku, a bez niej — lokalizacja z CRM.
+    var id: String { pageId.isEmpty ? "crm:\(locationId ?? name)" : pageId }
 
     var sourceLabel: String {
         switch source {
         case "saved": return "Lista marki"
         case "used": return "Wcześniej"
+        case "crm": return "Lokalizacje"
         case "facebook": return "Facebook"
         default: return "Z linku"
         }
@@ -88,6 +97,9 @@ struct SocialPlaceSuggestion: Codable, Hashable, Identifiable {
 
     /// Miejsce z listy marki albo z wcześniejszego posta — wybór bez zapisu na liście.
     var known: Bool { source == "saved" || source == "used" }
+
+    /// Lokalizacja z CRM bez strony na Facebooku — przy wyborze trzeba raz wkleić link albo ID strony (`socialPlaceNeedsPage`).
+    var needsPage: Bool { !(5...25).contains(pageId.count) || !pageId.allSatisfy { $0.isASCII && $0.isNumber } }
 }
 
 struct SocialPlaceSearchReply: Codable {
@@ -102,7 +114,7 @@ struct SocialAccountSuggestion: Codable, Hashable, Identifiable {
     var name: String?
     var pictureUrl: String?
     var followers: Double?
-    /// `instagram` | `event` | `used` | `mentioned` | `contact` | `brand` | `team` | `commented`
+    /// `instagram` | `event` | `place` | `used` | `mentioned` | `contact` | `brand` | `team` | `commented`
     var source: String
     var id: String { username }
 
@@ -110,6 +122,7 @@ struct SocialAccountSuggestion: Codable, Hashable, Identifiable {
         switch source {
         case "instagram": return "Instagram"
         case "event": return "Event"
+        case "place": return "Miejsce"
         case "used": return "Oznaczane"
         case "mentioned": return "Oznaczył nas"
         case "contact": return "Kontakt"
@@ -183,6 +196,12 @@ enum SocialTagText {
     static let collaboratorsHint = "Instagram — post i karuzela, do 3 kont. Po przyjęciu zaproszenia post widać też na ich profilu."
     static let userTagsHint = "Instagram — tylko konta publiczne. Na Facebooku oznaczanie osób przez API nie jest możliwe."
     static let storyTagsHint = "Instagram — relacja. Oznaczenie bez naklejki (konto dostaje powiadomienie)."
+    /// Jak `SOCIAL_PLACE_PAGE_HINT`, `SOCIAL_ACCOUNT_SEARCH_HINT`, `socialUnknownAccountText` (u576).
+    static let placePageHint = "Wklej link do strony miejsca na Facebooku albo jej ID (Informacje → Przejrzystość strony) — zapiszemy go na stałe."
+    static let accountSearchHint = "Instagram nie udostępnia wyszukiwania kont — wpisz pełną nazwę konta, sprawdzimy ją."
+    static func unknownAccount(_ username: String) -> String {
+        "@\(username) — nie ma takiego konta firmowego ani twórcy. Wpisz pełną nazwę z profilu."
+    }
 
     /// Wyłączniki powiadomień (kolejność i teksty jak `SOCIAL_NOTIFICATION_PREFERENCES`).
     static let notificationOptions: [SocialNotificationOption] = [
@@ -267,7 +286,8 @@ enum SocialTagText {
     let searchPlaces: (_ query: String) async throws -> SocialPlaceSearchReply
     /// Podpowiedzi kont (`accountSearch`); `lookup` — sprawdzenie pełnej nazwy w Instagramie.
     let searchAccounts: (_ query: String, _ lookup: Bool) async -> SocialAccountSearchReply?
-    let onAddPlace: (_ facebook: String, _ name: String) async -> SocialPlace?
+    /// Zapis miejsca na liście marki; `locationID` i `instagram` — lokalizacja z CRM i konto miejsca (u576).
+    let onAddPlace: (_ facebook: String, _ name: String, _ locationID: String?, _ instagram: String?) async -> SocialPlace?
     let onDeletePlace: (SocialPlace) async -> Void
 
     @Environment(\.crmTheme) private var theme
@@ -330,7 +350,7 @@ enum SocialTagText {
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 6).fill(theme.accent.opacity(0.08)))
             } else if editable {
-                SocialPlaceField(search: searchPlaces) { place in Task { await choosePlace(place) } }
+                SocialPlaceField(search: searchPlaces) { place, instagram in await choosePlace(place, instagram: instagram) }
             } else {
                 Text("Bez lokalizacji").font(.callout).foregroundStyle(.secondary)
             }
@@ -456,14 +476,17 @@ enum SocialTagText {
         return true
     }
 
-    /// Miejsce z listy albo z wcześniejszego posta — od razu; strona z Facebooka lub z linku — najpierw zapis na liście marki.
-    private func choosePlace(_ place: SocialPlaceSuggestion) async {
+    /// Miejsce z listy albo z wcześniejszego posta — od razu; strona z Facebooka, z linku albo wklejona do lokalizacji z CRM —
+    /// najpierw zapis na liście marki. `false` — zapis się nie udał (formularz strony zostaje otwarty).
+    private func choosePlace(_ place: SocialPlaceSuggestion, instagram: String?) async -> Bool {
         if place.known {
             tags.location = SocialTagLocation(pageId: place.pageId, name: place.name)
-            return
+            return true
         }
-        guard let saved = await onAddPlace(place.pageId, place.name) else { return }
+        let crm = place.source == "crm"
+        guard let saved = await onAddPlace(place.pageId, place.name, crm ? place.locationId : nil, crm ? (instagram ?? "") : nil) else { return false }
         tags.location = SocialTagLocation(pageId: saved.pageId, name: saved.name)
+        return true
     }
 }
 
@@ -542,13 +565,20 @@ enum SocialTagText {
     @FocusState private var focused: Bool
     @State private var text = ""
     @State private var reply: SocialAccountSearchReply?
+    /// Fragment, dla którego przyszła odpowiedź — stopka „brak podpowiedzi” dopiero po odpowiedzi na wpisany tekst.
+    @State private var answered: String?
     @State private var selected = 0
     @State private var dismissed = false
     @State private var lookup: Task<Void, Never>?
 
     private var accounts: [SocialAccountSuggestion] { reply?.accounts ?? [] }
     private var unknown: String? { reply?.unknown }
-    private var showing: Bool { focused && !dismissed && (!accounts.isEmpty || unknown != nil) }
+    private var footer: String? {
+        if let unknown { return SocialTagText.unknownAccount(unknown) }
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.count >= 2 && answered == query && accounts.isEmpty ? SocialTagText.accountSearchHint : nil
+    }
+    private var showing: Bool { focused && !dismissed && (!accounts.isEmpty || footer != nil) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -573,8 +603,7 @@ enum SocialTagText {
                 trailing({ add(text) }, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if showing {
-                SocialSuggestionList(items: accounts, selected: selected,
-                                     footer: unknown.map { "@\($0) — Instagram nie zna takiego konta firmowego ani twórcy." },
+                SocialSuggestionList(items: accounts, selected: selected, footer: footer,
                                      label: "Podpowiedzi kont Instagram", onPick: { add($0.username) }, onHover: { selected = $0 }) { account in
                     SocialAccountRow(account: account)
                 }
@@ -604,6 +633,7 @@ enum SocialTagText {
     private func close() {
         lookup?.cancel()
         reply = nil
+        answered = nil
         selected = 0
     }
 
@@ -619,17 +649,27 @@ enum SocialTagText {
             let result = await search(query, check)
             guard !Task.isCancelled, text.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
             reply = result
+            answered = result == nil ? nil : query
             selected = 0
         }
     }
 }
 
-/// Pole lokalizacji: wyszukiwanie miejsca po nazwie lub adresie albo wklejony link / numer ID strony na Facebooku.
+/// Pole lokalizacji: wyszukiwanie miejsca po nazwie lub adresie albo wklejony link / numer ID strony na Facebooku. Lokalizacja
+/// z CRM bez strony (u576) — zamiast pola krótki formularz: link albo ID strony na Facebooku (raz) i konto na Instagramie.
+/// `onPick` — `false`: zapis się nie udał (formularz zostaje).
 @MainActor struct SocialPlaceField: View {
     let search: (_ query: String) async throws -> SocialPlaceSearchReply
-    let onPick: (SocialPlaceSuggestion) -> Void
+    let onPick: (_ place: SocialPlaceSuggestion, _ instagram: String?) async -> Bool
 
+    @Environment(\.crmTheme) private var theme
+    @Environment(\.openURL) private var openURL
     @FocusState private var focused: Bool
+    @FocusState private var pageFocused: Bool
+    @State private var linking: SocialPlaceSuggestion?
+    @State private var pageText = ""
+    @State private var accountText = ""
+    @State private var saving = false
     @State private var text = ""
     @State private var reply: SocialPlaceSearchReply?
     @State private var failure: String?
@@ -642,13 +682,75 @@ enum SocialTagText {
     private var places: [SocialPlaceSuggestion] { reply?.places ?? [] }
     private var footer: String? {
         if let failure { return failure }
-        if query.count >= 3, let problem = reply?.facebook.problem { return problem }
-        if query.count >= 2, !loading, reply != nil, places.isEmpty { return "Brak takiego miejsca na liście — wklej link do jego strony na Facebooku." }
+        // Brak wyszukiwania stron na Facebooku — wyjaśnienie tylko, gdy nic nie znaleźliśmy.
+        if query.count >= 3, places.isEmpty, let problem = reply?.facebook.problem { return problem }
+        if query.count >= 2, !loading, reply != nil, places.isEmpty { return "Brak takiego miejsca — wklej link do jego strony na Facebooku." }
         return nil
     }
     private var showing: Bool { focused && !dismissed && (!places.isEmpty || footer != nil) }
 
     var body: some View {
+        if let linking { linkForm(linking) } else { searchField }
+    }
+
+    /// Strona na Facebooku dla lokalizacji z CRM (raz) i opcjonalnie konto miejsca na Instagramie.
+    private func linkForm(_ place: SocialPlaceSuggestion) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "mappin.and.ellipse").foregroundStyle(theme.accent)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(place.name).lineLimit(1)
+                    if !place.address.isEmpty { Text(place.address).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                Spacer(minLength: 6)
+                if let link = facebookSearchURL(place.name) {
+                    Button { openURL(link) } label: { Label("Znajdź na Facebooku", systemImage: "arrow.up.right.square") }
+                        .buttonStyle(.link).font(.caption)
+                }
+                Button { linking = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.borderless).help("Anuluj").disabled(saving)
+            }
+            TextField("Link albo ID strony na Facebooku", text: $pageText).textFieldStyle(.roundedBorder)
+                .focused($pageFocused).disabled(saving)
+                .onSubmit { Task { await saveLinked() } }
+                .onKeyPress(.escape, phases: .down) { _ in linking = nil; return .handled }
+            TextField("@konto miejsca na Instagramie (opcjonalnie)", text: $accountText).textFieldStyle(.roundedBorder)
+                .disabled(saving)
+                .onSubmit { Task { await saveLinked() } }
+            Text(SocialTagText.placePageHint).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                if saving { ProgressView().controlSize(.small) }
+                Button("Anuluj") { linking = nil }.disabled(saving)
+                Button("Zapisz miejsce") { Task { await saveLinked() } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(saving || pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(theme.accent.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.accent.opacity(0.25)))
+        .onAppear { pageFocused = true }
+    }
+
+    private func facebookSearchURL(_ name: String) -> URL? {
+        var components = URLComponents(string: "https://www.facebook.com/search/pages/")
+        components?.queryItems = [URLQueryItem(name: "q", value: name)]
+        return components?.url
+    }
+
+    private func saveLinked() async {
+        guard let place = linking, !saving else { return }
+        let page = pageText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !page.isEmpty else { return }
+        saving = true
+        defer { saving = false }
+        var linked = place
+        linked.pageId = page
+        if await onPick(linked, accountText.trimmingCharacters(in: .whitespacesAndNewlines)) { linking = nil }
+    }
+
+    private var searchField: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 TextField("Szukaj miejsca albo wklej link z Facebooka", text: $text).textFieldStyle(.roundedBorder)
@@ -695,7 +797,13 @@ enum SocialTagText {
         text = ""
         reply = nil
         dismissed = true
-        onPick(place)
+        if place.needsPage {
+            pageText = ""
+            accountText = ""
+            linking = place
+            return
+        }
+        Task { _ = await onPick(place, nil) }
     }
 
     /// Lista marki od razu po wejściu w pole, dalej zapytanie po krótkiej przerwie w pisaniu (400 ms).

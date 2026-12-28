@@ -975,7 +975,9 @@ private enum SocialPickerTarget: Identifiable {
                 searchAccounts: { query, lookup in
                     await store.accountSearch(companyID: detail.company.id, eventID: draft.eventID, query: query, lookup: lookup)
                 },
-                onAddPlace: { facebook, name in await store.savePlace(companyID: detail.company.id, facebook: facebook, name: name) },
+                onAddPlace: { facebook, name, locationID, instagram in
+                    await store.savePlace(companyID: detail.company.id, facebook: facebook, name: name, locationID: locationID, instagram: instagram)
+                },
                 onDeletePlace: { place in await store.deletePlace(place, companyID: detail.company.id) }
             )
             if editable {

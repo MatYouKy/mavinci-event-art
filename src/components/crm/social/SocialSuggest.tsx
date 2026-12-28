@@ -1,17 +1,20 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { AlertTriangle, AtSign, Loader2, MapPin } from 'lucide-react';
+import { AlertTriangle, AtSign, ExternalLink, Loader2, MapPin, X } from 'lucide-react';
 import {
-  SOCIAL_ACCOUNT_SOURCES, socialFollowers, socialInsertMention, socialMentionAt, socialUsername, type SocialAccountSearch,
-  type SocialAccountSuggestion, type SocialPlaceSearch, type SocialPlaceSuggestion,
+  SOCIAL_ACCOUNT_SEARCH_HINT, SOCIAL_ACCOUNT_SOURCES, SOCIAL_PLACE_PAGE_HINT, socialFollowers, socialInsertMention, socialMentionAt,
+  socialPlaceKey, socialPlaceNeedsPage, socialUnknownAccountText, socialUsername, type SocialAccountSearch, type SocialAccountSuggestion,
+  type SocialPlaceSearch, type SocialPlaceSuggestion,
 } from '@/lib/social/socialShared';
 import { socialGet } from './socialApi';
+import { primaryButton, secondaryButton } from './socialUi';
 
 /*
  * Podpowiedzi przy oznaczeniach i opisie posta (u504) — jak przy wpisywaniu „@” w aplikacji Instagram:
  * konta (współtwórcy, oznaczenia na zdjęciach i w relacji, @wzmianki w opisie) i miejsca (lokalizacja: lista marki,
- * wcześniejsze posty, strony z Facebooka, wklejony link). ↑ / ↓ — wybór, Enter lub Tab — wstawienie, Esc — zamknięcie listy.
+ * wcześniejsze posty, Lokalizacje CRM — u576, strony z Facebooka, wklejony link). ↑ / ↓ — wybór, Enter lub Tab — wstawienie,
+ * Esc — zamknięcie listy. Instagram nie udostępnia wyszukiwarki kont — bez podpowiedzi stopka mówi, że trzeba wpisać pełną nazwę.
  * Serwer: `GET /bridge/native/v1/social?op=accountSearch | placeSearch` (ten sam co na Macu i w telefonie).
  */
 
@@ -32,11 +35,14 @@ async function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
 function useAccounts(companyId: string, eventId: string | null, query: string | null) {
   const ticket = useRef(0);
   const [result, setResult] = useState<SocialAccountSearch>({ accounts: [], unknown: null });
+  /** Fragment, dla którego przyszła odpowiedź — stopka „brak podpowiedzi” dopiero po odpowiedzi na wpisany tekst. */
+  const [answered, setAnswered] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     if (query === null) {
       ticket.current += 1;
       setResult({ accounts: [], unknown: null });
+      setAnswered(null);
       setLoading(false);
       return undefined;
     }
@@ -48,7 +54,9 @@ function useAccounts(companyId: string, eventId: string | null, query: string | 
       void cached(`a|${companyId}|${eventId || ''}|${query.toLowerCase()}|${lookup ? 1 : 0}`, () => socialGet<SocialAccountSearch>('accountSearch', {
         company: companyId, event: eventId, q: query, lookup: lookup ? 1 : null,
       })).then((value) => {
-        if (current === ticket.current) setResult(value);
+        if (current !== ticket.current) return;
+        setResult(value);
+        setAnswered(query);
       }).catch(() => {
         if (current === ticket.current) setResult({ accounts: [], unknown: null });
       }).finally(() => {
@@ -57,7 +65,7 @@ function useAccounts(companyId: string, eventId: string | null, query: string | 
     }, DELAY);
     return () => clearTimeout(timer);
   }, [companyId, eventId, query]);
-  return { ...result, loading };
+  return { ...result, answered, loading };
 }
 
 function Avatar({ account }: { account: SocialAccountSuggestion }) {
@@ -164,8 +172,11 @@ export function SocialAccountInput({
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [active, setActive] = useState(0);
-  const { accounts, unknown, loading } = useAccounts(companyId, eventId, focused && !dismissed ? value.trim() : null);
-  const open = focused && !dismissed && (accounts.length > 0 || Boolean(unknown));
+  const query = value.trim();
+  const { accounts, unknown, answered, loading } = useAccounts(companyId, eventId, focused && !dismissed ? query : null);
+  const footer = unknown ? socialUnknownAccountText(unknown)
+    : query.length >= 2 && answered === query && !accounts.length ? SOCIAL_ACCOUNT_SEARCH_HINT : undefined;
+  const open = focused && !dismissed && (accounts.length > 0 || Boolean(footer));
 
   useEffect(() => setActive(0), [accounts]);
 
@@ -197,7 +208,7 @@ export function SocialAccountInput({
         {open && (
           <SuggestionList id={listId} label="Podpowiedzi kont Instagram" items={accounts} active={active} keyOf={(item) => item.username}
             render={(item) => <AccountRow account={item} />} onPick={(item) => add(item.username)} onHover={setActive}
-            footer={unknown ? `@${unknown} — Instagram nie zna takiego konta firmowego ani twórcy.` : undefined} />
+            footer={footer} />
         )}
       </div>
       {trailing?.(() => add(value), !value.trim())}
@@ -206,21 +217,29 @@ export function SocialAccountInput({
 }
 
 const PLACE_SOURCES: Record<SocialPlaceSuggestion['source'], string> = {
-  saved: 'Lista marki', used: 'Wcześniej', facebook: 'Facebook', link: 'Z linku',
+  saved: 'Lista marki', used: 'Wcześniej', crm: 'Lokalizacje', facebook: 'Facebook', link: 'Z linku',
 };
 
-/** Pole lokalizacji: wyszukiwanie miejsca po nazwie lub adresie albo wklejony link / numer ID strony na Facebooku. */
+/**
+ * Pole lokalizacji: wyszukiwanie miejsca po nazwie lub adresie albo wklejony link / numer ID strony na Facebooku. Lokalizacja
+ * z CRM bez strony (u576) — zamiast pola krótki formularz: link albo ID strony na Facebooku (raz) i konto na Instagramie.
+ * `onPick` — `false`: zapis się nie udał (formularz zostaje).
+ */
 export function SocialPlaceInput({
   companyId, onPick, disabled = false, className,
 }: {
   companyId: string;
-  onPick: (place: SocialPlaceSuggestion) => void;
+  onPick: (place: SocialPlaceSuggestion, instagram?: string) => boolean | void | Promise<boolean | void>;
   disabled?: boolean;
   className: string;
 }) {
   const listId = useId();
   const ticket = useRef(0);
   const [value, setValue] = useState('');
+  const [linking, setLinking] = useState<SocialPlaceSuggestion | null>(null);
+  const [pageInput, setPageInput] = useState('');
+  const [accountInput, setAccountInput] = useState('');
+  const [saving, setSaving] = useState(false);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [active, setActive] = useState(0);
@@ -258,15 +277,70 @@ export function SocialPlaceInput({
   }, [companyId, query, focused, dismissed]);
 
   const places = result?.places || [];
-  const problem = failure || (query.length >= 3 && result?.facebook.problem) || null;
-  const empty = query.length >= 2 && !loading && !places.length && !problem ? 'Brak takiego miejsca na liście — wklej link do jego strony na Facebooku.' : null;
+  // Brak wyszukiwania stron na Facebooku — wyjaśnienie tylko, gdy nic nie znaleźliśmy.
+  const problem = failure || (!places.length && query.length >= 3 && result?.facebook.problem) || null;
+  const empty = query.length >= 2 && !loading && !places.length && !problem ? 'Brak takiego miejsca — wklej link do jego strony na Facebooku.' : null;
   const open = focused && !dismissed && (places.length > 0 || Boolean(problem) || Boolean(empty));
 
   const pick = (place: SocialPlaceSuggestion) => {
-    onPick(place);
     setValue('');
     setDismissed(true);
+    if (socialPlaceNeedsPage(place)) {
+      setLinking(place);
+      setPageInput('');
+      setAccountInput('');
+      return;
+    }
+    void onPick(place);
   };
+
+  const saveLinked = async () => {
+    if (!linking || !pageInput.trim() || saving) return;
+    setSaving(true);
+    try {
+      const done = await onPick({ ...linking, pageId: pageInput.trim() }, accountInput.trim());
+      if (done !== false) setLinking(null);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (linking) {
+    return (
+      <div className="space-y-2 rounded-lg border border-[#d3bb73]/20 bg-[#0f1119] p-3">
+        <div className="flex items-center gap-2 text-sm">
+          <MapPin className="h-4 w-4 shrink-0 text-[#d3bb73]" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[#e5e4e2]">{linking.name}</span>
+            {linking.address && <span className="block truncate text-xs text-[#e5e4e2]/45">{linking.address}</span>}
+          </span>
+          <a href={`https://www.facebook.com/search/pages/?q=${encodeURIComponent(linking.name)}`} target="_blank" rel="noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 text-xs text-[#d3bb73] hover:underline">
+            Znajdź na Facebooku<ExternalLink className="h-3 w-3" aria-hidden />
+          </a>
+          <button type="button" className="text-[#e5e4e2]/45 hover:text-[#e5e4e2]" aria-label="Anuluj" onClick={() => setLinking(null)}><X className="h-4 w-4" /></button>
+        </div>
+        <input value={pageInput} autoFocus disabled={saving} aria-label="Link albo ID strony miejsca na Facebooku" className={className}
+          placeholder="Link albo ID strony na Facebooku" autoComplete="off" spellCheck={false}
+          onChange={(event) => setPageInput(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') { event.preventDefault(); void saveLinked(); }
+            if (event.key === 'Escape') { event.preventDefault(); setLinking(null); }
+          }} />
+        <input value={accountInput} disabled={saving} aria-label="Konto miejsca na Instagramie" className={className}
+          placeholder="@konto miejsca na Instagramie (opcjonalnie)" autoComplete="off" spellCheck={false}
+          onChange={(event) => setAccountInput(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void saveLinked(); } }} />
+        <p className="text-[11px] text-[#e5e4e2]/45">{SOCIAL_PLACE_PAGE_HINT}</p>
+        <div className="flex justify-end gap-2">
+          <button type="button" className={secondaryButton} disabled={saving} onClick={() => setLinking(null)}>Anuluj</button>
+          <button type="button" className={primaryButton} disabled={saving || !pageInput.trim()} onClick={() => void saveLinked()}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Zapisz miejsce
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative">
@@ -285,7 +359,7 @@ export function SocialPlaceInput({
         <Loader2 className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-[#d3bb73]/60" aria-hidden />
       )}
       {open && (
-        <SuggestionList id={listId} label="Podpowiedzi miejsc" items={places} active={active} keyOf={(item) => item.pageId}
+        <SuggestionList id={listId} label="Podpowiedzi miejsc" items={places} active={active} keyOf={socialPlaceKey}
           onPick={pick} onHover={setActive} footer={problem || empty}
           render={(place) => (
             <>

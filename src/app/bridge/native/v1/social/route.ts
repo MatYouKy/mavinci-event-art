@@ -35,7 +35,8 @@ export const maxDuration = 300;
  *   comments&post | comments&company&filter=unanswered (wątki komentarzy Facebook i Instagram) |
  *   stats&company&days=7|28|90&report (zakładka „Statystyki” i raport tygodniowy „Trendy i rekomendacje”) |
  *   appearance&company&refresh=1 (wygląd marki: zdjęcie profilowe, dane kont z Meta, link do strony www — `socialAppearance.server.ts`) |
- *   placeSearch&company&q (podpowiedzi lokalizacji: lista marki, wcześniejsze posty, Facebook, wklejony link — u504) |
+ *   placeSearch&company&q (podpowiedzi lokalizacji: lista marki, wcześniejsze posty, Lokalizacje CRM — u576, Facebook,
+ *   wklejony link — u504; zapis miejsca: placeSave {companyId, facebook, name, locationId?, instagram?}) |
  *   accountSearch&company&q&event&lookup=1 (podpowiedzi kont Instagram; `lookup` — sprawdzenie pełnej nazwy w Instagramie — u504).
  * POST ?op=upload&id=<zdjęcie> — bajty zdjęcia (po assetCreate; Mac i telefon).
  * POST ?op=brandImage&company&kind=profile|share — bajty obrazu (do 15 MB) → publiczne adresy (zapis: brandProfile / siteShare).

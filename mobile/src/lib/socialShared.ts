@@ -940,8 +940,20 @@ export type SocialPostTags = {
 
 export const EMPTY_SOCIAL_TAGS: SocialPostTags = { location: null, collaborators: [], userTags: [], storyTags: [] };
 
-/** Miejsce marki do wyboru jako lokalizacja (hotel, sala, plener) — `hasLocation: false` — strona bez adresu (Instagram jej nie przyjmie). */
-export type SocialPlace = { id: string; name: string; pageId: string; address: string; hasLocation: boolean | null };
+/**
+ * Miejsce marki do wyboru jako lokalizacja (hotel, sala, plener) — `hasLocation: false` — strona bez adresu (Instagram jej nie
+ * przyjmie). Od u576: `locationId` — lokalizacja z CRM (Lokalizacje), której to strona; `instagramUsername` — konto miejsca
+ * na Instagramie (podpowiedź przy oznaczaniu kont, także po nazwie miejsca).
+ */
+export type SocialPlace = {
+  id: string;
+  name: string;
+  pageId: string;
+  address: string;
+  hasLocation: boolean | null;
+  locationId: string | null;
+  instagramUsername: string | null;
+};
 
 /** Oznaczenie naszego konta przez kogoś innego (zdjęcie lub post na Instagramie albo Facebooku). */
 export type SocialMention = {
@@ -1023,8 +1035,9 @@ export function socialTagsSummary(tags: SocialPostTags | null | undefined): stri
 // Podpowiedzi miejsc i kont (u504) ---------------------------------------------------------------------------------------
 
 /**
- * Podpowiedź lokalizacji: miejsce z listy marki (`saved`), z wcześniejszego posta (`used`), z wyszukiwania stron na Facebooku
- * (`facebook` — Meta udostępnia je z funkcją „Page Public Metadata Access”) albo z wklejonego linku do strony (`link`).
+ * Podpowiedź lokalizacji: miejsce z listy marki (`saved`), z wcześniejszego posta (`used`), z Lokalizacji CRM (`crm`, od u576 —
+ * bez strony na Facebooku `pageId` jest puste: przy wyborze trzeba raz wkleić link albo ID strony), z wyszukiwania stron na
+ * Facebooku (`facebook` — Meta udostępnia je z funkcją „Page Public Metadata Access”) albo z wklejonego linku (`link`).
  */
 export type SocialPlaceSuggestion = {
   pageId: string;
@@ -1032,10 +1045,32 @@ export type SocialPlaceSuggestion = {
   address: string;
   /** `false` — strona bez adresu (Instagram nie przyjmie lokalizacji); `null` — nie sprawdzono. */
   hasLocation: boolean | null;
-  source: 'saved' | 'used' | 'facebook' | 'link';
+  source: 'saved' | 'used' | 'crm' | 'facebook' | 'link';
   /** Wpis na liście miejsc marki (`social_places.id`); `null` — miejsca nie ma jeszcze na liście. */
   placeId: string | null;
+  /** Lokalizacja z CRM (`locations.id`), której dotyczy podpowiedź; `null` — bez powiązania. */
+  locationId: string | null;
 };
+
+/** Klucz podpowiedzi miejsca (lista, wybór): strona na Facebooku, a bez niej — lokalizacja z CRM. */
+export const socialPlaceKey = (place: Pick<SocialPlaceSuggestion, 'pageId' | 'locationId' | 'name'>) =>
+  place.pageId || `crm:${place.locationId || place.name}`;
+
+/** Lokalizacja z CRM bez strony na Facebooku — przy wyborze trzeba raz wkleić link albo ID strony. */
+export const socialPlaceNeedsPage = (place: Pick<SocialPlaceSuggestion, 'pageId'>) => !/^[0-9]{5,25}$/.test(place.pageId);
+
+/** Podpowiedzi przy uzupełnianiu strony miejsca z CRM (u576). */
+export const SOCIAL_PLACE_PAGE_HINT = 'Wklej link do strony miejsca na Facebooku albo jej ID (Informacje → Przejrzystość strony) — zapiszemy go na stałe.';
+
+/**
+ * Stopka podpowiedzi kont (u576): Instagram nie udostępnia aplikacjom wyszukiwarki kont — podpowiadamy konta znane z CRM
+ * i z listy miejsc, inne trzeba wpisać w pełni (sprawdzenie `business_discovery`).
+ */
+export const SOCIAL_ACCOUNT_SEARCH_HINT = 'Instagram nie udostępnia wyszukiwania kont — wpisz pełną nazwę konta, sprawdzimy ją.';
+
+/** Wpisana pełna nazwa, której Instagram nie zna jako konta firmowego ani twórcy (osobiste publiczne też da się oznaczyć). */
+export const socialUnknownAccountText = (username: string) =>
+  `@${username} — nie ma takiego konta firmowego ani twórcy. Wpisz pełną nazwę z profilu.`;
 
 export type SocialPlaceSearch = {
   places: SocialPlaceSuggestion[];
@@ -1043,11 +1078,11 @@ export type SocialPlaceSearch = {
   facebook: { available: boolean; problem: string | null };
 };
 
-export type SocialAccountSource = 'instagram' | 'event' | 'used' | 'mentioned' | 'contact' | 'brand' | 'team' | 'commented';
+export type SocialAccountSource = 'instagram' | 'event' | 'place' | 'used' | 'mentioned' | 'contact' | 'brand' | 'team' | 'commented';
 
 /**
- * Podpowiedź konta Instagram: skąd je znamy (oznaczane wcześniej, oznaczyło nas, kontakt eventu lub CRM, nasza marka, zespół,
- * komentarz) oraz — gdy Instagram zna konto firmowe albo twórcy — nazwa, zdjęcie profilowe i liczba obserwujących.
+ * Podpowiedź konta Instagram: skąd je znamy (konto miejsca z listy marki, oznaczane wcześniej, oznaczyło nas, kontakt eventu
+ * lub CRM, nasza marka, zespół, komentarz) oraz — gdy Instagram zna konto firmowe albo twórcy — nazwa, zdjęcie profilowe i liczba obserwujących.
  */
 export type SocialAccountSuggestion = {
   username: string;
@@ -1066,6 +1101,7 @@ export type SocialAccountSearch = {
 export const SOCIAL_ACCOUNT_SOURCES: Record<SocialAccountSource, string> = {
   instagram: 'Instagram',
   event: 'Event',
+  place: 'Miejsce',
   used: 'Oznaczane',
   mentioned: 'Oznaczył nas',
   contact: 'Kontakt',

@@ -1156,7 +1156,7 @@ function suggestAllowed(key: string, limit: number): boolean {
 
 /** Wyszukiwanie stron odrzucone przez Metę (brak funkcji aplikacji) — integracja → do kiedy nie pytamy ponownie i dlaczego. */
 const placeSearchBlocked = new Map<string, { until: number; problem: string }>();
-const PLACE_SEARCH_FEATURE = 'Wyszukiwanie miejsc na Facebooku wymaga w aplikacji Meta funkcji „Page Public Metadata Access” — wklej link do strony miejsca.';
+const PLACE_SEARCH_FEATURE = 'Facebook nie udostępnia aplikacji wyszukiwania stron (wymaga funkcji „Page Public Metadata Access” po weryfikacji w Meta) — wybierz miejsce z Lokalizacji albo wklej link do strony.';
 
 /**
  * Strony miejsc na Facebooku pasujące do nazwy (`/pages/search`, token użytkownika z `appsecret_proof`). Meta zwraca wyniki
@@ -1193,10 +1193,12 @@ export async function searchFacebookPlaces(companyId: string, query: string): Pr
     return { places, available: true, problem: null };
   } catch (error) {
     if (error instanceof MetaGraphError && !error.transient) {
-      const feature = error.code === 10 || (error.code !== null && error.code >= 200 && error.code <= 299)
-        || /page public|feature|permission/i.test(error.message);
-      const problem = feature ? PLACE_SEARCH_FEATURE : `${error.message} — wklej link do strony miejsca.`.slice(0, 400);
-      placeSearchBlocked.set(key, { until: Date.now() + 60 * 60_000, problem });
+      // Bez funkcji aplikacji Meta odpowiada różnie: (#10) z opisem uprawnienia, (#100) „missing permission or reviewable
+      // feature” albo samo „Authorization Error” — każdy trwały błąd poza wygasłym tokenem traktujemy jak brak funkcji (u576).
+      const problem = error.code === 190 ? `${error.message} Do tego czasu wybierz miejsce z Lokalizacji albo wklej link do strony.`.slice(0, 400)
+        : PLACE_SEARCH_FEATURE;
+      // Wygasły token — bez pamięci (po „Odśwież dostęp” wyszukiwanie od razu próbuje ponownie).
+      if (error.code !== 190) placeSearchBlocked.set(key, { until: Date.now() + 60 * 60_000, problem });
       console.warn('[social-places] search', errorMessage(error));
       return { places: [], available: false, problem };
     }

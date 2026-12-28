@@ -1074,8 +1074,11 @@ struct SocialLibraryFilter: Equatable {
     // MARK: Oznaczenia (u338) — miejsca marki do lokalizacji postów
 
     /// Nowe miejsce (link albo numer ID strony na Facebooku i nazwa) — lista trafia do zapamiętanych kart postów marki.
-    func savePlace(companyID: String, facebook: String, name: String) async -> SocialPlace? {
-        let body: [String: JSONValue] = ["companyId": .string(companyID), "facebook": .string(facebook), "name": .string(name)]
+    /// `locationID` i `instagram` — lokalizacja z CRM i konto miejsca na Instagramie (u576; `nil` — bez zmiany).
+    func savePlace(companyID: String, facebook: String, name: String, locationID: String? = nil, instagram: String? = nil) async -> SocialPlace? {
+        var body: [String: JSONValue] = ["companyId": .string(companyID), "facebook": .string(facebook), "name": .string(name)]
+        if let locationID { body["locationId"] = .string(locationID) }
+        if let instagram { body["instagram"] = .string(instagram) }
         guard let data = await run("Dodaję miejsce", "placeSave", body, success: "Dodano miejsce do listy"),
               let reply = try? JSONDecoder().decode(SocialPlacesReply.self, from: data) else { return nil }
         replacePlaces(companyID: companyID, reply.places)

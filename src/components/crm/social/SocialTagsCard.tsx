@@ -15,8 +15,8 @@ type Run = <T>(title: string, action: () => Promise<T>, success?: string) => Pro
 
 /**
  * Oznaczenia posta (u338, podpowiedzi — u504): lokalizacja wyszukiwana po nazwie lub adresie (lista miejsc marki, wcześniejsze
- * posty, strony z Facebooka) albo z wklejonego linku do strony na Facebooku — miejsce spoza listy trafia od razu na listę
- * marki; współtwórcy Instagram (do 3), konta oznaczone na zdjęciach posta (numer zdjęcia; miejsce na zdjęciu ustala serwer)
+ * posty, Lokalizacje CRM — u576, strony z Facebooka) albo z wklejonego linku do strony na Facebooku — miejsce spoza listy trafia
+ * od razu na listę marki (lokalizacja z CRM — z powiązaniem i kontem miejsca na Instagramie); współtwórcy Instagram (do 3), konta oznaczone na zdjęciach posta (numer zdjęcia; miejsce na zdjęciu ustala serwer)
  * i w relacji — z podpowiedziami znanych kont i sprawdzeniem pełnej nazwy w Instagramie. Zapis razem z postem.
  */
 export default function SocialTagsCard({
@@ -67,18 +67,22 @@ export default function SocialTagsCard({
     return true;
   };
 
-  const choosePlace = async (place: SocialPlaceSuggestion) => {
+  /** `false` — zapis miejsca się nie udał (formularz strony lokalizacji z CRM zostaje otwarty). */
+  const choosePlace = async (place: SocialPlaceSuggestion, instagram?: string): Promise<boolean> => {
     if (place.source === 'saved' || place.source === 'used') {
       onChange({ ...tags, location: { pageId: place.pageId, name: place.name } });
-      return;
+      return true;
     }
-    // Strona z Facebooka albo z linku — zapis na liście miejsc marki (nazwa i adres z Facebooka).
+    // Strona z Facebooka, z linku albo wklejona do lokalizacji z CRM — zapis na liście miejsc marki (nazwa i adres z Facebooka;
+    // lokalizacja z CRM — z powiązaniem i kontem na Instagramie).
     const result = await run('Dodaję miejsce', () => socialPost<{ place: SocialPlace; places: SocialPlace[] }>('placeSave', {
       companyId, facebook: place.pageId, name: place.name,
+      ...(place.source === 'crm' ? { locationId: place.locationId, instagram: instagram || '' } : {}),
     }), 'Dodano miejsce do listy');
-    if (!result) return;
+    if (!result) return false;
     onPlaces(result.places);
     onChange({ ...tags, location: { pageId: result.place.pageId, name: result.place.name } });
+    return true;
   };
 
   const removePlace = async (place: SocialPlace) => {
@@ -124,7 +128,7 @@ export default function SocialTagsCard({
             )}
           </div>
         ) : editable ? (
-          <SocialPlaceInput companyId={companyId} className={inputClass} onPick={(place) => void choosePlace(place)} />
+          <SocialPlaceInput companyId={companyId} className={inputClass} onPick={choosePlace} />
         ) : (
           <p className="text-sm text-[#e5e4e2]/45">Bez lokalizacji</p>
         )}

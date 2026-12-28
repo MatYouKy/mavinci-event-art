@@ -10,7 +10,7 @@ import {
  * zmiana oznaczeń to zmiana treści (po akceptacji post wraca do szkicu, jak przy opisie).
  */
 export const TAG_FIELDS = 'location_page_id, location_name, collaborators, user_tags, story_tags';
-export const PLACE_FIELDS = 'id, company_id, name, page_id, address, has_location, created_at';
+export const PLACE_FIELDS = 'id, company_id, name, page_id, address, has_location, location_id, instagram_username, created_at';
 export const MENTION_FIELDS = 'id, company_id, platform, kind, author_name, author_username, message, permalink, mentioned_at';
 
 const usernamesOf = (value: unknown) => (Array.isArray(value) ? value.map(text).filter((item) => /^[a-z0-9._]{1,30}$/.test(item)) : []);
@@ -104,6 +104,8 @@ export const placeDTO = (row: Row): SocialPlace => ({
   pageId: text(row.page_id),
   address: text(row.address),
   hasLocation: typeof row.has_location === 'boolean' ? row.has_location : null,
+  locationId: text(row.location_id) || null,
+  instagramUsername: /^[a-z0-9._]{1,30}$/.test(text(row.instagram_username)) ? text(row.instagram_username) : null,
 });
 
 export const mentionDTO = (row: Row): SocialMention => ({

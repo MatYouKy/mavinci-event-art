@@ -4379,3 +4379,12 @@ Opiekunowie docelowo pracują na Macu. Braki względem CRM uzupełnione:
   z „Moich realizacji”, bo przydziały są usuwane.
 - Mac: lista statusów bez „Anulowany”, most odrzuca `cancelled`; RPC anulowania dostępne przez op `rpc` karty — natywne okno do zrobienia.
 - Wizja lokalna (`event_site_visits`): **Mobile: brak ekranu** — do zrobienia (aparat na obiekcie). RLS w bazie obowiązuje także aplikację.
+
+## u576 — Social media: lokalizacje z CRM w podpowiedziach miejsc, konta miejsc, jasne komunikaty Meta
+
+- CRM, Mac i telefon: pole lokalizacji posta podpowiada też Lokalizacje z CRM (etykieta „Lokalizacje”). Lokalizacja bez strony
+  na Facebooku — formularz: link albo ID strony (raz, „Znajdź na Facebooku”) i opcjonalnie konto miejsca na Instagramie;
+  zapis na liście miejsc marki z powiązaniem. Brak wyszukiwania stron w Meta — informacja tylko, gdy nic nie znaleźliśmy.
+- Konta Instagram: konta miejsc z listy marki (etykieta „Miejsce”, szukane też po nazwie miejsca); bez podpowiedzi — stopka,
+  że Instagram nie udostępnia wyszukiwania kont i trzeba wpisać pełną nazwę.
+- Migracja `20261228130000_social_places_crm_location.sql`. Wspólny `socialShared.ts` (CRM = mobile).
