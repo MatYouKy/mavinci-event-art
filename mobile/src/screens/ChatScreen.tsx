@@ -33,6 +33,7 @@ import { currentTestMode } from '../lib/testMode';
 import { useAuth } from '../contexts/AuthContext';
 import EmployeeAvatar from '../components/EmployeeAvatar';
 import ChatVideoPreview from '../components/ChatVideoPreview';
+import ChatTypingBubble from '../components/ChatTypingBubble';
 import ChatMessageText, { copyChatMessage, showChatMessageActions } from '../components/ChatMessageText';
 import ChatReactionMenu, {
   CHAT_REACTIONS,
@@ -1549,6 +1550,15 @@ export default function ChatScreen({ conversation, onBack }: Props) {
               <View style={{ paddingVertical: spacing.sm }}>
                 <ActivityIndicator size="small" color={colors.primary.gold} />
               </View>
+            ) : null
+          }
+          ListFooterComponent={
+            // Trzy kropki jak w Messengerze, gdy rozmówca pisze (ten sam sygnał co „pisze…” w nagłówku).
+            typingIds.length && !isSelectMode ? (
+              <ChatTypingBubble
+                person={conversation.participants.find((p) => p.employee_id === typingIds[0])?.employee}
+                names={typingIds.map(participantName)}
+              />
             ) : null
           }
           ListEmptyComponent={
